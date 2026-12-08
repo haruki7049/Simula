@@ -177,8 +177,8 @@ process ref delta = do
 echoes :: Node2D -> Int -> GodotM ()
 echoes root number = do
   tree <- nodeGetTree root
-  timer <- maybe (pure Nothing) (\found -> sceneTreeCreateTimer found echoInterval True False False) tree
-  forM_ timer $ \due -> do
+  forM_ tree $ \found -> do
+    due <- sceneTreeCreateTimer found echoInterval True False False
     await due sceneTreeTimerSignalTimeout noArguments
     engine <- engineSingleton
     fps <- engineGetFramesPerSecond engine
@@ -201,7 +201,7 @@ say text = gdPrint (VariantString text) []
 addChild :: Node -> Node -> GodotM ()
 addChild parent child =
   -- Without a readable name, and not as an internal node
-  nodeAddChild parent (Just child) False NodeInternalModeDisabled
+  nodeAddChild parent child False NodeInternalModeDisabled
 
 -- | A centered label, added to the node.
 addLabel :: Node -> String -> Int64 -> Color -> GodotM Label
@@ -233,13 +233,12 @@ newBlock side = do
 -- | Moves every block to its place in the word with a tween bound to the node.
 assemble :: Node2D -> [Block] -> GodotM ()
 assemble node built = do
-  made <- nodeCreateTween node
+  tween <- nodeCreateTween node
   -- All tweeners run at the same time.
-  forM_ made $ \tween -> do
-    _ <- tweenSetParallel tween True
-    forM_ built $ \block -> do
-      let placement = blockPlacement block
-      tweenPosition tween (blockNode block) (home placement) 1.4 (assemblyDelay placement)
+  _ <- tweenSetParallel tween True
+  forM_ built $ \block -> do
+    let placement = blockPlacement block
+    tweenPosition tween (blockNode block) (home placement) 1.4 (assemblyDelay placement)
 
 -- | Moves a @Node2D@ to the target, overshooting a little before it settles.
 tweenPosition ::
@@ -254,13 +253,12 @@ tweenPosition ::
   Double ->
   GodotM ()
 tweenPosition tween node target duration delay = do
-  made <-
-    tweenTweenProperty tween (Just (asObject node)) "position" (VariantVector2 target) duration
-  forM_ made $ \tweener -> do
-    -- Each setter returns the tweener again.
-    _ <- propertyTweenerSetTrans tweener TweenTransitionTypeBack
-    _ <- propertyTweenerSetEase tweener TweenEaseTypeOut
-    void (propertyTweenerSetDelay tweener delay)
+  tweener <-
+    tweenTweenProperty tween (asObject node) "position" (VariantVector2 target) duration
+  -- Each setter returns the tweener again.
+  _ <- propertyTweenerSetTrans tweener TweenTransitionTypeBack
+  _ <- propertyTweenerSetEase tweener TweenEaseTypeOut
+  void (propertyTweenerSetDelay tweener delay)
 
 randomPoint :: Vector2 -> GodotM Vector2
 randomPoint (Vector2 width height) = do
