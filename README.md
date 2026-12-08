@@ -50,8 +50,11 @@ Each phase is developed on its own topic branch.
      it ends. The keyboard of the PC goes to the window with the focus, which a click changes.
    - [x] Verify on a headset: that the windows are seen, and that the mouse and the keyboard work while the headset
      is worn.
-   - Not in this phase: subsurfaces and popups (a client which draws its decorations or menus in them shows only the
-     main surface), `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
+   - [x] The popups (menus, tooltips) and the subsurfaces of a window, which are shown on quads of their own in front of
+     the quad of the window, where the client puts them. The mouse points at them as at a window, and a click on them
+     gives the keyboard focus to the window they are on. A subsurface which its client puts below its parent is
+     drawn in front of it all the same, and a popup is not moved to keep it inside of the screen.
+   - Not in this phase: `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
    Keys of the compositor, on the physical keyboard of the PC; no client hears of them:
