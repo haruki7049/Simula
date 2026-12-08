@@ -1,0 +1,6 @@
+[configuration]
+entry_symbol = "godot_haskell_entry"
+compatibility_minimum = "4.5"
+
+[libraries]
+linux.x86_64 = "res://bin/linux/libsimula-plugin.so"
