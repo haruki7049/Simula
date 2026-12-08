@@ -1,0 +1,476 @@
+// The part of the bindings which Haskell cannot express: listeners on signals,
+// and access to the fields of the structs of wlroots.
+
+#include <errno.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <linux/dma-buf.h>
+#include <time.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include <wlr/backend.h>
+#include <wlr/backend/headless.h>
+#include <wlr/interfaces/wlr_keyboard.h>
+#include <pixman.h>
+#include <wlr/render/drm_format_set.h>
+#include <wlr/render/pixman.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/wlr_texture.h>
+#include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_shm.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_xdg_shell.h>
+
+#include "hswlroots.h"
+
+// Listeners ---------------------------------------------------------------------
+
+typedef void (*hswlr_callback)(void *context, void *data);
+
+struct hswlr_listener {
+  struct wl_listener listener;
+  hswlr_callback callback;
+  void *context;
+};
+
+static void hswlr_notify(struct wl_listener *listener, void *data) {
+  struct hswlr_listener *self = wl_container_of(listener, self, listener);
+  self->callback(self->context, data);
+}
+
+struct hswlr_listener *hswlr_listen(struct wl_signal *signal,
+                                    hswlr_callback callback, void *context) {
+  struct hswlr_listener *self = calloc(1, sizeof *self);
+  if (!self)
+    return NULL;
+  self->listener.notify = hswlr_notify;
+  self->callback = callback;
+  self->context = context;
+  wl_signal_add(signal, &self->listener);
+  return self;
+}
+
+// Safe to call from inside the callback of the listener itself.
+void hswlr_unlisten(struct hswlr_listener *self) {
+  wl_list_remove(&self->listener.link);
+  free(self);
+}
+
+// A signal which is not part of wlroots, for tests.
+struct wl_signal *hswlr_signal_new(void) {
+  struct wl_signal *signal = calloc(1, sizeof *signal);
+  if (signal)
+    wl_signal_init(signal);
+  return signal;
+}
+
+void hswlr_signal_emit(struct wl_signal *signal, void *data) {
+  wl_signal_emit(signal, data);
+}
+
+void hswlr_signal_free(struct wl_signal *signal) { free(signal); }
+
+// Renderer, compositor and shells -------------------------------------------------
+
+struct wlr_renderer *hswlr_pixman_renderer_create(void) {
+  return wlr_pixman_renderer_create();
+}
+
+// Surfaces ------------------------------------------------------------------------
+
+struct wl_signal *hswlr_surface_commit(struct wlr_surface *surface) {
+  return &surface->events.commit;
+}
+struct wl_signal *hswlr_surface_map(struct wlr_surface *surface) {
+  return &surface->events.map;
+}
+struct wl_signal *hswlr_surface_unmap(struct wlr_surface *surface) {
+  return &surface->events.unmap;
+}
+struct wl_signal *hswlr_surface_destroy(struct wlr_surface *surface) {
+  return &surface->events.destroy;
+}
+int hswlr_surface_mapped(struct wlr_surface *surface) { return surface->mapped; }
+
+void hswlr_surface_send_frame_done(struct wlr_surface *surface) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  wlr_surface_send_frame_done(surface, &now);
+}
+
+// Size of the texture of the surface, or 0 if the surface has none.
+int hswlr_surface_texture_size(struct wlr_surface *surface, uint32_t *width,
+                               uint32_t *height) {
+  struct wlr_texture *texture = wlr_surface_get_texture(surface);
+  if (!texture)
+    return 0;
+  *width = texture->width;
+  *height = texture->height;
+  return 1;
+}
+
+// DRM_FORMAT_ABGR8888, which is the bytes R, G, B, A in memory.
+#define HSWLR_FORMAT_ABGR8888 0x34324241u
+
+// Reads the pixels of the surface as RGBA bytes, row after row, `stride` bytes
+// apart.
+int hswlr_surface_read_rgba(struct wlr_surface *surface, uint8_t *data,
+                            uint32_t stride) {
+  struct wlr_texture *texture = wlr_surface_get_texture(surface);
+  if (!texture)
+    return 0;
+  struct wlr_texture_read_pixels_options options = {
+      .data = data,
+      .format = HSWLR_FORMAT_ABGR8888,
+      .stride = stride,
+  };
+  return wlr_texture_read_pixels(texture, &options);
+}
+
+// xdg-shell ---------------------------------------------------------------------
+
+struct wl_signal *hswlr_xdg_shell_new_toplevel(struct wlr_xdg_shell *shell) {
+  return &shell->events.new_toplevel;
+}
+struct wl_signal *hswlr_xdg_toplevel_destroy(struct wlr_xdg_toplevel *toplevel) {
+  return &toplevel->events.destroy;
+}
+struct wl_signal *hswlr_xdg_toplevel_set_title(struct wlr_xdg_toplevel *toplevel) {
+  return &toplevel->events.set_title;
+}
+struct wlr_surface *hswlr_xdg_toplevel_surface(struct wlr_xdg_toplevel *toplevel) {
+  return toplevel->base->surface;
+}
+const char *hswlr_xdg_toplevel_title(struct wlr_xdg_toplevel *toplevel) {
+  return toplevel->title;
+}
+// Whether the commit is the first one, which has to be answered with a
+// configure event.
+int hswlr_xdg_toplevel_initial_commit(struct wlr_xdg_toplevel *toplevel) {
+  return toplevel->base->initial_commit;
+}
+
+// Seat ----------------------------------------------------------------------------
+
+struct hswlr_keyboard {
+  struct wlr_keyboard keyboard;
+  struct wlr_seat *seat;
+  struct wl_listener key;
+  struct wl_listener modifiers;
+};
+
+static void hswlr_keyboard_on_key(struct wl_listener *listener, void *data) {
+  struct hswlr_keyboard *self = wl_container_of(listener, self, key);
+  struct wlr_keyboard_key_event *event = data;
+  wlr_seat_set_keyboard(self->seat, &self->keyboard);
+  wlr_seat_keyboard_notify_key(self->seat, event->time_msec, event->keycode,
+                               event->state);
+}
+
+static void hswlr_keyboard_on_modifiers(struct wl_listener *listener, void *data) {
+  struct hswlr_keyboard *self = wl_container_of(listener, self, modifiers);
+  (void)data;
+  wlr_seat_set_keyboard(self->seat, &self->keyboard);
+  wlr_seat_keyboard_notify_modifiers(self->seat, &self->keyboard.modifiers);
+}
+
+static const struct wlr_keyboard_impl hswlr_keyboard_impl = {
+    .name = "hswlroots-keyboard",
+};
+
+// A keyboard which the compositor itself drives, with the default keymap.
+struct hswlr_keyboard *hswlr_keyboard_create(struct wlr_seat *seat) {
+  struct hswlr_keyboard *self = calloc(1, sizeof *self);
+  if (!self)
+    return NULL;
+  struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  struct xkb_keymap *keymap =
+      context ? xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS)
+              : NULL;
+  if (!keymap) {
+    if (context)
+      xkb_context_unref(context);
+    free(self);
+    return NULL;
+  }
+  wlr_keyboard_init(&self->keyboard, &hswlr_keyboard_impl, hswlr_keyboard_impl.name);
+  wlr_keyboard_set_keymap(&self->keyboard, keymap);
+  wlr_keyboard_set_repeat_info(&self->keyboard, 25, 600);
+  xkb_keymap_unref(keymap);
+  xkb_context_unref(context);
+  self->seat = seat;
+  self->key.notify = hswlr_keyboard_on_key;
+  wl_signal_add(&self->keyboard.events.key, &self->key);
+  self->modifiers.notify = hswlr_keyboard_on_modifiers;
+  wl_signal_add(&self->keyboard.events.modifiers, &self->modifiers);
+  wlr_seat_set_keyboard(seat, &self->keyboard);
+  return self;
+}
+
+void hswlr_keyboard_destroy(struct hswlr_keyboard *self) {
+  wl_list_remove(&self->key.link);
+  wl_list_remove(&self->modifiers.link);
+  wlr_keyboard_finish(&self->keyboard);
+  free(self);
+}
+
+// Presses or releases the key with the evdev keycode. The seat hears of it
+// through the listeners.
+void hswlr_keyboard_key(struct hswlr_keyboard *self, uint32_t time_msec,
+                        uint32_t keycode, int pressed) {
+  struct wlr_keyboard_key_event event = {
+      .time_msec = time_msec,
+      .keycode = keycode,
+      .update_state = true,
+      .state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED,
+  };
+  wlr_keyboard_notify_key(&self->keyboard, &event);
+}
+
+// Gives the keyboard focus to the surface.
+void hswlr_keyboard_enter(struct hswlr_keyboard *self, struct wlr_surface *surface) {
+  wlr_seat_set_keyboard(self->seat, &self->keyboard);
+  wlr_seat_keyboard_notify_enter(self->seat, surface, self->keyboard.keycodes,
+                                 self->keyboard.num_keycodes,
+                                 &self->keyboard.modifiers);
+}
+
+// Buffers, without a renderer ---------------------------------------------------
+//
+// A compositor made without a renderer keeps the buffer of a surface as it is.
+// The program reads the pixels of a shared memory buffer itself, or imports the
+// DMA-BUF into the memory of its own GPU.
+
+#define HSWLR_FORMAT_ARGB8888 0x34325241u
+#define HSWLR_FORMAT_XRGB8888 0x34325258u
+#define HSWLR_MOD_LINEAR 0ull
+
+// The wl_shm global, with the two formats which every client has to support.
+struct wlr_shm *hswlr_shm_create(struct wl_display *display) {
+  static const uint32_t formats[] = {HSWLR_FORMAT_ARGB8888, HSWLR_FORMAT_XRGB8888};
+  return wlr_shm_create(display, 2, formats, 2);
+}
+
+// The buffer which the surface shows, or NULL.
+struct wlr_buffer *hswlr_surface_buffer(struct wlr_surface *surface) {
+  return surface->current.buffer;
+}
+
+void hswlr_buffer_size(struct wlr_buffer *buffer, int *width, int *height) {
+  *width = buffer->width;
+  *height = buffer->height;
+}
+
+// The box around what the last commit has damaged, in pixels of the buffer.
+// Returns 0 if nothing was damaged.
+int hswlr_surface_damage(struct wlr_surface *surface, int *x, int *y, int *width,
+                         int *height) {
+  if (!pixman_region32_not_empty(&surface->buffer_damage))
+    return 0;
+  pixman_box32_t *box = pixman_region32_extents(&surface->buffer_damage);
+  *x = box->x1;
+  *y = box->y1;
+  *width = box->x2 - box->x1;
+  *height = box->y2 - box->y1;
+  return 1;
+}
+
+// Whether the pixels of the surface are all opaque.
+int hswlr_surface_opaque(struct wlr_surface *surface) {
+  pixman_box32_t whole = {0, 0, surface->current.width, surface->current.height};
+  return pixman_region32_contains_rectangle(&surface->opaque_region, &whole) ==
+         PIXMAN_REGION_IN;
+}
+
+// Copies a box of pixels, as the bytes B, G, R, A of a little-endian ARGB8888
+// pixel, to the same place in the destination. A format without alpha gets an
+// opaque one. The box is clipped to the size of the source, whatever the client has
+// said. Returns 0 for a format which is not one of the two.
+static int hswlr_copy_box(const uint8_t *data, size_t stride, uint32_t format,
+                          int source_width, int source_height, uint8_t *destination,
+                          uint32_t destination_stride, int x, int y, int width,
+                          int height) {
+  if (format != HSWLR_FORMAT_ARGB8888 && format != HSWLR_FORMAT_XRGB8888)
+    return 0;
+  if (x < 0) { width += x; x = 0; }
+  if (y < 0) { height += y; y = 0; }
+  if (x + width > source_width) width = source_width - x;
+  if (y + height > source_height) height = source_height - y;
+  // The source may be memory of a GPU, which the CPU reads very slowly with loads of
+  // one pixel, and the destination is written to and never read. So a row is read
+  // by memcpy, which moves it in wide loads, into a buffer in the cache, and the
+  // pixels are made opaque there.
+  uint32_t *row_buffer = NULL;
+  if (format == HSWLR_FORMAT_XRGB8888 && width > 0) {
+    row_buffer = malloc((size_t)width * 4);
+    if (!row_buffer)
+      return 0;
+  }
+  for (int row = y; row < y + height; row++) {
+    const uint8_t *from = data + (size_t)row * stride + (size_t)x * 4;
+    uint8_t *to = destination + (size_t)row * destination_stride + (size_t)x * 4;
+    if (format == HSWLR_FORMAT_ARGB8888) {
+      memcpy(to, from, (size_t)width * 4);
+    } else {
+      memcpy(row_buffer, from, (size_t)width * 4);
+      uint32_t *target = (uint32_t *)to;
+      for (int column = 0; column < width; column++)
+        target[column] = row_buffer[column] | 0xff000000u;
+    }
+  }
+  free(row_buffer);
+  return 1;
+}
+
+// Copies a box of the pixels of a buffer in shared memory.
+int hswlr_buffer_copy_bgra(struct wlr_buffer *buffer, uint8_t *destination,
+                           uint32_t destination_stride, int x, int y, int width,
+                           int height) {
+  void *data;
+  uint32_t format;
+  size_t stride;
+  if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+                                        &data, &format, &stride))
+    return 0;
+  int ok = hswlr_copy_box(data, stride, format, buffer->width, buffer->height,
+                          destination, destination_stride, x, y, width, height);
+  wlr_buffer_end_data_ptr_access(buffer);
+  return ok;
+}
+
+// Copies a box of the pixels of a linear DMA-BUF by mapping it, which works on any
+// GPU whose memory the CPU can reach. The kernel makes the start of the access
+// wait for whoever is still drawing on it. Returns 0 if it cannot be mapped.
+int hswlr_dmabuf_copy_bgra(int fd, uint32_t format, uint32_t offset, uint32_t stride,
+                           int source_width, int source_height, uint8_t *destination,
+                           uint32_t destination_stride, int x, int y, int width,
+                           int height) {
+  size_t length = (size_t)offset + (size_t)stride * source_height;
+  void *map = mmap(NULL, length, PROT_READ, MAP_SHARED, fd, 0);
+  if (map == MAP_FAILED)
+    return 0;
+  struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+  // Not every file descriptor is a DMA-BUF, so a failure only means no waiting
+  ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+  int ok = hswlr_copy_box((const uint8_t *)map + offset, stride, format, source_width,
+                          source_height, destination, destination_stride, x, y, width,
+                          height);
+  sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+  ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+  munmap(map, length);
+  return ok;
+}
+
+// Whether whoever draws on the DMA-BUF is done. A buffer which cannot say, or is not
+// a DMA-BUF, counts as done.
+int hswlr_dmabuf_ready(int fd) {
+  struct dma_buf_export_sync_file request = {.flags = DMA_BUF_SYNC_READ, .fd = -1};
+  if (ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &request) < 0)
+    return 1;
+  struct pollfd waiting = {.fd = request.fd, .events = POLLIN};
+  int result = poll(&waiting, 1, 0);
+  close(request.fd);
+  return result != 0;
+}
+
+// The attributes of a DMA-BUF buffer, as 5 + 3 * 4 numbers: width, height,
+// format, modifier, number of planes, and for every plane the file descriptor,
+// the offset and the stride. The file descriptors belong to the buffer.
+int hswlr_buffer_dmabuf(struct wlr_buffer *buffer, int64_t *out) {
+  struct wlr_dmabuf_attributes attributes;
+  if (!wlr_buffer_get_dmabuf(buffer, &attributes))
+    return 0;
+  out[0] = attributes.width;
+  out[1] = attributes.height;
+  out[2] = attributes.format;
+  out[3] = (int64_t)attributes.modifier;
+  out[4] = attributes.n_planes;
+  for (int i = 0; i < 4; i++) {
+    out[5 + 3 * i] = i < attributes.n_planes ? attributes.fd[i] : -1;
+    out[6 + 3 * i] = i < attributes.n_planes ? attributes.offset[i] : 0;
+    out[7 + 3 * i] = i < attributes.n_planes ? attributes.stride[i] : 0;
+  }
+  return 1;
+}
+
+// Accepts the DMA-BUFs which are one plane of the linear layout, which is what
+// the compositor can show.
+static bool hswlr_dmabuf_check(struct wlr_dmabuf_attributes *attributes, void *data) {
+  (void)data;
+  return attributes->n_planes == 1 && attributes->modifier == HSWLR_MOD_LINEAR;
+}
+
+// The linux-dmabuf-v1 global, which offers ARGB8888 and XRGB8888 in the linear
+// layout, to be allocated on the DRM device with the number `device`.
+struct wlr_linux_dmabuf_v1 *hswlr_linux_dmabuf_create(struct wl_display *display,
+                                                       uint64_t device) {
+  struct wlr_linux_dmabuf_feedback_v1 feedback = {.main_device = (dev_t)device};
+  wl_array_init(&feedback.tranches);
+  struct wlr_linux_dmabuf_feedback_v1_tranche *tranche =
+      wlr_linux_dmabuf_feedback_add_tranche(&feedback);
+  if (!tranche)
+    return NULL;
+  tranche->target_device = (dev_t)device;
+  wlr_drm_format_set_add(&tranche->formats, HSWLR_FORMAT_ARGB8888, HSWLR_MOD_LINEAR);
+  wlr_drm_format_set_add(&tranche->formats, HSWLR_FORMAT_XRGB8888, HSWLR_MOD_LINEAR);
+  struct wlr_linux_dmabuf_v1 *manager =
+      wlr_linux_dmabuf_v1_create(display, 4, &feedback);
+  wlr_linux_dmabuf_feedback_v1_finish(&feedback);
+  if (manager)
+    wlr_linux_dmabuf_v1_set_check_dmabuf_callback(manager, hswlr_dmabuf_check, NULL);
+  return manager;
+}
+
+// The signal of a buffer which is emitted when it is destroyed.
+struct wl_signal *hswlr_buffer_destroy(struct wlr_buffer *buffer) {
+  return &buffer->events.destroy;
+}
+
+// Outputs -----------------------------------------------------------------------
+//
+// An output gives the clients a wl_output, which many of them refuse to start
+// without. Nothing is drawn on it: it only tells the clients how large the screen
+// is.
+
+struct wlr_backend *hswlr_headless_backend_create(struct wl_display *display) {
+  return wlr_headless_backend_create(wl_display_get_event_loop(display));
+}
+
+static int hswlr_output_set_mode(struct wlr_output *output, int width, int height) {
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  wlr_output_state_set_enabled(&state, true);
+  wlr_output_state_set_custom_mode(&state, width, height, 60000);
+  bool ok = wlr_output_commit_state(output, &state);
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
+// Makes an output of the given size, and the wl_output for it. Returns NULL if it
+// cannot be made.
+struct wlr_output *hswlr_output_create(struct wlr_backend *backend,
+                                       struct wl_display *display, int width, int height) {
+  struct wlr_output *output = wlr_headless_add_output(backend, width, height);
+  if (!output)
+    return NULL;
+  if (!hswlr_output_set_mode(output, width, height)) {
+    wlr_output_destroy(output);
+    return NULL;
+  }
+  wlr_output_create_global(output, display);
+  return output;
+}
+
+int hswlr_output_resize(struct wlr_output *output, int width, int height) {
+  return hswlr_output_set_mode(output, width, height);
+}

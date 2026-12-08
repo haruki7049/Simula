@@ -1,0 +1,142 @@
+{-# LANGUAGE DisambiguateRecordFields #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StaticPointers #-}
+
+-- | Hooks of the @hswlroots@ package.
+--
+-- wlroots includes @xdg-shell-protocol.h@ from its own headers and expects the
+-- user to provide it. This generates it with @wayland-scanner@ from the XML of
+-- @wayland-protocols@, before the library is built.
+--
+-- The output goes to the library's autogen directory under @dist-newstyle@, which
+-- Cabal already puts on the C include path.
+module SetupHooks (setupHooks) where
+
+import Control.Monad (filterM, when)
+import Control.Monad.IO.Class (liftIO)
+import Data.List (isSuffixOf)
+import Data.List.NonEmpty (NonEmpty (..))
+import Distribution.Simple.LocalBuildInfo (interpretSymbolicPathLBI)
+import Distribution.Simple.SetupHooks
+import Distribution.Utils.Path (getSymbolicPath, makeRelativePathEx)
+import System.Directory
+  ( createDirectoryIfMissing,
+    doesDirectoryExist,
+    doesFileExist,
+    findExecutable,
+    listDirectory,
+    makeAbsolute,
+    removeFile,
+    removePathForcibly,
+  )
+import System.FilePath (dropExtension, normalise, takeDirectory, takeExtension)
+import qualified System.FilePath as FP
+import System.Process (readProcess, readProcessWithExitCode)
+
+setupHooks :: SetupHooks
+setupHooks =
+  noSetupHooks
+    { buildHooks =
+        noBuildHooks
+          { preBuildComponentRules = Just (rules (static ()) protocolRules)
+          }
+    }
+
+-- | Argument of the generation. Cabal re-runs the rule whenever this value differs
+-- from the one of the previous build, e.g. after an upgrade of wayland-scanner or
+-- of wayland-protocols.
+type ScanInput =
+  ( FilePath, -- wayland-scanner
+    String, -- version of wayland-scanner
+    FilePath, -- the XML of xdg_shell
+    FilePath, -- output directory
+    FilePath, -- build directory of the component
+    [FilePath] -- C sources of the component
+  )
+
+-- | The generated header.
+headerFile :: FilePath
+headerFile = "xdg-shell-protocol.h"
+
+-- | The generated Haskell module. Cabal runs a pre-build rule only if one of its
+-- outputs is demanded, and a header alone is not: this autogen module is.
+versionModule :: FilePath
+versionModule = "Wlroots/Generated.hs"
+
+protocolRules :: PreBuildComponentInputs -> RulesM ()
+protocolRules PreBuildComponentInputs {localBuildInfo = lbi, targetInfo = target} =
+  case targetComponent target of
+    -- Only the library compiles C code against the header.
+    CLib lib -> do
+      let clbi = targetCLBI target
+          autogenDir = autogenComponentModulesDir lbi clbi
+      scanner <- liftIO findScanner
+      -- wayland-scanner prints its version on the standard error
+      version <- liftIO (takeWhile (/= '\n') . (\(_, out, err) -> out ++ err) <$> readProcessWithExitCode scanner ["--version"] "")
+      xml <- liftIO findXml
+      let input :: ScanInput
+          input =
+            ( scanner,
+              version,
+              xml,
+              interpretSymbolicPathLBI lbi autogenDir,
+              interpretSymbolicPathLBI lbi (componentBuildDir lbi clbi),
+              map getSymbolicPath (cSources (libBuildInfo lib))
+            )
+          output = Location autogenDir . makeRelativePathEx
+      -- cabal-install skips the build, including these rules, while no monitored
+      -- file changes. A monitor on a file that never exists is always considered
+      -- changed, so a new wayland-scanner or wayland-protocols is noticed on every
+      -- build.
+      addRuleMonitors [monitorFileExistence ".always-check-wayland-scanner"]
+      registerRule_ "xdg-shell" $
+        staticRule
+          (mkCommand (static Dict) (static generate) input)
+          []
+          (output versionModule :| [output headerFile])
+    _ -> pure ()
+
+-- | @wayland-scanner@ in @PATH@.
+findScanner :: IO FilePath
+findScanner =
+  findExecutable "wayland-scanner" >>= maybe (fail "wayland-scanner not found in PATH") makeAbsolute
+
+-- | The XML of @xdg_shell@ in the data directory of @wayland-protocols@, which
+-- @pkg-config@ knows.
+findXml :: IO FilePath
+findXml = do
+  dir <- takeWhile (/= '\n') <$> readProcess "pkg-config" ["--variable=pkgdatadir", "wayland-protocols"] ""
+  let xml = normalise (dir FP.</> "stable" FP.</> "xdg-shell" FP.</> "xdg-shell.xml")
+  found <- doesFileExist xml
+  if found then pure xml else fail ("xdg-shell.xml not found: " ++ xml)
+
+generate :: ScanInput -> IO ()
+generate (scanner, version, xml, outDir, buildDir, cSourcePaths) = do
+  -- Remove old outputs so that a failed run cannot leave stale files behind.
+  mapM_ (removePathForcibly . (outDir FP.</>)) [headerFile, versionModule]
+  -- Cabal only compares a C source with its object file, not with the headers it
+  -- includes, so drop the objects to have them compiled against the new header.
+  removeObjects buildDir cSourcePaths
+  createDirectoryIfMissing True (takeDirectory (outDir FP.</> versionModule))
+  _ <- readProcess scanner ["server-header", xml, outDir FP.</> headerFile] ""
+  writeFile (outDir FP.</> versionModule) $
+    unlines
+      [ "module Wlroots.Generated (waylandScannerVersion) where",
+        "",
+        "-- | Output of @wayland-scanner --version@ which generated the protocol headers.",
+        "waylandScannerVersion :: String",
+        "waylandScannerVersion = " ++ show version
+      ]
+
+-- | Recursively remove the object files built from the given C sources.
+removeObjects :: FilePath -> [FilePath] -> IO ()
+removeObjects dir sources = do
+  exists <- doesDirectoryExist dir
+  when exists $ do
+    entries <- map (dir FP.</>) <$> listDirectory dir
+    mapM_ (`removeObjects` sources) =<< filterM doesDirectoryExist entries
+    mapM_ removeFile . filter isObject =<< filterM doesFileExist entries
+  where
+    isObject path =
+      takeExtension path `elem` [".o", ".dyn_o", ".p_o", ".p_dyn_o"]
+        && any (\src -> normalise (dropExtension src) `isSuffixOf` dropExtension path) sources

@@ -51,6 +51,14 @@
             GODOT # Godot game engine
             pkgs.nil # Nix LSP
             pkgs.just # Just task runner
+            pkgs.pkg-config
+            pkgs.wayland-scanner
+          ];
+
+          buildInputs = [
+            pkgs.wlroots_0_20
+            # pkgs.wayland
+            # pkgs.wayland-protocols
           ];
 
           # The game, exported with the Godot export templates.

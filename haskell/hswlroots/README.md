@@ -1,0 +1,113 @@
+# hswlroots
+
+Haskell bindings to [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots)
+0.20, the library for building Wayland compositors.
+
+The bindings cover what a compositor needs to show the windows of clients and to
+feed input to them, without any display or input devices of its own. That is the
+case of a compositor embedded in another program, such as a game: it shows the
+buffers of the clients itself, so it has no renderer of wlroots, and its only
+output is a virtual one which tells the clients how large the screen is.
+
+| Module | Covers |
+| ------------------- | ------------------------------------------------------------------------- |
+| `Wlroots.Wayland` | The display, its event loop and sockets, and listeners on signals |
+| `Wlroots.Render` | The pixman renderer, which draws with the CPU (not needed without a renderer) |
+| `Wlroots.Compositor`| `wl_compositor`, `wl_subcompositor`, `wl_data_device_manager`, surfaces |
+| `Wlroots.XdgShell` | `xdg_shell` and its toplevel windows |
+| `Wlroots.Seat` | The seat, the pointer and a keyboard which the compositor itself drives |
+| `Wlroots.Buffer` | The buffers of the clients: shared memory (copying of pixels and of the damaged box), DMA-BUFs (file descriptors, planes, fences, copying), and locking |
+| `Wlroots.Output` | The headless backend, and a virtual output which gives the clients a `wl_output` |
+
+Everything else of wlroots (the other backends, the scene graph, and the other
+protocols) is not bound yet.
+
+## Using it
+
+Every function works in any `MonadIO`, such as `IO` or the `GodotM` of `gdext`.
+A listener runs in the monad of the caller of `listen`, which has to be a
+`MonadUnliftIO`.
+
+```haskell
+display <- displayCreate
+renderer <- pixmanRendererCreate
+_ <- rendererInitWlDisplay renderer display
+_ <- compositorCreate display 6 renderer
+shell <- xdgShellCreate display 6
+Just socket <- displayAddSocketAuto display
+
+listener <- xdgShellNewToplevel shell >>= \signal -> listen signal $ \toplevel -> do
+  surface <- toplevelSurface toplevel
+  -- ...
+  pure ()
+
+loop <- displayGetEventLoop display
+-- Every frame of the program; the listeners run in here
+_ <- eventLoopDispatch loop 0
+displayFlushClients display
+```
+
+A compositor without a renderer takes the buffers of its clients itself:
+
+```haskell
+display <- displayCreate
+_ <- compositorCreate display 6 nullPtr
+shm <- shmCreate display             -- clients which draw in memory
+dmabuf <- linuxDmabufCreate display dev -- clients which draw with a GPU
+backend <- headlessBackendCreate display
+_ <- backendStart backend
+Just output <- outputCreate backend display 1280 720
+```
+
+In the listener for the commit of a surface, `surfaceBuffer` gives the buffer. It
+is valid only during that signal, so lock it with `bufferLock` to keep it, and
+release it with `bufferUnlock` when it has been replaced and is no longer read.
+
+## Design
+
+- A pointer to a struct of wlroots is a plain `Ptr`. Haskell does not own any
+  memory of wlroots, so the order of destruction is the one of wlroots: remove
+  your listeners first, then destroy the display, then the renderer.
+- Signals are heard with `listen`. A listener runs on the thread which calls
+  `eventLoopDispatch`, so it may call back into the program freely. An
+  exception in a listener is reported and dropped, because it could not cross
+  into C.
+- `cbits/hswlroots.c` holds what Haskell cannot express: the `wl_listener`
+  glue, access to the fields of structs, and a keyboard whose keys the
+  compositor feeds in. Functions of wlroots which only take plain arguments are
+  imported directly.
+- A DMA-BUF is described by `bufferDmabuf` and is never copied by the bindings:
+  the program imports the file descriptors into its own GPU. `dmabufReady`
+  tells whether the GPU of the client has finished with it, and
+  `dmabufCopyBgra` is a slow copy through the CPU for when an import is not
+  possible.
+- Destroy the backend with `backendDestroy` before the display.
+- wlroots is not thread safe. Use one thread, and call from it everything on the
+  same display.
+- Its API is unstable, so the package is bound to one version. It is compiled
+  with `-DWLR_USE_UNSTABLE`, which wlroots demands.
+- The discrete value of a scroll is counted in 1/120 of a wheel step by wlroots.
+  `pointerNotifyAxis` takes whole steps and converts them; passing steps
+  as they are makes wlroots swallow the event.
+
+## Building
+
+The libraries are found with `pkg-config`: `wlroots-0.20`, `wayland-server`,
+`xkbcommon` and `pixman-1`. The development shell of this repository provides
+them.
+
+wlroots includes `xdg-shell-protocol.h` from its own headers and expects the user
+to provide it. The package has `build-type: Hooks`, and `SetupHooks.hs` generates
+the header before the library is built: it runs `wayland-scanner server-header`
+on `xdg-shell.xml`, which it finds in the data directory of `wayland-protocols`
+through `pkg-config`. The header goes to the autogen directory of the build, and
+is not kept in the repository. The hooks need `wayland-scanner` in `PATH` and
+`wayland-protocols` for `pkg-config`, which the development shell provides, and
+Cabal 3.14 or later (as for `gdext`).
+
+## Tests
+
+`cabal test hswlroots-tests` tests the listeners, the copying of shared memory
+and of DMA-BUF buffers (made by a small C helper in `../hswlroots-tests/test/cbits`), and starts and
+stops whole compositors, with and without a renderer, and with a virtual output,
+without clients.
