@@ -43,6 +43,7 @@ import Godot.Enums.S (SubViewportUpdateMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
+import Simula.Config (Settings (..), loadSettings)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
 import Simula.Wayland (Server, processServer, serverInput, startServer, stopServer)
 import System.Environment (lookupEnv)
@@ -106,7 +107,10 @@ ready root = do
   -- The player wears the headset, and cannot see the mouse: capture it
   server <-
     if startsCompositor launch
-      then startServer root camera (capturesMouse launch (isJust rig))
+      then do
+        (settings, notes) <- liftIO loadSettings
+        mapM_ (say . ("[CONFIG] " ++)) notes
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings)
       else pure Nothing
   let built = Rig camera rig server
   case launch of

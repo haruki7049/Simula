@@ -85,3 +85,31 @@ Each phase is developed on its own topic branch.
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. `just smoke` and
 `just smoke-gpu` are not run by CI; the second needs a GPU. None of them runs a headset: what the headset shows, and
 the mouse and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
+
+### Configuration
+
+Simula reads `config.dhall` from `$XDG_CONFIG_HOME/Simula`, which is `~/.config/Simula` when `XDG_CONFIG_HOME` is not
+set (or is not an absolute path). When there is no file, Simula makes it with the defaults, and the directory if need be,
+and reads it. It never writes a file which is there. The file is readable by its owner only.
+
+The schema is that of the original Simula: one record, with the same fields, of the same types, in the same places. A
+`config.dhall` of the original is read as it is; see `haskell/simula/test/data/original-config.dhall`. One field is new:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `_workingDirectory` | `Optional Text` | Where the programs which Simula starts begin. Without it, or with `None Text`, the home directory |
+
+The file may leave `_workingDirectory` out. To set it, add it to the record:
+
+```dhall
+  , _scenes = [] : List Text
+  , _workingDirectory = Some "~/work"
+```
+
+The path is absolute, or starts with `~` for the home directory. A path which is not, and a directory which is not there,
+are told of in the log, and the home directory is used. A file which cannot be read, and a file which cannot be made, are told of in the same way, and the
+defaults are used in the place of the file: Simula starts anyway. What the configuration comes to is in the lines of the log which start with
+`[CONFIG]`.
+
+Every field is read and checked, but only `_workingDirectory` has an effect so far (it is the directory of the terminal
+which `F1` starts); the rest is for features which are not made yet.

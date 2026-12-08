@@ -27,6 +27,7 @@ module Simula.Wayland
 where
 
 import Control.Concurrent (forkIO)
+import Control.Exception (IOException, try)
 import Control.Monad (forM, forM_, join, unless, void, when)
 import Data.Either (isRight)
 import Data.List (find, partition)
@@ -96,6 +97,7 @@ import Simula.Wayland.Stack
 import Simula.Wayland.Vulkan (Image (..), initVulkan, probeDmabuf, renderNode)
 import Simula.Window
 import System.Environment (getEnvironment, lookupEnv)
+import System.IO (hPutStrLn, stderr)
 import System.Process (CreateProcess (..), createProcess, proc, waitForProcess)
 import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Wlroots.Buffer
@@ -198,6 +200,8 @@ data Server = Server
     backend :: Ptr Backend,
     -- | The name of the socket of the display, which clients are pointed to
     socketName :: Maybe String,
+    -- | The directory which the programs which are started begin in
+    workingDirectory :: FilePath,
     state :: IORef State
   }
 
@@ -309,17 +313,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> GodotM (Maybe Server)
-startServer object cameraNode capture = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> GodotM (Maybe Server)
+startServer object cameraNode capture directory = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> Presenter -> GodotM Server
-start object cameraNode capture presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> Presenter -> GodotM Server
+start object cameraNode capture directory presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -349,7 +353,7 @@ start object cameraNode capture presenterValue = do
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
   stateRef <- newIORef (State Nothing [] 1 Nothing Nothing 0 takesDmabuf (960, 540) capture)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   modifyState created (\s -> s {shellListener = Just listener})
@@ -828,8 +832,9 @@ keyPressed w time code pressed = do
 
 -- Commands --------------------------------------------------------------------
 
--- | Starts a terminal on the display of the compositor. The command is that of
--- @SIMULA_TERMINAL@, @foot@ if it is not set.
+-- | Starts a terminal on the display of the compositor, in the working directory of
+-- the configuration. The command is that of @SIMULA_TERMINAL@, @foot@ if it is not
+-- set. A terminal which cannot be started is told of, and does not stop the game.
 launchTerminal :: Server -> GodotM ()
 launchTerminal w = case socketName w of
   Nothing -> say "[WAYLAND] There is no socket to start a client on"
@@ -840,9 +845,11 @@ launchTerminal w = case socketName w of
       [] -> say "[WAYLAND] SIMULA_TERMINAL is empty"
       program : arguments -> liftIO $ do
         let withDisplay = ("WAYLAND_DISPLAY", name) : filter ((/= "WAYLAND_DISPLAY") . fst) environment
-        (_, _, _, handle) <- createProcess (proc program arguments) {env = Just withDisplay}
-        -- Reaps the child when it ends
-        void (forkIO (void (waitForProcess handle)))
+        started <- try (createProcess (proc program arguments) {env = Just withDisplay, cwd = Just (workingDirectory w)})
+        case started of
+          Left failure -> hPutStrLn stderr ("[WAYLAND] Could not start " ++ command ++ ": " ++ show (failure :: IOException))
+          -- Reaps the child when it ends
+          Right (_, _, _, handle) -> void (forkIO (void (waitForProcess handle)))
 
 -- | Asks the client of the window with the keyboard focus to close it.
 closeFocused :: Server -> GodotM ()
