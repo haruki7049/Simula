@@ -167,7 +167,9 @@ foreign import ccall unsafe "hswlr_subsurface_position"
 subsurfacePosition :: (MonadIO m) => Ptr Subsurface -> m (Int, Int)
 subsurfacePosition subsurface = liftIO $ alloca $ \x -> alloca $ \y -> do
   c_subsurfacePosition subsurface x y
-  (,) <$> (fromIntegral <$> peek x) <*> (fromIntegral <$> peek y)
+  px <- peek x
+  py <- peek y
+  pure (fromIntegral px, fromIntegral py)
 
 foreign import ccall unsafe "hswlr_surface_tree_count"
   c_surfaceTreeCount :: Ptr Surface -> IO CSize

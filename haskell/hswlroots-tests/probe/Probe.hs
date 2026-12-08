@@ -132,8 +132,11 @@ popup new = do
   watchSubsurfaces onSurface "a popup" surface
   popupNewPopup new >>= \signal -> hear listeners signal popup
   surfaceCommit surface >>= \signal -> hear onSurface signal $ \(_ :: Ptr ()) -> do
+    -- A popup is shown only after its first commit has been answered
+    initial <- popupInitialCommit new
+    when initial (popupScheduleConfigure new)
     geometry <- popupGeometry new
-    inWindow <- popupToplevelCoords new 0 0
+    inWindow <- popupSurfaceOrigin new
     putStrLn ("  popup commit: geometry=" ++ show geometry ++ " in the window: " ++ show inWindow)
 
 -- | Moves the pointer and presses and releases the left button on the surface.

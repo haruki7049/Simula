@@ -198,7 +198,9 @@ foreign import ccall unsafe "hswlr_cursor_request_hotspot"
 cursorRequestHotspot :: (MonadIO m) => Ptr CursorRequest -> m (Int, Int)
 cursorRequestHotspot request = liftIO $ alloca $ \x -> alloca $ \y -> do
   c_cursorRequestHotspot request x y
-  (,) <$> (fromIntegral <$> peek x) <*> (fromIntegral <$> peek y)
+  px <- peek x
+  py <- peek y
+  pure (fromIntegral px, fromIntegral py)
 
 foreign import ccall unsafe "hswlr_cursor_request_allowed"
   c_cursorRequestAllowed :: Ptr Seat -> Ptr CursorRequest -> IO CInt

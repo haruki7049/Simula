@@ -43,7 +43,7 @@ import Godot.Enums.S (SubViewportUpdateMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
-import Simula.Launch (Launch (..), decide)
+import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
 import Simula.Wayland (Server, processServer, serverInput, startServer, stopServer)
 import System.Environment (lookupEnv)
 
@@ -104,9 +104,10 @@ ready root = do
   addChild root camera
   camera3DMakeCurrent camera
   -- The player wears the headset, and cannot see the mouse: capture it
-  server <- case launch of
-    Smoke -> pure Nothing
-    _ -> startServer root camera (launch == WithVR && isJust rig)
+  server <-
+    if startsCompositor launch
+      then startServer root camera (capturesMouse launch (isJust rig))
+      else pure Nothing
   let built = Rig camera rig server
   case launch of
     Smoke -> smoke built root
@@ -125,7 +126,7 @@ process ref delta = do
 onInput :: Ref Rig -> InputEvent -> GodotM ()
 onInput ref event = do
   rig <- getState ref
-  forM_ (compositor rig) $ \server -> () <$ serverInput event server
+  forM_ (compositor rig) (serverInput event)
 
 -- | Stops the compositor before the scene is freed, so that nothing calls back
 -- into it.

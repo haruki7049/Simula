@@ -1,5 +1,6 @@
 module WaylandSpec (spec) where
 
+import Control.Monad ((>=>))
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Foreign.C.Types (CInt)
 import Foreign.Marshal.Utils (with)
@@ -48,7 +49,7 @@ spec = describe "Wlroots.Wayland" $ do
   it "hands the listener the data of a signal with the type of the signal" $ do
     signal <- newSignal :: IO (Ptr (Signal CInt))
     received <- newIORef Nothing
-    listener <- listen signal (\payload -> peek payload >>= writeIORef received . Just)
+    listener <- listen signal (peek >=> writeIORef received . Just)
     with 42 (emitSignal signal)
     unlisten listener
     freeSignal signal

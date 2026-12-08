@@ -29,9 +29,8 @@ where
 import Control.Concurrent (forkIO)
 import Control.Monad (forM, forM_, join, unless, void, when)
 import Data.Either (isRight)
-import Data.List (find, minimumBy, partition)
+import Data.List (find, partition)
 import Data.Maybe (fromMaybe, isJust, isNothing)
-import Data.Ord (comparing)
 import Data.Word (Word32, Word8)
 import Foreign.Ptr (Ptr, intPtrToPtr, nullPtr)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -91,7 +90,7 @@ import Godot.Enums.R (RenderingDeviceDriverResource (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
-import Simula.Wayland.Keymap (evdevButton, evdevKey)
+import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Present
 import Simula.Wayland.Stack
 import Simula.Wayland.Vulkan (Image (..), initVulkan, probeDmabuf, renderNode)
@@ -478,7 +477,7 @@ onMap w identifier = do
   let ahead = turnAround (spreadAngle open) (forwardOf rowX rowY rowZ)
       (position, yaw) = placeAhead origin ahead spawnDistance
   node3DSetPosition node position
-  node3DSetRotation node (Vector3 0 (yaw) 0)
+  node3DSetRotation node (Vector3 0 yaw 0)
   nodeAddChild (parent w) node False NodeInternalModeDisabled
   modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
   focusWindow w identifier
@@ -497,11 +496,8 @@ onUnmap w identifier = do
     modifyState w (\x -> x {focused = Nothing})
     keyboardClearFocus (seat w)
     -- The newest window which is left gets the focus
-    left <- filter (\x -> windowId x /= identifier && isJust (windowShown x)) . windows <$> readState w
-    mapM_ (focusWindow w . windowId) (lastOf left)
-  where
-    lastOf [] = Nothing
-    lastOf items = Just (last items)
+    others <- windows <$> readState w
+    mapM_ (focusWindow w) (nextFocus identifier [(windowId x, isJust (windowShown x)) | x <- others])
 
 onDestroy :: Server -> WindowId -> GodotM ()
 onDestroy w identifier = do
@@ -594,7 +590,7 @@ showRegion shown (width, height) allocatedWidth = do
   shaderMaterialSetShaderParameter
     (shownMaterial shown)
     "uv_scale"
-    (VariantVector2 (Vector2 (fromIntegral width / fromIntegral (max 1 allocatedWidth)) 1))
+    (VariantVector2 (Vector2 (uvScale width allocatedWidth) 1))
 
 -- | Shows a buffer whose pixels the CPU copies, given the copy: its damaged box
 -- goes into the next image of the ring. That is a buffer in shared memory, or a
@@ -718,9 +714,7 @@ windowAt w (origin, direction) = do
       Transform3D (Basis rowX rowY rowZ) place <- node3DGetGlobalTransform (shownNode shown)
       pure [(window, distance, x, y) | Just (distance, x, y) <- [rayHit (frameOfRows place rowX rowY rowZ) (viewSize view) pixelsPerMeter origin direction]]
     _ -> pure []
-  pure $ case concat hits of
-    [] -> Nothing
-    found -> Just (minimumBy (comparing (\(_, distance, _, _) -> distance)) found)
+  pure (nearest (concat hits))
 
 -- | The ray which the mouse at the position makes, from the camera.
 rayOf :: Server -> (Float, Float) -> GodotM (Vector3, Vector3)
@@ -750,7 +744,7 @@ serverInput event w = do
           then do
             Vector2 dx dy <- inputEventMouseMotionGetRelative motion
             (width, height) <- gameSize w
-            modifyState w (\s -> let (x, y) = cursor s in s {cursor = (clampTo width (x + dx), clampTo height (y + dy))})
+            modifyState w (\s -> s {cursor = moveCursor (width, height) (cursor s) (dx, dy)})
             cursor <$> readState w
           else do
             Vector2 x y <- inputEventMouseGetPosition motion
@@ -768,28 +762,22 @@ serverInput event w = do
       code <- inputEventKeyGetPhysicalKeycode key
       pressed <- inputEventIsPressed key
       echo <- inputEventIsEcho key
-      case hotkey code of
-        Just action -> do
-          when (pressed && not echo) (action w)
-          pure True
-        Nothing -> do
-          -- The client repeats keys by itself
-          unless echo $ keyPressed w time code pressed
-          pure True
+      case keyRoute code pressed echo of
+        RunHotkey hotkey -> runHotkey hotkey w >> pure True
+        SwallowHotkey -> pure True
+        Ignore -> pure True
+        ToClient -> keyPressed w time code pressed >> pure True
     _ -> pure False
   -- What the clients are to hear of this goes out now, not with the next frame
   displayFlushClients (display w)
   pure consumed
-  where
-    clampTo limit value = max 0 (min limit value)
 
--- | The keys of the compositor itself, which no client hears of.
-hotkey :: Key -> Maybe (Server -> GodotM ())
-hotkey code = case code of
-  KeyF1 -> Just launchTerminal
-  KeyF2 -> Just closeFocused
-  KeyF3 -> Just toggleCapture
-  _ -> Nothing
+-- | Does what a key of the compositor itself says. No client hears of these keys.
+runHotkey :: Hotkey -> Server -> GodotM ()
+runHotkey hotkey = case hotkey of
+  StartTerminal -> launchTerminal
+  CloseFocused -> closeFocused
+  ToggleCapture -> toggleCapture
 
 -- | The pointer has moved to the position, in the coordinates of the game window.
 pointerMoved :: Server -> Word32 -> (Float, Float) -> GodotM ()
@@ -797,7 +785,7 @@ pointerMoved w time position = do
   ray@(origin, Vector3 dx dy dz) <- rayOf w position
   found <- windowAt w ray
   -- The ball is where the ray ends: at the window, or a little way ahead
-  let reach = maybe spawnDistance (\(_, distance, _, _) -> distance - 0.003) found
+  let reach = markerReach (fmap (\(_, distance, _, _) -> distance) found) spawnDistance
       Vector3 ox oy oz = origin
   node3DSetVisible (marker w) True
   node3DSetGlobalPosition (marker w) (Vector3 (ox + dx * reach) (oy + dy * reach) (oz + dz * reach))
@@ -822,13 +810,14 @@ pointerButton w time position index pressed = do
   when pressed $ forM_ found $ \(window, _, _, _) -> focusWindow w (windowId window)
   over <- hovered <$> readState w
   when (isJust over) $
-    case wheel index of
-      Just (Scroll vertical value steps) -> when pressed $ do
+    case buttonEvent index pressed of
+      Just (ScrollStep (Scroll vertical value steps)) -> do
         pointerNotifyAxis (seat w) time vertical value steps
         pointerNotifyFrame (seat w)
-      Nothing -> forM_ (evdevButton index) $ \code -> do
-        pointerNotifyButton (seat w) time code pressed
+      Just (PressButton code isPressed) -> do
+        pointerNotifyButton (seat w) time code isPressed
         pointerNotifyFrame (seat w)
+      Nothing -> pure ()
 
 keyPressed :: Server -> Word32 -> Key -> Bool -> GodotM ()
 keyPressed w time code pressed = do

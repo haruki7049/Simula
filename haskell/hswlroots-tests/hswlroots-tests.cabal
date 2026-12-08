@@ -1,10 +1,11 @@
-cabal-version: 3.14
-name:          hswlroots-tests
-version:       0.1.0.0
-license:       MIT
-author:        haruki7049
-maintainer:    tontonkirikiri@gmail.com
-build-type:    Simple
+cabal-version:      3.14
+name:               hswlroots-tests
+version:            0.1.0.0
+license:            MIT
+author:             haruki7049
+maintainer:         tontonkirikiri@gmail.com
+build-type:         Simple
+extra-source-files: test/cbits/*.h
 
 -- The tests of hswlroots. They are not a part of the hswlroots package: cabal
 -- repl fails for a package with build-type: Hooks which has an enabled test
@@ -34,12 +35,20 @@ test-suite tests
   main-is:           Spec.hs
   other-modules:
     BufferSpec
+    ClientSpec
     CompositorSpec
+    Harness
+    TestClient
     WaylandSpec
 
-  c-sources:         test/cbits/test_buffer.c
+  c-sources:
+    test/cbits/test_buffer.c
+    test/cbits/test_client.c
+    test/cbits/xdg-shell-protocol.c
+
+  include-dirs:      test/cbits
   cc-options:        -DWLR_USE_UNSTABLE -Wall -Wextra
-  pkgconfig-depends: pixman-1, wayland-server, wlroots-0.20
+  pkgconfig-depends: pixman-1, wayland-client, wayland-server, wlroots-0.20
   build-depends:
     , base
     , directory

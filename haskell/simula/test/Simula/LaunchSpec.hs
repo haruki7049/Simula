@@ -1,6 +1,6 @@
 module Simula.LaunchSpec (spec) where
 
-import Simula.Launch (Launch (..), decide)
+import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
 import Test.Hspec
 
 spec :: Spec
@@ -17,3 +17,16 @@ spec = describe "decide" $ do
     decide (Just "") Nothing Nothing `shouldBe` WithVR
   it "prefers the smoke test over the other variables" $
     decide (Just "1") (Just "1") (Just "1") `shouldBe` Smoke
+
+  describe "startsCompositor" $
+    it "runs the compositor except in the smoke test, which has no Vulkan renderer" $
+      map startsCompositor [WithVR, DesktopOnly, Smoke] `shouldBe` [True, True, False]
+
+  describe "capturesMouse" $ do
+    it "captures the mouse of a player who wears the headset" $
+      capturesMouse WithVR True `shouldBe` True
+    it "leaves the mouse alone when the headset did not start" $
+      capturesMouse WithVR False `shouldBe` False
+    it "leaves the mouse alone on the desktop and in the smoke test" $ do
+      capturesMouse DesktopOnly True `shouldBe` False
+      capturesMouse Smoke True `shouldBe` False

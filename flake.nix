@@ -55,6 +55,14 @@
             pkgs.wayland-scanner
           ];
 
+          # The Wayland clients which `just smoke-gpu` starts: one which draws in shared
+          # memory, one with Vulkan and one with OpenGL ES
+          smokeClients = [
+            pkgs.foot
+            pkgs.vulkan-tools
+            pkgs.mesa-demos
+          ];
+
           # C libraries of hswlroots, and of the images which Simula makes with Vulkan
           buildInputs = [
             pkgs.wlroots_0_20
@@ -195,7 +203,7 @@
               };
 
               mkShellArgs = {
-                inherit nativeBuildInputs;
+                nativeBuildInputs = nativeBuildInputs ++ smokeClients;
               };
             };
           };

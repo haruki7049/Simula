@@ -47,3 +47,81 @@ smoke: build
     trap 'rm -f "$log"' EXIT
     SIMULA_SMOKE=1 godot --headless --xr-mode off --path ./godot --quit-after 1000 2>&1 | tee "$log"
     grep -qF '[SMOKE] PASS' "$log"
+
+# Shows the windows of real Wayland clients with a real GPU, and checks that they
+# are drawn. It opens a window of the game on the desktop and needs a GPU, so it
+# cannot run in CI. Clients: foot (shared memory), vkcube (a DMA-BUF of Vulkan),
+# es2gears_wayland (a DMA-BUF of OpenGL ES), and the latter again with the DMA-BUFs
+# copied through the CPU. Each is recorded as a sequence of PNG files, and the
+# pictures are compared: with a window and without, and, for the clients which
+# move, now and a little later.
+smoke-gpu: build
+    #!/usr/bin/env bash
+    set -uo pipefail
+    for tool in foot vkcube es2gears_wayland; do
+      command -v "$tool" >/dev/null || { echo "smoke-gpu: $tool is not found; enter the development shell"; exit 1; }
+    done
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    failures=0
+    ok() { echo "[SMOKE-GPU] ok: $*"; }
+    fail() { echo "[SMOKE-GPU] FAILED: $*"; failures=$((failures + 1)); }
+
+    # The newest picture of a recording, and the one the given number of pictures before it
+    frame() { ls "$1"/frame*.png | sort | tail -n "$2" | head -n 1; }
+    # Waits up to the given number of seconds for the pattern to appear in the file
+    wait_for() {
+      for ((i = 0; i < $3 * 10; i++)); do grep -q -- "$1" "$2" && return 0; sleep 0.1; done
+      return 1
+    }
+    # Looks for errors of the engine in the first lines of a log
+    clean() { ! head -n "$2" "$1" | grep -qE '^(ERROR|SCRIPT ERROR)'; }
+
+    # Without a client: starts, listens and quits on its own
+    dir=$work/baseline; mkdir -p "$dir"
+    DEBUG=1 godot --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 90 >"$dir/godot.log" 2>&1
+    [ $? -eq 0 ] && ok "baseline: the game quits on its own" || fail "baseline: the game does not quit with exit code 0"
+    grep -q "Listening on" "$dir/godot.log" && ok "baseline: the compositor listens" || fail "baseline: the compositor does not listen"
+    clean "$dir/godot.log" "$(wc -l <"$dir/godot.log")" && ok "baseline: no errors" || fail "baseline: errors in the log"
+    baseline=$(frame "$dir" 1)
+
+    # With a client: name, mode of the DMA-BUFs, how the window is told to be shown, whether it moves, the client
+    scenario() {
+      local name=$1 mode=$2 kind=$3 moves=$4
+      shift 4
+      local dir=$work/$name; mkdir -p "$dir"
+      SIMULA_DMABUF=$mode DEBUG=1 godot --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 100000 >"$dir/godot.log" 2>&1 &
+      local godot_pid=$!
+      if ! wait_for "Listening on" "$dir/godot.log" 30; then
+        fail "$name: the compositor does not listen"; kill -9 "$godot_pid" 2>/dev/null; wait "$godot_pid" 2>/dev/null; return
+      fi
+      local socket
+      socket=$(sed -n 's/.*Listening on \([^.]*\)\..*/\1/p' "$dir/godot.log" | head -n 1)
+      WAYLAND_DISPLAY=$socket timeout 90 "$@" >"$dir/client.log" 2>&1 &
+      local client_pid=$!
+      if wait_for "Window 1:" "$dir/godot.log" 30; then
+        # Lets the window be drawn for a while
+        sleep 4
+      fi
+      local lines
+      lines=$(wc -l <"$dir/godot.log")
+      kill -INT "$godot_pid" 2>/dev/null
+      for ((i = 0; i < 50; i++)); do kill -0 "$godot_pid" 2>/dev/null || break; sleep 0.1; done
+      kill -9 "$godot_pid" 2>/dev/null
+      kill "$client_pid" 2>/dev/null
+      wait "$godot_pid" "$client_pid" 2>/dev/null
+
+      if grep -q "Window 1: .* pixels $kind" "$dir/godot.log"; then ok "$name: the window is shown $kind"; else fail "$name: the window is not shown $kind"; fi
+      clean "$dir/godot.log" "$lines" && ok "$name: no errors" || fail "$name: errors in the log"
+      if cmp -s "$(frame "$dir" 1)" "$baseline"; then fail "$name: the picture is the same as without a window"; else ok "$name: the picture has the window"; fi
+      if [ "$moves" = yes ]; then
+        if cmp -s "$(frame "$dir" 1)" "$(frame "$dir" 15)"; then fail "$name: the picture does not change"; else ok "$name: the picture changes"; fi
+      fi
+    }
+
+    scenario foot import "in shared memory" no foot -e sh -c 'ls --color=always /; sleep 60'
+    scenario vkcube import "as a DMA-BUF" yes vkcube
+    scenario es2gears import "as a DMA-BUF" yes es2gears_wayland
+    scenario es2gears-copy copy "in shared memory" yes es2gears_wayland
+
+    if [ "$failures" -eq 0 ]; then echo "[SMOKE-GPU] PASS"; else echo "[SMOKE-GPU] FAIL ($failures)"; exit 1; fi

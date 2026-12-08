@@ -26,12 +26,14 @@ module Wlroots.XdgShell
     -- * Popups
     Popup,
     popupNewPopup,
+    popupInitialCommit,
+    popupScheduleConfigure,
     popupDestroy,
     popupSurface,
     popupParent,
     popupPosition,
     popupGeometry,
-    popupToplevelCoords,
+    popupSurfaceOrigin,
     popupSurfaceAt,
     popupPopupSurfaceAt,
   )
@@ -259,15 +261,16 @@ foreign import ccall unsafe "hswlr_xdg_popup_geometry"
 popupGeometry :: (MonadIO m) => Ptr Popup -> m Box
 popupGeometry popup = liftIO (readBox (c_popupGeometry popup))
 
-foreign import ccall unsafe "hswlr_xdg_popup_toplevel_coords"
-  c_popupToplevelCoords :: Ptr Popup -> CInt -> CInt -> Ptr CInt -> Ptr CInt -> IO ()
+foreign import ccall unsafe "hswlr_xdg_popup_surface_origin"
+  c_popupSurfaceOrigin :: Ptr Popup -> Ptr Double -> Ptr Double -> IO ()
 
--- | Turns a position in the surface of the popup into one in the surface of the
--- window which it belongs to, however many popups are in between.
-popupToplevelCoords :: (MonadIO m) => Ptr Popup -> Int -> Int -> m (Int, Int)
-popupToplevelCoords popup x y = liftIO $ alloca $ \toplevelX -> alloca $ \toplevelY -> do
-  c_popupToplevelCoords popup (fromIntegral x) (fromIntegral y) toplevelX toplevelY
-  (,) <$> (fromIntegral <$> peek toplevelX) <*> (fromIntegral <$> peek toplevelY)
+-- | Where the surface of the popup is, in the coordinates of the surface of the
+-- window which it belongs to, however many popups are in between. 'popupPosition'
+-- is in the coordinates of the parent of the popup, which may be another popup.
+popupSurfaceOrigin :: (MonadIO m) => Ptr Popup -> m (Double, Double)
+popupSurfaceOrigin popup = liftIO $ alloca $ \x -> alloca $ \y -> do
+  c_popupSurfaceOrigin popup x y
+  (,) <$> peek x <*> peek y
 
 foreign import ccall unsafe "hswlr_xdg_popup_surface_at"
   c_popupSurfaceAt :: SurfaceAt Popup
@@ -282,3 +285,20 @@ foreign import ccall unsafe "hswlr_xdg_popup_popup_surface_at"
 -- | Like 'toplevelPopupSurfaceAt', for the popups of the popup.
 popupPopupSurfaceAt :: (MonadIO m) => Ptr Popup -> Double -> Double -> m (Maybe (Ptr Surface, Double, Double))
 popupPopupSurfaceAt popup x y = liftIO (surfaceAt c_popupPopupSurfaceAt popup x y)
+
+foreign import ccall unsafe "hswlr_xdg_popup_initial_commit"
+  c_popupInitialCommit :: Ptr Popup -> IO CInt
+
+-- | Whether the commit being handled is the first one of the popup, which the
+-- compositor has to answer with 'popupScheduleConfigure'. Until it does, the
+-- client does not get to draw the popup.
+popupInitialCommit :: (MonadIO m) => Ptr Popup -> m Bool
+popupInitialCommit popup = liftIO $ (/= 0) <$> c_popupInitialCommit popup
+
+foreign import ccall unsafe "hswlr_xdg_popup_schedule_configure"
+  c_popupScheduleConfigure :: Ptr Popup -> IO ()
+
+-- | Sends the popup its configure event, with the position and the size which the
+-- client asked for. A popup is shown only after it has been configured.
+popupScheduleConfigure :: (MonadIO m) => Ptr Popup -> m ()
+popupScheduleConfigure popup = liftIO (c_popupScheduleConfigure popup)

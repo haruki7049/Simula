@@ -539,11 +539,20 @@ void hswlr_xdg_popup_geometry(struct wlr_xdg_popup *popup, int *x, int *y, int *
   *width = box.width;
   *height = box.height;
 }
-// A position in the surface of the popup, in the coordinates of the surface of the
-// window which it belongs to, however many popups are between them.
-void hswlr_xdg_popup_toplevel_coords(struct wlr_xdg_popup *popup, int x, int y,
-                                     int *toplevel_x, int *toplevel_y) {
-  wlr_xdg_popup_get_toplevel_coords(popup, x, y, toplevel_x, toplevel_y);
+// Where the surface of the popup is, in the coordinates of the surface of the window
+// which it belongs to, however many popups are between them. The position of a popup
+// is in the coordinates of its parent surface, so those of the popups above it are
+// added.
+void hswlr_xdg_popup_surface_origin(struct wlr_xdg_popup *popup, double *x, double *y) {
+  wlr_xdg_popup_get_position(popup, x, y);
+  struct wlr_xdg_popup *above = wlr_xdg_popup_try_from_wlr_surface(popup->parent);
+  while (above) {
+    double above_x, above_y;
+    wlr_xdg_popup_get_position(above, &above_x, &above_y);
+    *x += above_x;
+    *y += above_y;
+    above = wlr_xdg_popup_try_from_wlr_surface(above->parent);
+  }
 }
 struct wlr_surface *hswlr_xdg_popup_surface_at(struct wlr_xdg_popup *popup, double x,
                                                double y, double *sub_x, double *sub_y) {
@@ -628,4 +637,13 @@ void hswlr_cursor_request_hotspot(struct wlr_seat_pointer_request_set_cursor_eve
 int hswlr_cursor_request_allowed(struct wlr_seat *seat,
                                  struct wlr_seat_pointer_request_set_cursor_event *event) {
   return event->seat_client == seat->pointer_state.focused_client;
+}
+
+// Whether the commit being handled is the first one of the popup, which the
+// compositor has to answer with a configure event.
+int hswlr_xdg_popup_initial_commit(struct wlr_xdg_popup *popup) {
+  return popup->base->initial_commit;
+}
+void hswlr_xdg_popup_schedule_configure(struct wlr_xdg_popup *popup) {
+  wlr_xdg_surface_schedule_configure(popup->base);
 }

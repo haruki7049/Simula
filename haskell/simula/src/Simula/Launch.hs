@@ -5,6 +5,8 @@
 module Simula.Launch
   ( Launch (..),
     decide,
+    startsCompositor,
+    capturesMouse,
   )
 where
 
@@ -35,3 +37,14 @@ decide smoke underRr debug
   | Just _ <- underRr = DesktopOnly
   | Just _ <- debug = DesktopOnly
   | otherwise = WithVR
+
+-- | Whether the Wayland compositor runs. It needs a Vulkan renderer, which a run
+-- without a window, such as the smoke test, has not.
+startsCompositor :: Launch -> Bool
+startsCompositor launch = launch /= Smoke
+
+-- | Whether the mouse is captured from the start, given whether the headset is
+-- running. A player who wears one cannot see the mouse, so it is captured then;
+-- on the desktop it is left alone.
+capturesMouse :: Launch -> Bool -> Bool
+capturesMouse launch headsetRunning = launch == WithVR && headsetRunning
