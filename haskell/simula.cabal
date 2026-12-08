@@ -1,0 +1,55 @@
+cabal-version: 3.14
+name:          simula
+version:       0.0.0.0
+license:       MIT
+category:      Game
+build-type:    Simple
+
+common warnings
+  ghc-options: -Wall
+
+foreign-library simula-plugin
+  import:           warnings
+  type:             native-shared
+  hs-source-dirs:   plugin
+  default-language: GHC2024
+  ghc-options:      -threaded
+  build-depends:
+    , base
+    , gdext
+    , simula
+
+  other-modules:    Extension
+
+library
+  import:           warnings
+  hs-source-dirs:   src
+  exposed-modules:
+    Game
+    Game.Font
+    Game.Internal
+
+  build-depends:
+    , base
+    , gdext
+    , unliftio
+
+  default-language: GHC2024
+
+test-suite simula-test
+  import:             warnings
+  type:               exitcode-stdio-1.0
+  hs-source-dirs:     test
+  main-is:            Spec.hs
+  other-modules:
+    Game.FontSpec
+    Game.InternalSpec
+
+  build-tool-depends: hspec-discover:hspec-discover
+  build-depends:
+    , base
+    , gdext
+    , hspec
+    , simula
+
+  default-language:   GHC2024
