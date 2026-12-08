@@ -573,6 +573,13 @@ onMap w identifier = withWindow w identifier $ \window -> do
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
     -- A popup or a subsurface does not take the keyboard from its window
     when (isNothing below) $ focusWindow w identifier
+    -- wlroots maps what sits on a surface before it maps the surface itself, so a
+    -- subsurface which was there from the start has been mapped already, and has
+    -- nowhere to go until now
+    sitting <- windows <$> readState w
+    forM_ [x | x <- sitting, windowParent x == Just identifier, isNothing (windowShown x)] $ \child -> do
+      mapped <- surfaceMapped (windowSurface child)
+      when mapped $ onMap w (windowId child)
 
 -- | Puts a popup or a subsurface where its client says it is, on the quad of the
 -- window it sits on. It is shown once it is known how large it is.
