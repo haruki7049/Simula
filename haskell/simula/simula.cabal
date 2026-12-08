@@ -49,11 +49,12 @@ library
     , lens-family-core
     , process
     , text
+    , transformers
+    , unix
     , unliftio
+    , vector
+    , vulkan
 
-  c-sources:         cbits/gdvk.c
-  cc-options:        -Wall -Wextra
-  pkgconfig-depends: vulkan
   default-language:  GHC2024
 
 test-suite simula-test
