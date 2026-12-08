@@ -62,11 +62,13 @@ data Seen = Seen
     seenSubsurfacesGone :: Int,
     -- | The buffers which have a listener for their destruction
     seenHooked :: [Ptr Buffer],
-    seenBuffersGone :: Int
+    seenBuffersGone :: Int,
+    -- | The size of the buffer which was kept for each subsurface when it was heard of
+    seenKept :: [Maybe (Int, Int)]
   }
 
 emptySeen :: Seen
-emptySeen = Seen Nothing Nothing Nothing Nothing Nothing 0 [] False False False False [] [] 0 [] 0
+emptySeen = Seen Nothing Nothing Nothing Nothing Nothing 0 [] False False False False [] [] 0 [] 0 []
 
 -- | What the compositor has seen of the window, as the commits say.
 modifySeen :: IORef Seen -> (Seen -> Seen) -> IO ()
@@ -82,6 +84,8 @@ watchToplevels rig listeners seen = do
     onToplevel <- toplevelDestroy toplevel >>= \d -> scope d (modifySeen seen (\s -> s {seenToplevelDestroyed = True}))
     onSurface <- surfaceDestroy surface >>= \d -> scope d (modifySeen seen (\s -> s {seenSurfaceDestroyed = True}))
     modifySeen seen (\s -> s {seenToplevel = Just toplevel, seenSurface = Just surface})
+    -- Its commits are heard of from the start, so there is nothing to keep
+    surfaceTakeKept surface >>= mapM_ bufferUnlock
     toplevelSetAppId toplevel >>= \s -> hear onToplevel s $ \(_ :: Ptr ()) ->
       toplevelAppId toplevel >>= \a -> modifySeen seen (\x -> x {seenAppId = a})
     toplevelSetTitle toplevel >>= \s -> hear onToplevel s $ \(_ :: Ptr ()) ->
@@ -91,7 +95,11 @@ watchToplevels rig listeners seen = do
     surfaceNewSubsurface surface >>= \s -> hear onSurface s $ \subsurface -> do
       position <- subsurfacePosition subsurface
       child <- subsurfaceSurface subsurface
-      modifySeen seen (\x -> x {seenSubsurfaces = seenSubsurfaces x ++ [(subsurface, position, child)]})
+      -- It has committed its buffer before it was heard of
+      kept <- surfaceTakeKept child
+      size <- mapM bufferSize kept
+      mapM_ bufferUnlock kept
+      modifySeen seen (\x -> x {seenSubsurfaces = seenSubsurfaces x ++ [(subsurface, position, child)], seenKept = seenKept x ++ [size]})
       _ <- subsurfaceDestroy subsurface >>= \d -> scope d (modifySeen seen (\x -> x {seenSubsurfacesGone = seenSubsurfacesGone x + 1}))
       pure ()
     toplevelNewPopup toplevel >>= \s -> hear onToplevel s (watchPopup seen)
@@ -318,6 +326,15 @@ specSurfaces = describe "the surfaces of a window" $ do
       _ <- dispatchUntil rig ((== 2) . length <$> surfaceTree surface)
       tree <- surfaceTree surface
       tree `shouldBe` [(surface, 0, 0), (child, 30, 40)]
+
+  it "keeps the buffer which a subsurface committed before it was heard of" $
+    withWindow $ \rig _ client seen -> do
+      _ <- window seen
+      addSubsurface client (30, 40) (50, 20) 0xff00ff00
+      ok <- dispatchUntil rig ((== 1) . length . seenSubsurfaces <$> readIORef seen)
+      ok `shouldBe` True
+      kept <- seenKept <$> readIORef seen
+      kept `shouldBe` [Just (50, 20)]
 
   it "tells when a subsurface is destroyed, and leaves the tree with the window only" $
     withWindow $ \rig _ client seen -> do

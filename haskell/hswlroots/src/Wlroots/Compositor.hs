@@ -4,6 +4,7 @@
 module Wlroots.Compositor
   ( Compositor,
     compositorCreate,
+    compositorKeepBuffers,
     subcompositorCreate,
     dataDeviceManagerCreate,
 
@@ -51,6 +52,17 @@ foreign import ccall unsafe "wlr_compositor_create"
 -- surfaces are made into textures on commit.
 compositorCreate :: (MonadIO m) => Ptr Display -> Word32 -> Ptr Renderer -> m (Ptr Compositor)
 compositorCreate a b c = liftIO (c_compositorCreate a b c)
+
+foreign import ccall unsafe "hswlr_compositor_keep_buffers"
+  c_compositorKeepBuffers :: Ptr Compositor -> IO CInt
+
+-- | Keeps the latest buffer of every surface from the moment it is made, until the
+-- compositor takes it with 'surfaceTakeKept'. Without a renderer, a buffer lives
+-- only while the listeners of its commit run, and wlroots tells of a subsurface
+-- after it has committed its first buffer: only a surface which is kept from the
+-- start can show what it drew before it was heard of. Returns whether it worked.
+compositorKeepBuffers :: (MonadIO m) => Ptr Compositor -> m Bool
+compositorKeepBuffers compositor = liftIO $ (== 0) <$> c_compositorKeepBuffers compositor
 
 foreign import ccall unsafe "wlr_subcompositor_create"
   c_subcompositorCreate :: Ptr Display -> IO (Ptr ())

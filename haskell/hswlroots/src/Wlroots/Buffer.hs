@@ -7,6 +7,7 @@ module Wlroots.Buffer
   ( -- * Buffers
     Buffer,
     surfaceBuffer,
+    surfaceTakeKept,
     bufferLock,
     bufferUnlock,
     bufferSize,
@@ -77,6 +78,18 @@ foreign import ccall unsafe "hswlr_surface_buffer"
 surfaceBuffer :: (MonadIO m) => Ptr Surface -> m (Maybe (Ptr Buffer))
 surfaceBuffer surface = liftIO $ do
   buffer <- c_surfaceBuffer surface
+  pure (if buffer == nullPtr then Nothing else Just buffer)
+
+foreign import ccall unsafe "hswlr_surface_take_kept"
+  c_surfaceTakeKept :: Ptr Surface -> IO (Ptr Buffer)
+
+-- | The buffer which 'compositorKeepBuffers' kept last for the surface, locked for
+-- the caller, who has to unlock it with 'bufferUnlock' once it is done
+-- with it. Nothing if there is none. The surface is not kept any more after this,
+-- so a surface whose commits are heard of already takes it to let its buffers go.
+surfaceTakeKept :: (MonadIO m) => Ptr Surface -> m (Maybe (Ptr Buffer))
+surfaceTakeKept surface = liftIO $ do
+  buffer <- c_surfaceTakeKept surface
   pure (if buffer == nullPtr then Nothing else Just buffer)
 
 foreign import ccall unsafe "wlr_buffer_lock"

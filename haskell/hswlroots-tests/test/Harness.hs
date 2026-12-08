@@ -21,7 +21,7 @@ import System.FilePath ((</>))
 import System.Posix.Process (getProcessID)
 import TestClient (Client, startClient, stopClient)
 import Wlroots.Buffer (shmCreate)
-import Wlroots.Compositor (compositorCreate, dataDeviceManagerCreate, subcompositorCreate)
+import Wlroots.Compositor (compositorCreate, compositorKeepBuffers, dataDeviceManagerCreate, subcompositorCreate)
 import Wlroots.Render (pixmanRendererCreate, rendererDestroy, rendererInitWlDisplay)
 import Wlroots.Seat (Capability (..), Keyboard, Seat, keyboardCreate, keyboardDestroy, seatCreate, seatSetCapabilities)
 import Wlroots.Wayland
@@ -63,7 +63,9 @@ withRig withRenderer = bracket setup teardown . (\body (rig, _) -> body rig)
             _ <- rendererInitWlDisplay made display
             pure made
           else pure nullPtr
-      _ <- compositorCreate display 6 renderer
+      compositor <- compositorCreate display 6 renderer
+      -- As the compositor of Simula does, which has no renderer
+      unless withRenderer (void (compositorKeepBuffers compositor))
       unless withRenderer (void (shmCreate display))
       _ <- subcompositorCreate display
       _ <- dataDeviceManagerCreate display

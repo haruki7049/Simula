@@ -261,6 +261,105 @@ struct wlr_shm *hswlr_shm_create(struct wl_display *display) {
   return wlr_shm_create(display, 2, formats, 2);
 }
 
+// Keeping the first buffer of a surface -------------------------------------------
+//
+// Without a renderer, the buffer of a surface lives only while the listeners of its
+// commit run. wlroots tells of a subsurface when the commit of its parent adds it,
+// which is after the subsurface has committed its first buffer, so a listener put
+// on the subsurface then has missed that buffer. So the latest buffer of every
+// surface is kept from its creation, until the compositor takes it with
+// hswlr_surface_take_kept, which also ends the keeping.
+
+struct hswlr_keeper {
+  struct wl_listener commit;
+  struct wl_listener destroy;
+  struct wlr_surface *surface;
+  struct wlr_buffer *kept;
+  int taken;
+};
+
+static void hswlr_keeper_commit(struct wl_listener *listener, void *data) {
+  (void)data;
+  struct hswlr_keeper *keeper = wl_container_of(listener, keeper, commit);
+  struct wlr_buffer *current = keeper->surface->current.buffer;
+  if (current == keeper->kept)
+    return;
+  struct wlr_buffer *before = keeper->kept;
+  keeper->kept = current ? wlr_buffer_lock(current) : NULL;
+  if (before)
+    wlr_buffer_unlock(before);
+}
+
+static void hswlr_keeper_free(struct hswlr_keeper *keeper) {
+  wl_list_remove(&keeper->commit.link);
+  wl_list_remove(&keeper->destroy.link);
+  keeper->surface->data = NULL;
+  if (keeper->kept)
+    wlr_buffer_unlock(keeper->kept);
+  free(keeper);
+}
+
+static void hswlr_keeper_destroy(struct wl_listener *listener, void *data) {
+  (void)data;
+  struct hswlr_keeper *keeper = wl_container_of(listener, keeper, destroy);
+  hswlr_keeper_free(keeper);
+}
+
+struct hswlr_tracker {
+  struct wl_listener new_surface;
+  struct wl_listener destroy;
+};
+
+static void hswlr_tracker_new_surface(struct wl_listener *listener, void *data) {
+  (void)listener;
+  struct wlr_surface *surface = data;
+  struct hswlr_keeper *keeper = calloc(1, sizeof *keeper);
+  if (!keeper)
+    return;
+  keeper->surface = surface;
+  keeper->commit.notify = hswlr_keeper_commit;
+  keeper->destroy.notify = hswlr_keeper_destroy;
+  wl_signal_add(&surface->events.commit, &keeper->commit);
+  wl_signal_add(&surface->events.destroy, &keeper->destroy);
+  surface->data = keeper;
+}
+
+static void hswlr_tracker_destroy(struct wl_listener *listener, void *data) {
+  (void)data;
+  struct hswlr_tracker *tracker = wl_container_of(listener, tracker, destroy);
+  wl_list_remove(&tracker->new_surface.link);
+  wl_list_remove(&tracker->destroy.link);
+  free(tracker);
+}
+
+// Starts keeping the latest buffer of every surface which the compositor makes.
+// Returns 0 on success.
+int hswlr_compositor_keep_buffers(struct wlr_compositor *compositor) {
+  struct hswlr_tracker *tracker = calloc(1, sizeof *tracker);
+  if (!tracker)
+    return 1;
+  tracker->new_surface.notify = hswlr_tracker_new_surface;
+  tracker->destroy.notify = hswlr_tracker_destroy;
+  wl_signal_add(&compositor->events.new_surface, &tracker->new_surface);
+  wl_signal_add(&compositor->events.destroy, &tracker->destroy);
+  return 0;
+}
+
+// The buffer which was kept last, locked for the caller, who unlocks it. NULL if
+// there is none. The surface is not kept any more after this.
+struct wlr_buffer *hswlr_surface_take_kept(struct wlr_surface *surface) {
+  struct hswlr_keeper *keeper = surface->data;
+  if (!keeper || keeper->taken)
+    return NULL;
+  keeper->taken = 1;
+  // From now on commits are ignored: the listener only compares with the kept one
+  wl_list_remove(&keeper->commit.link);
+  wl_list_init(&keeper->commit.link);
+  struct wlr_buffer *taken = keeper->kept;
+  keeper->kept = NULL;
+  return taken;
+}
+
 // The buffer which the surface shows, or NULL.
 struct wlr_buffer *hswlr_surface_buffer(struct wlr_surface *surface) {
   return surface->current.buffer;
