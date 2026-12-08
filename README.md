@@ -47,7 +47,7 @@ Each phase is developed on its own topic branch.
      with a GPU are imported as images, so that Godot samples them as `Texture2DRD`.
    - [x] The mouse of the PC points at the windows with a ray from the camera, and a small ball in the room shows where
      it ends. The keyboard of the PC goes to the window with the focus, which a click changes.
-   - [ ] Verify on a headset: that the windows are seen, and that the mouse and the keyboard work while the headset
+   - [x] Verify on a headset: that the windows are seen, and that the mouse and the keyboard work while the headset
      is worn.
    - Not in this phase: subsurfaces and popups (a client which draws its decorations or menus in them shows only the
      main surface), `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
