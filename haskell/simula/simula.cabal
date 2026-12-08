@@ -27,6 +27,8 @@ library
   exposed-modules:
     Simula
     Simula.Launch
+    Simula.Surface
+    Simula.Window
 
   build-depends:
     , base
@@ -39,7 +41,10 @@ test-suite simula-test
   type:               exitcode-stdio-1.0
   hs-source-dirs:     test
   main-is:            Spec.hs
-  other-modules:      Simula.LaunchSpec
+  other-modules:
+    Simula.LaunchSpec
+    Simula.WindowSpec
+
   build-tool-depends: hspec-discover:hspec-discover
   build-depends:
     , base
