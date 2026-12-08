@@ -1,0 +1,70 @@
+cabal-version: 3.14
+name:          hswlroots-tests
+version:       0.1.0.0
+license:       MIT
+author:        haruki7049
+maintainer:    tontonkirikiri@gmail.com
+build-type:    Simple
+
+-- The tests of hswlroots. They are not a part of the hswlroots package: cabal
+-- repl fails for a package with build-type: Hooks which has an enabled test
+-- suite.
+common warnings
+  ghc-options: -Wall
+
+-- Empty: the Nix build of a package without a library produces no output.
+library
+  import:           warnings
+
+  -- wlroots and Wayland exist on Linux only
+  if !os(linux)
+    buildable: False
+
+  default-language: Haskell2010
+
+test-suite tests
+  import:            warnings
+
+  -- wlroots and Wayland exist on Linux only
+  if !os(linux)
+    buildable: False
+
+  type:              exitcode-stdio-1.0
+  hs-source-dirs:    test
+  main-is:           Spec.hs
+  other-modules:
+    BufferSpec
+    CompositorSpec
+    WaylandSpec
+
+  c-sources:         test/cbits/test_buffer.c
+  cc-options:        -DWLR_USE_UNSTABLE -Wall -Wextra
+  pkgconfig-depends: pixman-1, wayland-server, wlroots-0.20
+  build-depends:
+    , base
+    , directory
+    , filepath
+    , hspec
+    , hspec-discover
+    , hswlroots
+    , unix
+
+  default-language:  Haskell2010
+
+-- A compositor to try the bindings with real clients by hand. Not a test: see
+-- the comment in the source.
+executable hswlroots-probe
+  import:             warnings
+
+  -- wlroots and Wayland exist on Linux only
+  if !os(linux)
+    buildable: False
+
+  hs-source-dirs:     probe
+  main-is:            Probe.hs
+  build-depends:
+    , base
+    , hswlroots
+
+  default-extensions: ScopedTypeVariables
+  default-language:   Haskell2010

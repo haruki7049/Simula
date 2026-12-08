@@ -48,8 +48,9 @@ data Display
 -- | @struct wl_event_loop@
 data EventLoop
 
--- | @struct wl_signal@
-data Signal
+-- | @struct wl_signal@. The type says what the pointer which comes with the signal
+-- points to; @()@ for a signal which brings nothing of use.
+data Signal a
 
 foreign import ccall unsafe "wl_display_create"
   c_displayCreate :: IO (Ptr Display)
@@ -113,7 +114,7 @@ foreign import ccall "wrapper"
   wrapCallback :: Callback -> IO (FunPtr Callback)
 
 foreign import ccall unsafe "hswlr_listen"
-  c_listen :: Ptr Signal -> FunPtr Callback -> Ptr () -> IO (Ptr ())
+  c_listen :: Ptr (Signal a) -> FunPtr Callback -> Ptr () -> IO (Ptr ())
 
 foreign import ccall unsafe "hswlr_unlisten"
   c_unlisten :: Ptr () -> IO ()
@@ -136,7 +137,7 @@ releaseCallbacks = do
 -- emitted, in the monad of the caller, which has to allow running it from the
 -- thread which emits. A Haskell exception in the action is reported and dropped, since it
 -- could not cross into C.
-listen :: (MonadUnliftIO m) => Ptr Signal -> (Ptr a -> m ()) -> m Listener
+listen :: (MonadUnliftIO m) => Ptr (Signal a) -> (Ptr a -> m ()) -> m Listener
 listen signal action = withRunInIO $ \run -> do
   callback <- wrapCallback $ \_ payload -> do
     result <- try (run (action (castPtr payload)))
@@ -156,20 +157,20 @@ unlisten (Listener raw callback) = liftIO $ do
 -- Signals of our own, which have no owner in wlroots ----------------------------
 
 foreign import ccall unsafe "hswlr_signal_new"
-  c_newSignal :: IO (Ptr Signal)
+  c_newSignal :: IO (Ptr (Signal a))
 
-newSignal :: (MonadIO m) => m (Ptr Signal)
+newSignal :: (MonadIO m) => m (Ptr (Signal a))
 newSignal = liftIO c_newSignal
 
 foreign import ccall safe "hswlr_signal_emit"
-  c_emitSignal :: Ptr Signal -> Ptr () -> IO ()
+  c_emitSignal :: Ptr (Signal a) -> Ptr () -> IO ()
 
 foreign import ccall unsafe "hswlr_signal_free"
-  c_freeSignal :: Ptr Signal -> IO ()
+  c_freeSignal :: Ptr (Signal a) -> IO ()
 
-freeSignal :: (MonadIO m) => Ptr Signal -> m ()
+freeSignal :: (MonadIO m) => Ptr (Signal a) -> m ()
 freeSignal a = liftIO (c_freeSignal a)
 
 -- | Emits the signal, with the pointer as its data.
-emitSignal :: (MonadIO m) => Ptr Signal -> Ptr a -> m ()
+emitSignal :: (MonadIO m) => Ptr (Signal a) -> Ptr a -> m ()
 emitSignal signal payload = liftIO $ c_emitSignal signal (castPtr payload) >> releaseCallbacks

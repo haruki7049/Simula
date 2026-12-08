@@ -79,7 +79,8 @@ foreign import ccall unsafe "wlr_buffer_lock"
 bufferLock :: (MonadIO m) => Ptr Buffer -> m ()
 bufferLock buffer = liftIO $ void (c_bufferLock buffer)
 
-foreign import ccall unsafe "wlr_buffer_unlock"
+-- Safe: the destruction of the buffer emits a signal, which a Haskell listener may hear.
+foreign import ccall safe "wlr_buffer_unlock"
   c_bufferUnlock :: Ptr Buffer -> IO ()
 
 -- | Lets go of a lock. The buffer is released once nothing holds it.
@@ -99,10 +100,10 @@ bufferSize buffer = liftIO $
     pure (w, h)
 
 foreign import ccall unsafe "hswlr_buffer_destroy"
-  c_bufferDestroy :: Ptr Buffer -> IO (Ptr Signal)
+  c_bufferDestroy :: Ptr Buffer -> IO (Ptr (Signal ()))
 
 -- | Emitted when the buffer is destroyed.
-bufferDestroy :: (MonadIO m) => Ptr Buffer -> m (Ptr Signal)
+bufferDestroy :: (MonadIO m) => Ptr Buffer -> m (Ptr (Signal ()))
 bufferDestroy a = liftIO (c_bufferDestroy a)
 
 foreign import ccall unsafe "hswlr_shm_create"

@@ -17,13 +17,22 @@ module Wlroots.Compositor
     surfaceSendFrameDone,
     surfaceTextureSize,
     surfaceReadRgba,
+
+    -- * Subsurfaces
+    Subsurface,
+    surfaceNewSubsurface,
+    subsurfaceDestroy,
+    subsurfaceSurface,
+    subsurfacePosition,
+    surfaceTree,
   )
 where
 
 import Control.Monad.IO.Class (MonadIO (..))
 import Data.Word (Word32, Word8)
-import Foreign.C.Types (CInt (..))
+import Foreign.C.Types (CInt (..), CSize (..))
 import Foreign.Marshal.Alloc (alloca)
+import Foreign.Marshal.Array (allocaArray, peekArray)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peek)
 import Wlroots.Render (Renderer)
@@ -58,31 +67,31 @@ dataDeviceManagerCreate :: (MonadIO m) => Ptr Display -> m (Ptr ())
 dataDeviceManagerCreate a = liftIO (c_dataDeviceManagerCreate a)
 
 foreign import ccall unsafe "hswlr_surface_commit"
-  c_surfaceCommit :: Ptr Surface -> IO (Ptr Signal)
+  c_surfaceCommit :: Ptr Surface -> IO (Ptr (Signal ()))
 
 -- | Emitted when a commit has been applied.
-surfaceCommit :: (MonadIO m) => Ptr Surface -> m (Ptr Signal)
+surfaceCommit :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
 surfaceCommit a = liftIO (c_surfaceCommit a)
 
 foreign import ccall unsafe "hswlr_surface_map"
-  c_surfaceMap :: Ptr Surface -> IO (Ptr Signal)
+  c_surfaceMap :: Ptr Surface -> IO (Ptr (Signal ()))
 
 -- | Emitted when the surface is ready to be displayed.
-surfaceMap :: (MonadIO m) => Ptr Surface -> m (Ptr Signal)
+surfaceMap :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
 surfaceMap a = liftIO (c_surfaceMap a)
 
 foreign import ccall unsafe "hswlr_surface_unmap"
-  c_surfaceUnmap :: Ptr Surface -> IO (Ptr Signal)
+  c_surfaceUnmap :: Ptr Surface -> IO (Ptr (Signal ()))
 
 -- | Emitted when the surface must no longer be displayed.
-surfaceUnmap :: (MonadIO m) => Ptr Surface -> m (Ptr Signal)
+surfaceUnmap :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
 surfaceUnmap a = liftIO (c_surfaceUnmap a)
 
 foreign import ccall unsafe "hswlr_surface_destroy"
-  c_surfaceDestroy :: Ptr Surface -> IO (Ptr Signal)
+  c_surfaceDestroy :: Ptr Surface -> IO (Ptr (Signal ()))
 
 -- | Emitted when the surface is destroyed.
-surfaceDestroy :: (MonadIO m) => Ptr Surface -> m (Ptr Signal)
+surfaceDestroy :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
 surfaceDestroy a = liftIO (c_surfaceDestroy a)
 
 foreign import ccall unsafe "hswlr_surface_mapped"
@@ -123,3 +132,56 @@ surfaceReadRgba :: (MonadIO m) => Ptr Surface -> Ptr Word8 -> Int -> m Bool
 surfaceReadRgba surface destination stride =
   liftIO $
     (/= 0) <$> c_surfaceReadRgba surface destination (fromIntegral stride)
+
+-- Subsurfaces -------------------------------------------------------------------
+
+-- | @struct wlr_subsurface@, a surface which a client puts on another one, to
+-- draw a part of its window on its own.
+data Subsurface
+
+foreign import ccall unsafe "hswlr_surface_new_subsurface"
+  c_surfaceNewSubsurface :: Ptr Surface -> IO (Ptr (Signal Subsurface))
+
+-- | Emitted with a 'Subsurface' when a subsurface is added to the surface.
+surfaceNewSubsurface :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal Subsurface))
+surfaceNewSubsurface a = liftIO (c_surfaceNewSubsurface a)
+
+foreign import ccall unsafe "hswlr_subsurface_destroy"
+  c_subsurfaceDestroy :: Ptr Subsurface -> IO (Ptr (Signal ()))
+
+-- | Emitted when the subsurface is destroyed. Remove every listener on it, and on
+-- its surface, by then.
+subsurfaceDestroy :: (MonadIO m) => Ptr Subsurface -> m (Ptr (Signal ()))
+subsurfaceDestroy a = liftIO (c_subsurfaceDestroy a)
+
+foreign import ccall unsafe "hswlr_subsurface_surface"
+  c_subsurfaceSurface :: Ptr Subsurface -> IO (Ptr Surface)
+
+subsurfaceSurface :: (MonadIO m) => Ptr Subsurface -> m (Ptr Surface)
+subsurfaceSurface a = liftIO (c_subsurfaceSurface a)
+
+foreign import ccall unsafe "hswlr_subsurface_position"
+  c_subsurfacePosition :: Ptr Subsurface -> Ptr CInt -> Ptr CInt -> IO ()
+
+-- | Where the subsurface is, in the coordinates of its parent surface.
+subsurfacePosition :: (MonadIO m) => Ptr Subsurface -> m (Int, Int)
+subsurfacePosition subsurface = liftIO $ alloca $ \x -> alloca $ \y -> do
+  c_subsurfacePosition subsurface x y
+  (,) <$> (fromIntegral <$> peek x) <*> (fromIntegral <$> peek y)
+
+foreign import ccall unsafe "hswlr_surface_tree_count"
+  c_surfaceTreeCount :: Ptr Surface -> IO CSize
+
+foreign import ccall unsafe "hswlr_surface_tree_fill"
+  c_surfaceTreeFill :: Ptr Surface -> Ptr (Ptr Surface) -> Ptr CInt -> Ptr CInt -> CSize -> IO CSize
+
+-- | The mapped surfaces of the tree of a surface, which is the surface itself and
+-- its subsurfaces, from the root to the leaves, which is the order to draw them
+-- in. Each comes with its position relative to the root surface.
+surfaceTree :: (MonadIO m) => Ptr Surface -> m [(Ptr Surface, Int, Int)]
+surfaceTree surface = liftIO $ do
+  count <- fromIntegral <$> c_surfaceTreeCount surface
+  allocaArray count $ \surfaces -> allocaArray count $ \xs -> allocaArray count $ \ys -> do
+    found <- fromIntegral <$> c_surfaceTreeFill surface surfaces xs ys (fromIntegral count)
+    let n = min count found
+    zip3 <$> peekArray n surfaces <*> (map fromIntegral <$> peekArray n xs) <*> (map fromIntegral <$> peekArray n ys)

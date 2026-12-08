@@ -474,3 +474,158 @@ struct wlr_output *hswlr_output_create(struct wlr_backend *backend,
 int hswlr_output_resize(struct wlr_output *output, int width, int height) {
   return hswlr_output_set_mode(output, width, height);
 }
+
+// xdg-shell: app id, geometry, hit testing and popups -----------------------------
+
+struct wl_signal *hswlr_xdg_toplevel_set_app_id(struct wlr_xdg_toplevel *toplevel) {
+  return &toplevel->events.set_app_id;
+}
+const char *hswlr_xdg_toplevel_app_id(struct wlr_xdg_toplevel *toplevel) {
+  return toplevel->app_id;
+}
+
+// The box of the window inside of its surface, which leaves out what a client
+// draws around it, such as shadows.
+void hswlr_xdg_toplevel_geometry(struct wlr_xdg_toplevel *toplevel, int *x, int *y,
+                                 int *width, int *height) {
+  struct wlr_box box = toplevel->base->geometry;
+  *x = box.x;
+  *y = box.y;
+  *width = box.width;
+  *height = box.height;
+}
+
+// The surface of the window, or of one of its subsurfaces, at the position in
+// surface coordinates, and the position in the coordinates of that surface.
+struct wlr_surface *hswlr_xdg_toplevel_surface_at(struct wlr_xdg_toplevel *toplevel,
+                                                  double x, double y, double *sub_x,
+                                                  double *sub_y) {
+  return wlr_xdg_surface_surface_at(toplevel->base, x, y, sub_x, sub_y);
+}
+
+// The same for the popups of the window, and the popups of those.
+struct wlr_surface *hswlr_xdg_toplevel_popup_surface_at(struct wlr_xdg_toplevel *toplevel,
+                                                        double x, double y,
+                                                        double *sub_x, double *sub_y) {
+  return wlr_xdg_surface_popup_surface_at(toplevel->base, x, y, sub_x, sub_y);
+}
+
+struct wl_signal *hswlr_xdg_toplevel_new_popup(struct wlr_xdg_toplevel *toplevel) {
+  return &toplevel->base->events.new_popup;
+}
+
+struct wl_signal *hswlr_xdg_popup_new_popup(struct wlr_xdg_popup *popup) {
+  return &popup->base->events.new_popup;
+}
+struct wl_signal *hswlr_xdg_popup_destroy(struct wlr_xdg_popup *popup) {
+  return &popup->events.destroy;
+}
+struct wlr_surface *hswlr_xdg_popup_surface(struct wlr_xdg_popup *popup) {
+  return popup->base->surface;
+}
+// The surface which the popup belongs to. NULL if it has none any more.
+struct wlr_surface *hswlr_xdg_popup_parent(struct wlr_xdg_popup *popup) {
+  return popup->parent;
+}
+// Where the popup is, in the coordinates of its parent surface.
+void hswlr_xdg_popup_position(struct wlr_xdg_popup *popup, double *x, double *y) {
+  wlr_xdg_popup_get_position(popup, x, y);
+}
+void hswlr_xdg_popup_geometry(struct wlr_xdg_popup *popup, int *x, int *y, int *width,
+                              int *height) {
+  struct wlr_box box = popup->base->geometry;
+  *x = box.x;
+  *y = box.y;
+  *width = box.width;
+  *height = box.height;
+}
+// A position in the surface of the popup, in the coordinates of the surface of the
+// window which it belongs to, however many popups are between them.
+void hswlr_xdg_popup_toplevel_coords(struct wlr_xdg_popup *popup, int x, int y,
+                                     int *toplevel_x, int *toplevel_y) {
+  wlr_xdg_popup_get_toplevel_coords(popup, x, y, toplevel_x, toplevel_y);
+}
+struct wlr_surface *hswlr_xdg_popup_surface_at(struct wlr_xdg_popup *popup, double x,
+                                               double y, double *sub_x, double *sub_y) {
+  return wlr_xdg_surface_surface_at(popup->base, x, y, sub_x, sub_y);
+}
+struct wlr_surface *hswlr_xdg_popup_popup_surface_at(struct wlr_xdg_popup *popup,
+                                                     double x, double y, double *sub_x,
+                                                     double *sub_y) {
+  return wlr_xdg_surface_popup_surface_at(popup->base, x, y, sub_x, sub_y);
+}
+
+// Subsurfaces ---------------------------------------------------------------------
+
+struct wl_signal *hswlr_surface_new_subsurface(struct wlr_surface *surface) {
+  return &surface->events.new_subsurface;
+}
+struct wl_signal *hswlr_subsurface_destroy(struct wlr_subsurface *subsurface) {
+  return &subsurface->events.destroy;
+}
+struct wlr_surface *hswlr_subsurface_surface(struct wlr_subsurface *subsurface) {
+  return subsurface->surface;
+}
+// The position in the coordinates of the parent surface.
+void hswlr_subsurface_position(struct wlr_subsurface *subsurface, int *x, int *y) {
+  *x = subsurface->current.x;
+  *y = subsurface->current.y;
+}
+
+struct hswlr_tree {
+  size_t count;
+  size_t capacity;
+  struct wlr_surface **surfaces;
+  int *xs;
+  int *ys;
+};
+
+static void hswlr_tree_visit(struct wlr_surface *surface, int x, int y, void *data) {
+  struct hswlr_tree *tree = data;
+  if (tree->count < tree->capacity) {
+    tree->surfaces[tree->count] = surface;
+    tree->xs[tree->count] = x;
+    tree->ys[tree->count] = y;
+  }
+  tree->count++;
+}
+
+// The number of the mapped surfaces in the tree of the surface, itself included.
+size_t hswlr_surface_tree_count(struct wlr_surface *surface) {
+  struct hswlr_tree tree = {0};
+  wlr_surface_for_each_surface(surface, hswlr_tree_visit, &tree);
+  return tree.count;
+}
+
+// Fills the arrays with the mapped surfaces of the tree, from the root to the
+// leaves, which is the order of drawing, and their positions relative to the root.
+// Returns how many there are, which may be more than `capacity` if the tree has
+// grown since it was counted.
+size_t hswlr_surface_tree_fill(struct wlr_surface *surface, struct wlr_surface **surfaces,
+                               int *xs, int *ys, size_t capacity) {
+  struct hswlr_tree tree = {0, capacity, surfaces, xs, ys};
+  wlr_surface_for_each_surface(surface, hswlr_tree_visit, &tree);
+  return tree.count;
+}
+
+// The cursor which a client asks for -------------------------------------------------
+
+struct wl_signal *hswlr_seat_request_set_cursor(struct wlr_seat *seat) {
+  return &seat->events.request_set_cursor;
+}
+// The surface to show as the cursor, or NULL to hide it.
+struct wlr_surface *hswlr_cursor_request_surface(
+    struct wlr_seat_pointer_request_set_cursor_event *event) {
+  return event->surface;
+}
+void hswlr_cursor_request_hotspot(struct wlr_seat_pointer_request_set_cursor_event *event,
+                                  int *x, int *y) {
+  *x = event->hotspot_x;
+  *y = event->hotspot_y;
+}
+// Whether the request comes from the client which has the pointer. A request of
+// another client is to be ignored.
+int hswlr_cursor_request_allowed(struct wlr_seat *seat,
+                                 struct wlr_seat_pointer_request_set_cursor_event *event) {
+  return event->seat_client == seat->pointer_state.focused_client;
+}

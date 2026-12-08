@@ -85,10 +85,11 @@ protocolRules PreBuildComponentInputs {localBuildInfo = lbi, targetInfo = target
             )
           output = Location autogenDir . makeRelativePathEx
       -- cabal-install skips the build, including these rules, while no monitored
-      -- file changes. A monitor on a file that never exists is always considered
-      -- changed, so a new wayland-scanner or wayland-protocols is noticed on every
-      -- build.
-      addRuleMonitors [monitorFileExistence ".always-check-wayland-scanner"]
+      -- file changes. Watch the two files which the header comes from, by their
+      -- contents. A wayland-scanner or wayland-protocols at another path is not noticed
+      -- by this, as the old files do not change: after switching to one, remove the
+      -- build directory of this package (or run `cabal clean`).
+      addRuleMonitors [monitorFileHashed scanner, monitorFileHashed xml]
       registerRule_ "xdg-shell" $
         staticRule
           (mkCommand (static Dict) (static generate) input)

@@ -1,3 +1,4 @@
 packages:
   ./haskell/hswlroots
+  ./haskell/hswlroots-tests
   ./haskell/simula

@@ -13,9 +13,9 @@ output is a virtual one which tells the clients how large the screen is.
 | ------------------- | ------------------------------------------------------------------------- |
 | `Wlroots.Wayland` | The display, its event loop and sockets, and listeners on signals |
 | `Wlroots.Render` | The pixman renderer, which draws with the CPU (not needed without a renderer) |
-| `Wlroots.Compositor`| `wl_compositor`, `wl_subcompositor`, `wl_data_device_manager`, surfaces |
-| `Wlroots.XdgShell` | `xdg_shell` and its toplevel windows |
-| `Wlroots.Seat` | The seat, the pointer and a keyboard which the compositor itself drives |
+| `Wlroots.Compositor`| `wl_compositor`, `wl_subcompositor`, `wl_data_device_manager`, surfaces, subsurfaces and the tree of a surface |
+| `Wlroots.XdgShell` | `xdg_shell`, its toplevel windows (app id, geometry, hit testing) and popups |
+| `Wlroots.Seat` | The seat, the pointer, a keyboard which the compositor itself drives, and the cursor which a client asks for |
 | `Wlroots.Buffer` | The buffers of the clients: shared memory (copying of pixels and of the damaged box), DMA-BUFs (file descriptors, planes, fences, copying), and locking |
 | `Wlroots.Output` | The headless backend, and a virtual output which gives the clients a `wl_output` |
 
@@ -68,10 +68,16 @@ release it with `bufferUnlock` when it has been replaced and is no longer read.
 - A pointer to a struct of wlroots is a plain `Ptr`. Haskell does not own any
   memory of wlroots, so the order of destruction is the one of wlroots: remove
   your listeners first, then destroy the display, then the renderer.
-- Signals are heard with `listen`. A listener runs on the thread which calls
+- Signals are heard with `listen`. A `Signal a` says what its data points to, so the
+  listener of `xdgShellNewToplevel` gets a `Ptr Toplevel`; a signal which brings
+  nothing of use is a `Signal ()`. A listener runs on the thread which calls
   `eventLoopDispatch`, so it may call back into the program freely. An
   exception in a listener is reported and dropped, because it could not cross
-  into C.
+  into C. A function which may emit a signal that Haskell hears, such as
+  `bufferUnlock`, is a safe foreign call, so that the listener may run inside of it.
+- Remove the listeners on an object before it is destroyed: on the signal of its
+  destruction, which comes first. wlroots asserts that a surface has none left
+  when it goes.
 - `cbits/hswlroots.c` holds what Haskell cannot express: the `wl_listener`
   glue, access to the fields of structs, and a keyboard whose keys the
   compositor feeds in. Functions of wlroots which only take plain arguments are
@@ -103,7 +109,10 @@ on `xdg-shell.xml`, which it finds in the data directory of `wayland-protocols`
 through `pkg-config`. The header goes to the autogen directory of the build, and
 is not kept in the repository. The hooks need `wayland-scanner` in `PATH` and
 `wayland-protocols` for `pkg-config`, which the development shell provides, and
-Cabal 3.14 or later (as for `gdext`).
+Cabal 3.14 or later (as for `gdext`). The build is skipped while neither
+`wayland-scanner` nor `xdg-shell.xml` changes. A `wayland-scanner` or
+`wayland-protocols` at another path is not noticed, as the old files stay as they
+are: remove the build directory of this package, or run `cabal clean`.
 
 ## Tests
 
@@ -111,3 +120,13 @@ Cabal 3.14 or later (as for `gdext`).
 and of DMA-BUF buffers (made by a small C helper in `../hswlroots-tests/test/cbits`), and starts and
 stops whole compositors, with and without a renderer, and with a virtual output,
 without clients.
+
+The tests have no clients, so what a client brings is tried by hand with
+`hswlroots-probe`, a compositor in `../hswlroots-tests/probe` which shows nothing
+and tells what its clients do (app ids, geometry, subsurfaces, popups, the cursor
+requests), and clicks on their windows once a second:
+
+```sh
+cabal run hswlroots-probe -- 20
+WAYLAND_DISPLAY=wayland-1 foot   # from another terminal; weston-stacking opens popups
+```

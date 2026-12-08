@@ -23,6 +23,13 @@ module Wlroots.Seat
     keyboardKey,
     keyboardEnter,
     keyboardClearFocus,
+
+    -- * The cursor which a client asks for
+    CursorRequest,
+    seatRequestSetCursor,
+    cursorRequestSurface,
+    cursorRequestHotspot,
+    cursorRequestAllowed,
   )
 where
 
@@ -32,9 +39,11 @@ import Data.Bits ((.|.))
 import Data.Word (Word32)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CDouble (..), CInt (..))
-import Foreign.Ptr (Ptr)
+import Foreign.Marshal.Alloc (alloca)
+import Foreign.Ptr (Ptr, nullPtr)
+import Foreign.Storable (peek)
 import Wlroots.Compositor (Surface)
-import Wlroots.Wayland (Display)
+import Wlroots.Wayland (Display, Signal)
 
 -- | @struct wlr_seat@
 data Seat
@@ -157,3 +166,44 @@ foreign import ccall unsafe "wlr_seat_keyboard_notify_clear_focus"
 
 keyboardClearFocus :: (MonadIO m) => Ptr Seat -> m ()
 keyboardClearFocus a = liftIO (c_keyboardClearFocus a)
+
+-- The cursor which a client asks for ----------------------------------------------
+
+-- | @struct wlr_seat_pointer_request_set_cursor_event@, the request of a client to
+-- show a surface as the cursor while the pointer is over its windows.
+data CursorRequest
+
+foreign import ccall unsafe "hswlr_seat_request_set_cursor"
+  c_seatRequestSetCursor :: Ptr Seat -> IO (Ptr (Signal CursorRequest))
+
+-- | Emitted with a 'CursorRequest' when a client asks for a cursor. Check
+-- 'cursorRequestAllowed' before obeying.
+seatRequestSetCursor :: (MonadIO m) => Ptr Seat -> m (Ptr (Signal CursorRequest))
+seatRequestSetCursor a = liftIO (c_seatRequestSetCursor a)
+
+foreign import ccall unsafe "hswlr_cursor_request_surface"
+  c_cursorRequestSurface :: Ptr CursorRequest -> IO (Ptr Surface)
+
+-- | The surface to show as the cursor, or Nothing to hide the cursor.
+cursorRequestSurface :: (MonadIO m) => Ptr CursorRequest -> m (Maybe (Ptr Surface))
+cursorRequestSurface request = liftIO $ do
+  surface <- c_cursorRequestSurface request
+  pure (if surface == nullPtr then Nothing else Just surface)
+
+foreign import ccall unsafe "hswlr_cursor_request_hotspot"
+  c_cursorRequestHotspot :: Ptr CursorRequest -> Ptr CInt -> Ptr CInt -> IO ()
+
+-- | The point of the cursor surface which is at the position of the pointer, in
+-- the coordinates of that surface.
+cursorRequestHotspot :: (MonadIO m) => Ptr CursorRequest -> m (Int, Int)
+cursorRequestHotspot request = liftIO $ alloca $ \x -> alloca $ \y -> do
+  c_cursorRequestHotspot request x y
+  (,) <$> (fromIntegral <$> peek x) <*> (fromIntegral <$> peek y)
+
+foreign import ccall unsafe "hswlr_cursor_request_allowed"
+  c_cursorRequestAllowed :: Ptr Seat -> Ptr CursorRequest -> IO CInt
+
+-- | Whether the request comes from the client which has the pointer. A request of
+-- another client has to be ignored.
+cursorRequestAllowed :: (MonadIO m) => Ptr Seat -> Ptr CursorRequest -> m Bool
+cursorRequestAllowed seat request = liftIO $ (/= 0) <$> c_cursorRequestAllowed seat request
