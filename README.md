@@ -23,6 +23,7 @@ Each phase is developed on its own topic branch.
    - [x] Remove the `tenpo` scaffold.
    - [x] The `Simula` root node, and the build, Nix, Justfile and smoke tests around it.
    - [x] OpenXR initialization, and the desktop `PancakeCamera` for non-VR runs.
+   - [x] The game is built and exported with Nix (`nix build`), and the exported game runs.
      (Original: `Simula.hs`, `VR.hs`, `PancakeCamera.hs`)
 
 1. **VR input** (postponed: the windows are called from the keyboard of the PC for now)
@@ -66,7 +67,15 @@ Each phase is developed on its own topic branch.
 
 1. **Other features**
 
-   - [ ] Launcher, settings, keyboard and the rest of the original features. The scope is decided later.
+   - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
+     the defaults when there is none, and has the schema of the original with one more field, `_workingDirectory`, which
+     is the directory the terminal of `F1` begins in.
+   - [ ] The other fields of the configuration, which are read and checked but have no effect yet: the starting apps,
+     the key bindings and remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
+     the environments.
+   - [ ] The launcher, moving and scaling the windows, workspaces, X11 clients (`xwayland-satellite`), the view of the
+     webcam of the headset, screenshots and recording, and the rest of the original features. The scope is decided
+     later.
 
 1. **Debug HUDs**
 
