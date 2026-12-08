@@ -2,9 +2,11 @@ module BufferSpec (spec) where
 
 import Control.Monad (forM_)
 import Data.Bits (shiftR, (.&.))
+import Data.List (isInfixOf)
 import Data.Word (Word32, Word8)
 import Foreign.Marshal.Array (allocaArray, peekArray, pokeArray)
 import Foreign.Ptr (Ptr, plusPtr)
+import System.Posix.IO (closeFd, createPipe)
 import Test.Hspec
 import Wlroots.Buffer
 
@@ -16,6 +18,12 @@ foreign import ccall unsafe "test_buffer_set"
 
 foreign import ccall unsafe "test_buffer_free"
   testBufferFree :: Ptr Buffer -> IO ()
+
+foreign import ccall unsafe "test_buffer_create_unreadable"
+  testBufferCreateUnreadable :: Int -> Int -> IO (Ptr Buffer)
+
+foreign import ccall unsafe "test_buffer_free_unreadable"
+  testBufferFreeUnreadable :: Ptr Buffer -> IO ()
 
 foreign import ccall unsafe "test_buffer_destroyed_count"
   testBufferDestroyedCount :: IO Int
@@ -68,6 +76,7 @@ spec :: Spec
 spec = do
   bufferSpec
   dmabufSpec
+  copyFailureSpec
 
 bufferSpec :: Spec
 bufferSpec = describe "Wlroots.Buffer" $ do
@@ -127,6 +136,22 @@ bufferSpec = describe "Wlroots.Buffer" $ do
       (copied, _) <- copyBox buffer (Box 0 0 4 3)
       copied `shouldBe` False
 
+  it "says why a buffer could not be copied: a format it does not know" $
+    withBuffer 0x12345678 (\_ _ -> 0) $ \buffer ->
+      withDestination $ \destination ->
+        bufferTryCopyBgra buffer destination 20 (Box 0 0 4 3) `shouldReturn` Left CopyUnknownFormat
+
+  it "says why a buffer could not be copied: it is not memory" $ do
+    buffer <- testBufferCreateUnreadable 4 3
+    result <- withDestination $ \destination -> bufferTryCopyBgra buffer destination 20 (Box 0 0 4 3)
+    testBufferFreeUnreadable buffer
+    result `shouldBe` Left CopyUnreadable
+
+  it "says that a buffer which was copied was" $
+    withBuffer argb8888 pixelAt $ \buffer ->
+      withDestination $ \destination ->
+        bufferTryCopyBgra buffer destination 20 (Box 0 0 4 3) `shouldReturn` Right ()
+
 -- | A DMA-BUF which is plain memory: 4 by 3 pixels, with the stride and the
 -- offset given, holding the pixel at every place.
 withMemory :: Word32 -> Int -> Int -> (Word32 -> Int -> Int -> Int -> Dmabuf) -> (Dmabuf -> IO a) -> IO a
@@ -147,6 +172,12 @@ copyDmabufBox attributes box =
     copied <- dmabufCopyBgra attributes destination 20 box
     rows <- mapM (\index -> peekArray 20 (destination `plusPtr` (index * 20))) [0 .. 2]
     pure (copied, rows)
+
+-- | A destination of zeros which is large enough for the copies of these tests.
+withDestination :: (Ptr Word8 -> IO a) -> IO a
+withDestination action = allocaArray (20 * 3) $ \destination -> do
+  pokeArray destination (replicate (20 * 3) 0)
+  action destination
 
 dmabufSpec :: Spec
 dmabufSpec = describe "a DMA-BUF read through its descriptor" $ do
@@ -177,6 +208,44 @@ dmabufSpec = describe "a DMA-BUF read through its descriptor" $ do
       (copied, _) <- copyDmabufBox attributes (Box 0 0 4 3)
       copied `shouldBe` False
 
+  it "says why a DMA-BUF could not be copied: a format it does not know" $
+    withMemory argb8888 32 0 (\_ fd s o -> memoryDmabuf 0x12345678 fd s o) $ \attributes ->
+      withDestination $ \destination ->
+        dmabufTryCopyBgra attributes destination 20 (Box 0 0 4 3) `shouldReturn` Left CopyUnknownFormat
+
+  it "says why a DMA-BUF could not be copied: its descriptor cannot be mapped" $ do
+    -- The end of a pipe is not memory
+    (readEnd, writeEnd) <- createPipe
+    let attributes = memoryDmabuf argb8888 (fromIntegral readEnd) 32 0
+    result <- withDestination $ \destination -> dmabufTryCopyBgra attributes destination 20 (Box 0 0 4 3)
+    closeFd readEnd
+    closeFd writeEnd
+    case result of
+      Left (CopyCannotMap number) -> number `shouldSatisfy` (> 0)
+      other -> expectationFailure ("expected a failure to map, got " ++ show other)
+
+  it "says why a DMA-BUF could not be copied: it has not one plane" $ do
+    let none = Dmabuf 4 3 argb8888 0 []
+        two = Dmabuf 4 3 argb8888 0 [Plane 0 0 32, Plane 1 0 32]
+    withDestination $ \destination -> do
+      dmabufTryCopyBgra none destination 20 (Box 0 0 4 3) `shouldReturn` Left (CopyPlanes 0)
+      dmabufTryCopyBgra two destination 20 (Box 0 0 4 3) `shouldReturn` Left (CopyPlanes 2)
+
+  it "says that a DMA-BUF which was copied was" $
+    withMemory argb8888 32 0 memoryDmabuf $ \attributes ->
+      withDestination $ \destination ->
+        dmabufTryCopyBgra attributes destination 20 (Box 0 0 4 3) `shouldReturn` Right ()
+
   it "counts a descriptor which cannot say as done" $
     withMemory argb8888 32 0 memoryDmabuf $ \attributes ->
       dmabufReady attributes `shouldReturn` True
+
+copyFailureSpec :: Spec
+copyFailureSpec = describe "describeCopyFailure" $ do
+  it "says something for every reason" $
+    forM_ [CopyUnreadable, CopyCannotMap 1, CopyUnknownFormat, CopyOutOfMemory, CopyPlanes 2, CopyUnknown 9] $ \reason ->
+      describeCopyFailure reason `shouldSatisfy` (not . null)
+  it "says what errno was, when the memory cannot be mapped" $
+    describeCopyFailure (CopyCannotMap 1) `shouldSatisfy` isInfixOf "Operation not permitted"
+  it "says how many planes there are" $
+    describeCopyFailure (CopyPlanes 2) `shouldSatisfy` isInfixOf "2 planes"

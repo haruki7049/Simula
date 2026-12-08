@@ -85,6 +85,9 @@ release it with `bufferUnlock` when it has been replaced and is no longer read.
   glue, access to the fields of structs, and a keyboard whose keys the
   compositor feeds in. Functions of wlroots which only take plain arguments are
   imported directly.
+- A copy of pixels says why it failed, with `bufferTryCopyBgra` and `dmabufTryCopyBgra` (`bufferCopyBgra` and
+  `dmabufCopyBgra` only say that it did). The memory of a DMA-BUF which the driver does not let the CPU map, as RADV does
+  not for the buffers of Vulkan, is one of the reasons: the error of `mmap` comes with it.
 - A DMA-BUF is described by `bufferDmabuf` and is never copied by the bindings:
   the program imports the file descriptors into its own GPU. `dmabufReady`
   tells whether the GPU of the client has finished with it, and

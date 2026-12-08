@@ -17,14 +17,23 @@ module Simula.Wayland.Stack
     keyRoute,
     ButtonEvent (..),
     buttonEvent,
+    CopyReport (..),
+    reportEvery,
+    noteCopy,
+    describeCopyReport,
+    fourcc,
+    describeDmabuf,
   )
 where
 
+import Data.Bits (shiftR, (.&.))
+import Data.Char (chr)
 import Data.Maybe (isNothing)
 import Data.Word (Word32)
 import Godot.Enums.K (Key (..))
 import Godot.Enums.M (MouseButton (..))
 import Simula.Wayland.Keymap (evdevButton)
+import Wlroots.Buffer (Dmabuf (..), Plane (..))
 
 -- | What the pointer does, given the window it was over and the one it is over.
 data PointerStep
@@ -158,3 +167,64 @@ buttonEvent :: MouseButton -> Bool -> Maybe ButtonEvent
 buttonEvent button pressed = case wheel button of
   Just step -> if pressed then Just (ScrollStep step) else Nothing
   Nothing -> PressButton <$> evdevButton button <*> pure pressed
+
+-- The log of the copies ----------------------------------------------------------
+
+-- | What the log says of a copy of pixels which has been tried.
+data CopyReport
+  = -- | The first failure, after copies which worked
+    FirstFailure
+  | -- | The copies have failed for a number of times in a row
+    StillFailing Int
+  | -- | The copy works again, after the number of failures
+    Recovered Int
+  | -- | There is nothing to say
+    Quiet
+  deriving (Eq, Show)
+
+-- | Every this many failures in a row, the log says that the copy still fails. A copy
+-- which fails does so with every frame, so one line for each would be most of the log.
+reportEvery :: Int
+reportEvery = 100
+
+-- | What the log says of a copy, given the number of failures in a row before it and
+-- whether it worked, and the number of failures in a row after it.
+noteCopy :: Int -> Bool -> (Int, CopyReport)
+noteCopy failures worked
+  | worked = (0, if failures > 0 then Recovered failures else Quiet)
+  | failures == 0 = (1, FirstFailure)
+  | next `mod` reportEvery == 0 = (next, StillFailing next)
+  | otherwise = (next, Quiet)
+  where
+    next = failures + 1
+
+-- | The line of the log for the report, given the number of the window, what was
+-- copied, its size in pixels and the reason in words, if the report has any.
+describeCopyReport :: Int -> String -> (Int, Int) -> String -> CopyReport -> Maybe String
+describeCopyReport window what (width, height) reason report = case report of
+  FirstFailure ->
+    Just (prefix ++ "the pixels of a " ++ what ++ " of " ++ show width ++ "x" ++ show height ++ " pixels cannot be copied: " ++ reason)
+  StillFailing times ->
+    Just (prefix ++ "the pixels still cannot be copied: " ++ show times ++ " times in a row (" ++ reason ++ ")")
+  Recovered times ->
+    Just (prefix ++ "the pixels can be copied again, after " ++ show times ++ " failures")
+  Quiet -> Nothing
+  where
+    prefix = "Window " ++ show window ++ ": "
+
+-- | The four characters of the code of a format, such as @XR24@ for XRGB8888.
+fourcc :: Word32 -> String
+fourcc code = [character (fromIntegral ((code `shiftR` (8 * index)) .&. 0xff)) | index <- [0 .. 3]]
+  where
+    character value
+      | value >= 32 && value < 127 = chr value
+      | otherwise = '?'
+
+-- | A DMA-BUF in words, for the log.
+describeDmabuf :: Dmabuf -> String
+describeDmabuf attributes =
+  "DMA-BUF (format " ++ fourcc (dmabufFormat attributes) ++ ", modifier " ++ show (dmabufModifier attributes) ++ stride ++ ")"
+  where
+    stride = case dmabufPlanes attributes of
+      [plane] -> ", stride " ++ show (planeStride plane)
+      planes -> ", " ++ show (length planes) ++ " planes"

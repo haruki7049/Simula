@@ -19,6 +19,9 @@ module Wlroots.Buffer
     surfaceDamage,
     surfaceOpaque,
     bufferCopyBgra,
+    bufferTryCopyBgra,
+    CopyFailure (..),
+    describeCopyFailure,
 
     -- * DMA-BUF
     LinuxDmabuf,
@@ -28,13 +31,17 @@ module Wlroots.Buffer
     bufferDmabuf,
     dmabufReady,
     dmabufCopyBgra,
+    dmabufTryCopyBgra,
   )
 where
 
 import Control.Monad (void)
 import Control.Monad.IO.Class (MonadIO (..))
+import Data.Bits (shiftR, (.&.))
+import Data.Either (isRight)
 import Data.Int (Int64)
 import Data.Word (Word32, Word64, Word8)
+import Foreign.C.Error (Errno (..), errnoToIOError)
 import Foreign.C.Types (CInt (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Array (allocaArray, peekArray)
@@ -142,15 +149,58 @@ surfaceOpaque surface = liftIO $ (/= 0) <$> c_surfaceOpaque surface
 foreign import ccall unsafe "hswlr_buffer_copy_bgra"
   c_bufferCopyBgra :: Ptr Buffer -> Ptr Word8 -> Word32 -> CInt -> CInt -> CInt -> CInt -> IO CInt
 
+-- | Why pixels could not be copied.
+data CopyFailure
+  = -- | The buffer is not memory which the program can read, for instance because it
+    -- is not in shared memory
+    CopyUnreadable
+  | -- | The file descriptor of the buffer cannot be mapped, for the reason which the
+    -- number of @errno@ says. The driver which made a DMA-BUF may not let the CPU map it.
+    CopyCannotMap Int
+  | -- | The format is not ARGB8888 or XRGB8888
+    CopyUnknownFormat
+  | -- | There is no memory for a row of pixels
+    CopyOutOfMemory
+  | -- | A DMA-BUF of this number of planes, where one is needed
+    CopyPlanes Int
+  | -- | A reason which the bindings do not know, by its number
+    CopyUnknown Int
+  deriving (Eq, Show)
+
+-- | What a copy returned: 0 if it worked, else the reason in the lower byte and the
+-- number of @errno@ above it.
+copyResult :: CInt -> Either CopyFailure ()
+copyResult 0 = Right ()
+copyResult code = Left $ case code .&. 0xff of
+  1 -> CopyUnreadable
+  2 -> CopyCannotMap (fromIntegral (code `shiftR` 8))
+  3 -> CopyUnknownFormat
+  4 -> CopyOutOfMemory
+  other -> CopyUnknown (fromIntegral other)
+
+-- | The reason, in words, for a log.
+describeCopyFailure :: CopyFailure -> String
+describeCopyFailure failure = case failure of
+  CopyUnreadable -> "the buffer is not memory which can be read"
+  CopyCannotMap number -> "the memory of the buffer cannot be mapped (" ++ show (errnoToIOError "mmap" (Errno (fromIntegral number)) Nothing Nothing) ++ ")"
+  CopyUnknownFormat -> "the format of the buffer is not ARGB8888 or XRGB8888"
+  CopyOutOfMemory -> "there is no memory for a row of pixels"
+  CopyPlanes planes -> "the buffer has " ++ show planes ++ " planes, and one is needed"
+  CopyUnknown number -> "the reason " ++ show number ++ " is not known"
+
 -- | Copies the box of the pixels of a shared memory buffer to the same place in
 -- the destination, as the bytes B, G, R, A of every pixel. The destination
 -- holds rows of the given stride in bytes. A buffer without alpha comes out
 -- opaque. Returns False if the buffer cannot be read, for instance because it
--- is not in shared memory.
+-- is not in shared memory. 'bufferTryCopyBgra' says why.
 bufferCopyBgra :: (MonadIO m) => Ptr Buffer -> Ptr Word8 -> Int -> Box -> m Bool
-bufferCopyBgra buffer destination stride (Box x y width height) =
+bufferCopyBgra buffer destination stride box = isRight <$> bufferTryCopyBgra buffer destination stride box
+
+-- | Like 'bufferCopyBgra', but says why the copy failed.
+bufferTryCopyBgra :: (MonadIO m) => Ptr Buffer -> Ptr Word8 -> Int -> Box -> m (Either CopyFailure ())
+bufferTryCopyBgra buffer destination stride (Box x y width height) =
   liftIO $
-    (/= 0)
+    copyResult
       <$> c_bufferCopyBgra
         buffer
         destination
@@ -238,12 +288,18 @@ foreign import ccall safe "hswlr_dmabuf_copy_bgra"
 -- destination, like 'bufferCopyBgra' does for shared memory. It maps the buffer, so
 -- it works on any GPU whose memory the CPU can reach, and the access waits for
 -- whoever is still drawing on it. Returns False if the buffer cannot be mapped or
--- has a format which is not ARGB8888 or XRGB8888.
+-- has a format which is not ARGB8888 or XRGB8888. 'dmabufTryCopyBgra' says why.
 dmabufCopyBgra :: (MonadIO m) => Dmabuf -> Ptr Word8 -> Int -> Box -> m Bool
-dmabufCopyBgra attributes destination stride (Box x y width height) = liftIO $
+dmabufCopyBgra attributes destination stride box = isRight <$> dmabufTryCopyBgra attributes destination stride box
+
+-- | Like 'dmabufCopyBgra', but says why the copy failed. A driver which does not let
+-- the CPU map the memory of a buffer, as RADV does not for the buffers of Vulkan, is a
+-- reason.
+dmabufTryCopyBgra :: (MonadIO m) => Dmabuf -> Ptr Word8 -> Int -> Box -> m (Either CopyFailure ())
+dmabufTryCopyBgra attributes destination stride (Box x y width height) = liftIO $
   case dmabufPlanes attributes of
     [Plane fd offset rowBytes] ->
-      (/= 0)
+      copyResult
         <$> c_dmabufCopyBgra
           (fromIntegral fd)
           (dmabufFormat attributes)
@@ -257,4 +313,4 @@ dmabufCopyBgra attributes destination stride (Box x y width height) = liftIO $
           (fromIntegral y)
           (fromIntegral width)
           (fromIntegral height)
-    _ -> pure False
+    planes -> pure (Left (CopyPlanes (length planes)))

@@ -89,7 +89,7 @@ Each phase is developed on its own topic branch.
 | --- | --- | --- |
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
-| `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and the latter with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another | A GPU, and a desktop: it opens a window of the game |
+| `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop: it opens a window of the game |
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. `just smoke` and
 `just smoke-gpu` are not run by CI; the second needs a GPU. None of them runs a headset: what the headset shows, and

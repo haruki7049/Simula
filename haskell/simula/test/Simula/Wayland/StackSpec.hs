@@ -4,6 +4,7 @@ import Godot.Enums.K (Key (..))
 import Godot.Enums.M (MouseButton (..))
 import Simula.Wayland.Stack
 import Test.Hspec
+import Wlroots.Buffer (Dmabuf (..), Plane (..))
 
 spec :: Spec
 spec = do
@@ -88,3 +89,53 @@ spec = do
       buttonEvent MouseButtonWheelLeft True `shouldBe` Just (ScrollStep (Scroll False (-15) (-1)))
     it "ignores the buttons which do nothing" $
       buttonEvent MouseButtonXbutton1 True `shouldBe` Nothing
+
+  describe "noteCopy" $ do
+    it "says nothing about copies which work" $
+      noteCopy 0 True `shouldBe` (0, Quiet)
+    it "says the first failure" $
+      noteCopy 0 False `shouldBe` (1, FirstFailure)
+    it "does not say the next failures, but counts them" $ do
+      map (\failures -> snd (noteCopy failures False)) [1 .. 3] `shouldBe` [Quiet, Quiet, Quiet]
+      map (\failures -> fst (noteCopy failures False)) [1 .. 3] `shouldBe` [2, 3, 4]
+    it "says again every hundred failures in a row" $ do
+      noteCopy 99 False `shouldBe` (100, StillFailing 100)
+      noteCopy 199 False `shouldBe` (200, StillFailing 200)
+      snd (noteCopy 100 False) `shouldBe` Quiet
+    it "says when the copy works again, and how often it failed" $
+      noteCopy 7 True `shouldBe` (0, Recovered 7)
+    it "counts the failures of a window from the start after it has worked again" $ do
+      let steps = scanl (\(failures, _) worked -> noteCopy failures worked) (0, Quiet) [False, False, True, False]
+      map snd steps `shouldBe` [Quiet, FirstFailure, Quiet, Recovered 2, FirstFailure]
+    it "never leaves a window which fails without a line for it" $ do
+      -- The first failure of a run of failures is always said
+      let reports = map snd (scanl (\(failures, _) worked -> noteCopy failures worked) (0, Quiet) (replicate 5 False))
+      take 2 reports `shouldBe` [Quiet, FirstFailure]
+
+  describe "describeCopyReport" $ do
+    it "tells the window, what was copied, its size and the reason at the first failure" $
+      describeCopyReport 3 "DMA-BUF" (500, 400) "no" FirstFailure
+        `shouldBe` Just "Window 3: the pixels of a DMA-BUF of 500x400 pixels cannot be copied: no"
+    it "tells how often it has failed" $
+      describeCopyReport 3 "DMA-BUF" (500, 400) "no" (StillFailing 200)
+        `shouldBe` Just "Window 3: the pixels still cannot be copied: 200 times in a row (no)"
+    it "tells that it works again" $
+      describeCopyReport 3 "DMA-BUF" (500, 400) "" (Recovered 9)
+        `shouldBe` Just "Window 3: the pixels can be copied again, after 9 failures"
+    it "has nothing to say for the rest" $
+      describeCopyReport 3 "DMA-BUF" (500, 400) "no" Quiet `shouldBe` Nothing
+
+  describe "fourcc" $ do
+    it "spells the codes of the formats" $ do
+      fourcc 0x34325258 `shouldBe` "XR24"
+      fourcc 0x34325241 `shouldBe` "AR24"
+    it "puts a question mark for a byte which is no character" $
+      fourcc 0x00415241 `shouldBe` "AR" ++ "A?"
+
+  describe "describeDmabuf" $ do
+    it "tells the format, the modifier and the stride" $
+      describeDmabuf (Dmabuf 500 500 0x34325258 0 [Plane 7 0 2048])
+        `shouldBe` "DMA-BUF (format XR24, modifier 0, stride 2048)"
+    it "tells the number of planes when there is not one" $
+      describeDmabuf (Dmabuf 500 500 0x34325258 0 [])
+        `shouldBe` "DMA-BUF (format XR24, modifier 0, 0 planes)"

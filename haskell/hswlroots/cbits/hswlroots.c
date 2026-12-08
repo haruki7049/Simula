@@ -292,16 +292,23 @@ int hswlr_surface_opaque(struct wlr_surface *surface) {
          PIXMAN_REGION_IN;
 }
 
+// Why a copy has failed, which the copies return: 0 if they have not, and else one of
+// these in the lower byte, and the number of errno, if there is one, above it.
+#define HSWLR_COPY_UNREADABLE 1 // the buffer cannot be read as memory
+#define HSWLR_COPY_MAP 2        // the file descriptor cannot be mapped (errno)
+#define HSWLR_COPY_FORMAT 3     // the format is not ARGB8888 or XRGB8888
+#define HSWLR_COPY_MEMORY 4     // there is no memory for a row
+
 // Copies a box of pixels, as the bytes B, G, R, A of a little-endian ARGB8888
 // pixel, to the same place in the destination. A format without alpha gets an
 // opaque one. The box is clipped to the size of the source, whatever the client has
-// said. Returns 0 for a format which is not one of the two.
+// said. Returns 0, or why it could not.
 static int hswlr_copy_box(const uint8_t *data, size_t stride, uint32_t format,
                           int source_width, int source_height, uint8_t *destination,
                           uint32_t destination_stride, int x, int y, int width,
                           int height) {
   if (format != HSWLR_FORMAT_ARGB8888 && format != HSWLR_FORMAT_XRGB8888)
-    return 0;
+    return HSWLR_COPY_FORMAT;
   if (x < 0) { width += x; x = 0; }
   if (y < 0) { height += y; y = 0; }
   if (x + width > source_width) width = source_width - x;
@@ -314,7 +321,7 @@ static int hswlr_copy_box(const uint8_t *data, size_t stride, uint32_t format,
   if (format == HSWLR_FORMAT_XRGB8888 && width > 0) {
     row_buffer = malloc((size_t)width * 4);
     if (!row_buffer)
-      return 0;
+      return HSWLR_COPY_MEMORY;
   }
   for (int row = y; row < y + height; row++) {
     const uint8_t *from = data + (size_t)row * stride + (size_t)x * 4;
@@ -329,10 +336,11 @@ static int hswlr_copy_box(const uint8_t *data, size_t stride, uint32_t format,
     }
   }
   free(row_buffer);
-  return 1;
+  return 0;
 }
 
-// Copies a box of the pixels of a buffer in shared memory.
+// Copies a box of the pixels of a buffer in shared memory. Returns 0, or why it could
+// not.
 int hswlr_buffer_copy_bgra(struct wlr_buffer *buffer, uint8_t *destination,
                            uint32_t destination_stride, int x, int y, int width,
                            int height) {
@@ -341,16 +349,17 @@ int hswlr_buffer_copy_bgra(struct wlr_buffer *buffer, uint8_t *destination,
   size_t stride;
   if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
                                         &data, &format, &stride))
-    return 0;
-  int ok = hswlr_copy_box(data, stride, format, buffer->width, buffer->height,
+    return HSWLR_COPY_UNREADABLE;
+  int failure = hswlr_copy_box(data, stride, format, buffer->width, buffer->height,
                           destination, destination_stride, x, y, width, height);
   wlr_buffer_end_data_ptr_access(buffer);
-  return ok;
+  return failure;
 }
 
 // Copies a box of the pixels of a linear DMA-BUF by mapping it, which works on any
 // GPU whose memory the CPU can reach. The kernel makes the start of the access
-// wait for whoever is still drawing on it. Returns 0 if it cannot be mapped.
+// wait for whoever is still drawing on it. Returns 0, or why it could not: a buffer
+// which the driver does not let the CPU map is one of the reasons.
 int hswlr_dmabuf_copy_bgra(int fd, uint32_t format, uint32_t offset, uint32_t stride,
                            int source_width, int source_height, uint8_t *destination,
                            uint32_t destination_stride, int x, int y, int width,
@@ -358,17 +367,17 @@ int hswlr_dmabuf_copy_bgra(int fd, uint32_t format, uint32_t offset, uint32_t st
   size_t length = (size_t)offset + (size_t)stride * source_height;
   void *map = mmap(NULL, length, PROT_READ, MAP_SHARED, fd, 0);
   if (map == MAP_FAILED)
-    return 0;
+    return HSWLR_COPY_MAP | (errno << 8);
   struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
   // Not every file descriptor is a DMA-BUF, so a failure only means no waiting
   ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
-  int ok = hswlr_copy_box((const uint8_t *)map + offset, stride, format, source_width,
+  int failure = hswlr_copy_box((const uint8_t *)map + offset, stride, format, source_width,
                           source_height, destination, destination_stride, x, y, width,
                           height);
   sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
   ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
   munmap(map, length);
-  return ok;
+  return failure;
 }
 
 // Whether whoever draws on the DMA-BUF is done. A buffer which cannot say, or is not

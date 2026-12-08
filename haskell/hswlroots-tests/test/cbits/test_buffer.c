@@ -47,6 +47,19 @@ struct wlr_buffer *test_buffer_create(int width, int height, uint32_t format) {
   return &self->base;
 }
 
+// A buffer which cannot be read as memory, like one of a GPU which is not a DMA-BUF either.
+static void unreadable_destroy(struct wlr_buffer *buffer) { free(buffer); }
+
+static const struct wlr_buffer_impl unreadable_impl = {.destroy = unreadable_destroy};
+
+struct wlr_buffer *test_buffer_create_unreadable(int width, int height) {
+  struct wlr_buffer *buffer = calloc(1, sizeof *buffer);
+  wlr_buffer_init(buffer, &unreadable_impl, width, height);
+  return buffer;
+}
+
+void test_buffer_free_unreadable(struct wlr_buffer *buffer) { wlr_buffer_drop(buffer); }
+
 void test_buffer_set(struct wlr_buffer *buffer, int x, int y, uint32_t pixel) {
   struct test_buffer *self = (struct test_buffer *)buffer;
   self->pixels[(size_t)y * buffer->width + x] = pixel;

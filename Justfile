@@ -51,10 +51,10 @@ smoke: build
 # Shows the windows of real Wayland clients with a real GPU, and checks that they
 # are drawn. It opens a window of the game on the desktop and needs a GPU, so it
 # cannot run in CI. Clients: foot (shared memory), vkcube (a DMA-BUF of Vulkan),
-# es2gears_wayland (a DMA-BUF of OpenGL ES), and the latter again with the DMA-BUFs
-# copied through the CPU. Each is recorded as a sequence of PNG files, and the
-# pictures are compared: with a window and without, and, for the clients which
-# move, now and a little later.
+# es2gears_wayland (a DMA-BUF of OpenGL ES), and both again with the DMA-BUFs copied
+# through the CPU. Each is recorded as a sequence of PNG files, and the pictures are
+# compared: with a window and without, and, for the clients which move, now and a
+# little later. A window which does not move has to say in the log why not.
 smoke-gpu: build
     #!/usr/bin/env bash
     set -uo pipefail
@@ -69,6 +69,17 @@ smoke-gpu: build
 
     # The newest picture of a recording, and the one the given number of pictures before it
     frame() { ls "$1"/frame*.png | sort | tail -n "$2" | head -n 1; }
+    # Whether the picture of a recording has changed: the newest is compared with some
+    # which are older. A window which is copied through the CPU is updated rarely, so
+    # two pictures which are close may be the same.
+    changes() {
+      local newest older
+      newest=$(frame "$1" 1)
+      for older in 15 30 60 90; do
+        cmp -s "$newest" "$(frame "$1" "$older")" || return 0
+      done
+      return 1
+    }
     # Waits up to the given number of seconds for the pattern to appear in the file
     wait_for() {
       for ((i = 0; i < $3 * 10; i++)); do grep -q -- "$1" "$2" && return 0; sleep 0.1; done
@@ -115,7 +126,16 @@ smoke-gpu: build
       clean "$dir/godot.log" "$lines" && ok "$name: no errors" || fail "$name: errors in the log"
       if cmp -s "$(frame "$dir" 1)" "$baseline"; then fail "$name: the picture is the same as without a window"; else ok "$name: the picture has the window"; fi
       if [ "$moves" = yes ]; then
-        if cmp -s "$(frame "$dir" 1)" "$(frame "$dir" 15)"; then fail "$name: the picture does not change"; else ok "$name: the picture changes"; fi
+        if changes "$dir"; then ok "$name: the picture changes"; else fail "$name: the picture does not change"; fi
+      elif [ "$moves" = explained ]; then
+        # A window which does not change has to say why in the log
+        if changes "$dir"; then
+          ok "$name: the picture changes"
+        elif grep -q "cannot be copied" "$dir/godot.log"; then
+          ok "$name: the picture does not change, and the log says why"
+        else
+          fail "$name: the picture does not change, and the log does not say why"
+        fi
       fi
     }
 
@@ -123,5 +143,6 @@ smoke-gpu: build
     scenario vkcube import "as a DMA-BUF" yes vkcube
     scenario es2gears import "as a DMA-BUF" yes es2gears_wayland
     scenario es2gears-copy copy "in shared memory" yes es2gears_wayland
+    scenario vkcube-copy copy "in shared memory" explained vkcube
 
     if [ "$failures" -eq 0 ]; then echo "[SMOKE-GPU] PASS"; else echo "[SMOKE-GPU] FAIL ($failures)"; exit 1; fi

@@ -150,13 +150,15 @@ data Window = Window
     windowCooldown :: Int,
     -- | Whether the client has committed something which is not shown yet
     windowDirty :: Bool,
+    -- | How many copies of pixels in a row have failed, for the log
+    windowCopyFailures :: Int,
     windowListeners :: [Listener]
   }
 
 -- | A window which has not been shown yet.
 newWindow :: WindowId -> Ptr Toplevel -> Ptr Surface -> [Listener] -> Window
 newWindow identifier toplevel surface =
-  Window identifier toplevel surface Nothing Nothing Nothing Nothing [] False 0 False
+  Window identifier toplevel surface Nothing Nothing Nothing Nothing [] False 0 False 0
 
 -- | What changes while the compositor runs.
 data State = State
@@ -563,7 +565,7 @@ upload w identifier = withWindow w identifier $ \window ->
       attributes <- bufferDmabuf current
       done <- case attributes of
         Just dmabuf -> presentDmabuf w identifier shown current dmabuf
-        Nothing -> presentShared w identifier shown current (bufferCopyBgra current) >> pure True
+        Nothing -> presentShared w identifier shown current "shared memory buffer" (bufferTryCopyBgra current) >> pure True
       -- A frame which cannot be shown yet is tried again with the next one
       when done $ modifyWindow w identifier (\x -> x {windowDirty = False})
     _ -> pure ()
@@ -598,9 +600,10 @@ showRegion shown (width, height) allocatedWidth = do
 
 -- | Shows a buffer whose pixels the CPU copies, given the copy: its damaged box
 -- goes into the next image of the ring. That is a buffer in shared memory, or a
--- DMA-BUF which is not imported.
-presentShared :: Server -> WindowId -> Shown -> Ptr Buffer -> (Ptr Word8 -> Int -> Box -> GodotM Bool) -> GodotM ()
-presentShared w identifier shown current copy = do
+-- DMA-BUF which is not imported. The log says what the buffer is, and why a copy
+-- which fails does (see 'noteCopyResult').
+presentShared :: Server -> WindowId -> Shown -> Ptr Buffer -> String -> (Ptr Word8 -> Int -> Box -> GodotM (Either CopyFailure ())) -> GodotM ()
+presentShared w identifier shown current what copy = do
   size@(width, height) <- bufferSize current
   old <- viewOf w identifier
   ring <- case old >>= viewRing of
@@ -614,12 +617,28 @@ presentShared w identifier shown current copy = do
   when (isNothing old) $ say ("[WAYLAND] Window " ++ show identifier ++ ": " ++ show width ++ "x" ++ show height ++ " pixels in shared memory")
   -- Pixels in shared memory are copied with an alpha of their own
   setOpaque w identifier shown False
-  written <- maybe (pure Nothing) (`writeRing` copy) ring
+  written <- maybe (pure Nothing) (`writeRing` copyAndNote size) ring
   forM_ written $ \(_, rid) -> texture2DRDSetTextureRdRid texture rid
   modifyWindow w identifier (\x -> x {windowView = Just (View texture size (maybe ring (Just . fst) written))})
   -- The pixels are in the image, so the client may have its buffer back
   releaseBuffer w identifier
   releaseReading w identifier
+  where
+    -- Copies, and tells the log how it went
+    copyAndNote size destination stride box = do
+      result <- copy destination stride box
+      noteCopyResult w identifier what size result
+      pure (isRight result)
+
+-- | Tells the log how a copy of pixels went, in a way which keeps a window which fails with
+-- every frame from filling it: see 'noteCopy'. A window whose copies fail is never
+-- silent, as it shows nothing.
+noteCopyResult :: Server -> WindowId -> String -> (Int, Int) -> Either CopyFailure () -> GodotM ()
+noteCopyResult w identifier what size result = do
+  before <- maybe 0 windowCopyFailures . findWindow identifier . windows <$> readState w
+  let (after, report) = noteCopy before (isRight result)
+  modifyWindow w identifier (\x -> x {windowCopyFailures = after})
+  mapM_ (say . ("[WAYLAND] " ++)) (describeCopyReport identifier what size (either describeCopyFailure (const "") result) report)
 
 -- | Shows a DMA-BUF: the GPU reads the memory of the client, which is kept
 -- locked while it does. If the GPU of Godot cannot take the buffer, or the import
@@ -647,7 +666,7 @@ presentDmabuf w identifier shown current attributes = do
         then pure False
         else do
           began <- liftIO getMonotonicTimeNSec
-          presentShared w identifier shown current (dmabufCopyBgra attributes)
+          presentShared w identifier shown current (describeDmabuf attributes) (dmabufTryCopyBgra attributes)
           end <- liftIO getMonotonicTimeNSec
           modifyWindow w identifier (\x -> x {windowCooldown = cooldownAfter (fromIntegral (end - began) / 1000000)})
           pure True
