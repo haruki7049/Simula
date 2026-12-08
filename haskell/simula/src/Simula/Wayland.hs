@@ -127,18 +127,19 @@ data Shown = Shown
     shownMaterial :: ShaderMaterial
   }
 
--- | What a window is: a window of a client, or a popup (a menu, a tooltip) which
--- sits on one. A popup is shown on a quad of its own, in front of the quad of the
--- window it sits on.
+-- | What a window is: a window of a client, or a surface which sits on one: a
+-- popup (a menu, a tooltip) or a subsurface. A surface which sits on another is
+-- shown on a quad of its own, in front of the quad of the one it sits on.
 data Kind
   = KindToplevel (Ptr Toplevel)
   | KindPopup (Ptr Popup)
+  | KindSubsurface (Ptr Subsurface)
 
 -- | A window of a client, or a surface on one.
 data Window = Window
   { windowId :: WindowId,
     windowKind :: Kind,
-    -- | The window which this one sits on, if it is a popup
+    -- | The window which this one sits on, if it is a popup or a subsurface
     windowParent :: Maybe WindowId,
     windowSurface :: Ptr Surface,
     windowShown :: Maybe Shown,
@@ -250,7 +251,7 @@ readWindowCode :: Server -> GodotM Shader
 readWindowCode = pure . windowCode
 
 -- | The number of the windows of clients which are shown. The popups and the
--- popups on them are not counted.
+-- subsurfaces on them are not counted.
 windowCount :: Server -> GodotM Int
 windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (windowParent x)) . windows <$> readState w
 
@@ -339,7 +340,10 @@ start object cameraNode capture directory presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
-  _ <- compositorCreate displayPtr 6 nullPtr
+  compositor <- compositorCreate displayPtr 6 nullPtr
+  -- A subsurface is heard of after it has committed its first buffer
+  kept <- compositorKeepBuffers compositor
+  unless kept $ say "[WAYLAND] Could not keep the buffers of surfaces; subsurfaces show only once they change"
   _ <- shmCreate displayPtr
   takesDmabuf <- offerDmabuf displayPtr
   _ <- subcompositorCreate displayPtr
@@ -454,18 +458,20 @@ on :: GodotM (Ptr (Signal a)) -> GodotM () -> GodotM Listener
 on source action = source >>= \signal -> listen signal (\(_ :: Ptr a) -> action)
 
 -- | What every kind of window hears of its surface: the commits, the map and
--- the unmap.
+-- the unmap, and the subsurfaces which clients put on it.
 watchSurface :: Server -> WindowId -> Ptr Surface -> GodotM [Listener]
 watchSurface w identifier surface =
   sequence
     [ on (surfaceCommit surface) (onCommit w identifier),
       on (surfaceMap surface) (onMap w identifier),
-      on (surfaceUnmap surface) (onUnmap w identifier)
+      on (surfaceUnmap surface) (onUnmap w identifier),
+      surfaceNewSubsurface surface >>= \signal -> listen signal (newSubsurface w identifier)
     ]
 
 newToplevel :: Server -> Ptr Toplevel -> GodotM ()
 newToplevel w toplevel = do
   surface <- toplevelSurface toplevel
+  letGoOfKept surface
   identifier <- freshId w
   common <- watchSurface w identifier surface
   gone <- on (toplevelDestroy toplevel) (onDestroy w identifier)
@@ -478,23 +484,43 @@ newToplevel w toplevel = do
 newPopup :: Server -> WindowId -> Ptr Popup -> GodotM ()
 newPopup w parentId popup = do
   surface <- popupSurface popup
+  letGoOfKept surface
   identifier <- freshId w
   common <- watchSurface w identifier surface
   gone <- on (popupDestroy popup) (onDestroy w identifier)
   nested <- popupNewPopup popup >>= \signal -> listen signal (newPopup w identifier)
   modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindPopup popup) (Just parentId) surface (gone : nested : common)]})
 
+-- | A client has put a subsurface on a window, a popup or another subsurface.
+newSubsurface :: Server -> WindowId -> Ptr Subsurface -> GodotM ()
+newSubsurface w parentId subsurface = do
+  surface <- subsurfaceSurface subsurface
+  identifier <- freshId w
+  common <- watchSurface w identifier surface
+  gone <- on (subsurfaceDestroy subsurface) (onDestroy w identifier)
+  -- It has committed already, before it was heard of: that buffer is the first one to show
+  earlier <- surfaceTakeKept surface
+  let window = newWindow identifier (KindSubsurface subsurface) (Just parentId) surface (gone : common)
+  modifyState w (\s -> s {windows = windows s ++ [window {windowBuffer = earlier, windowDirty = isJust earlier}]})
+
+-- | Lets go of what was kept of a surface which is a window, or a popup, whose
+-- commits are heard of from the start.
+letGoOfKept :: Ptr Surface -> GodotM ()
+letGoOfKept surface = surfaceTakeKept surface >>= mapM_ bufferUnlock
+
 onCommit :: Server -> WindowId -> GodotM ()
 onCommit w identifier = withWindow w identifier $ \window -> do
   initial <- case windowKind window of
     KindToplevel toplevel -> toplevelInitialCommit toplevel
     KindPopup popup -> popupInitialCommit popup
+    KindSubsurface _ -> pure False
   -- The first commit has to be answered with a configure event, or the client does
   -- not get to draw. For a window, 0 by 0 lets the client choose its size.
   if initial
     then case windowKind window of
       KindToplevel toplevel -> toplevelSetSize toplevel 0 0
       KindPopup popup -> popupScheduleConfigure popup
+      KindSubsurface _ -> pure ()
     else do
       -- The images lack what the client has changed
       changed <- surfaceDamage (windowSurface window)
@@ -508,7 +534,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
       modifyWindow w identifier (\x -> x {windowBuffer = current, windowDirty = True})
 
 -- | The surface is ready to be shown: a window gets a quad in front of the player.
--- A popup gets one in front of the quad of the window it sits on,
+-- A popup or a subsurface gets one in front of the quad of the window it sits on,
 -- which has to be shown already.
 onMap :: Server -> WindowId -> GodotM ()
 onMap w identifier = withWindow w identifier $ \window -> do
@@ -545,10 +571,10 @@ onMap w identifier = withWindow w identifier $ \window -> do
         node3DSetRotation node (Vector3 0 yaw 0)
         nodeAddChild (parent w) node False NodeInternalModeDisabled
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
-    -- A popup does not take the keyboard from its window
+    -- A popup or a subsurface does not take the keyboard from its window
     when (isNothing below) $ focusWindow w identifier
 
--- | Puts a popup where its client says it is, on the quad of the
+-- | Puts a popup or a subsurface where its client says it is, on the quad of the
 -- window it sits on. It is shown once it is known how large it is.
 placeOnParent :: Server -> Window -> GodotM ()
 placeOnParent w window = case (windowParent window, windowShown window, windowView window) of
@@ -562,13 +588,16 @@ placeOnParent w window = case (windowParent window, windowShown window, windowVi
         node3DSetVisible (shownNode shown) True
   _ -> pure ()
 
--- | Where the top left corner of the surface of a popup is, in
+-- | Where the top left corner of the surface of a popup or a subsurface is, in
 -- pixels from that of the surface it sits on. Nothing if it sits on nothing now.
 offsetOnParent :: Window -> GodotM (Maybe (Double, Double))
 offsetOnParent window = case windowKind window of
   KindToplevel _ -> pure Nothing
   -- The position of a popup is worked out from its parent, which may be gone
   KindPopup popup -> popupParent popup >>= maybe (pure Nothing) (const (Just <$> popupPosition popup))
+  KindSubsurface subsurface -> do
+    (x, y) <- subsurfacePosition subsurface
+    pure (Just (fromIntegral x, fromIntegral y))
 
 -- | The surface is no longer shown. The window may be mapped again.
 onUnmap :: Server -> WindowId -> GodotM ()
@@ -609,7 +638,7 @@ focusWindow w identifier = do
       modifyState w (\x -> x {focused = Just identifier})
 
 -- | Tells the client whether its window has the focus. Only a window of a client has
--- one; a popup is not told.
+-- one; a popup or a subsurface is not told.
 setActivated :: Window -> Bool -> GodotM ()
 setActivated window activated = case windowKind window of
   KindToplevel toplevel -> toplevelSetActivated toplevel activated
@@ -921,8 +950,8 @@ pointerButton :: Server -> Word32 -> (Float, Float) -> MouseButton -> Bool -> Go
 pointerButton w time position index pressed = do
   pointerMoved w time position
   found <- rayOf w position >>= windowAt w
-  -- A click gives the window the focus. A click on a popup goes to
-  -- the window it is on, as it does not take the keyboard.
+  -- A click gives the window the focus. A click on a popup or a subsurface goes to
+  -- the window they are on, as they do not take the keyboard.
   when pressed $ forM_ found $ \(window, _, _, _) -> do
     everyone <- windows <$> readState w
     focusWindow w (rootOf [(windowId x, windowParent x) | x <- everyone] (windowId window))
