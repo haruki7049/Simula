@@ -23,8 +23,8 @@ editor: build
 # Import the Godot project; required once after a fresh checkout.
 import: build
     mkdir -p ./godot/.godot
-    echo 'res://tenpo.gdextension' > ./godot/.godot/extension_list.cfg
-    godot --headless --path ./godot --import
+    echo 'res://simula.gdextension' > ./godot/.godot/extension_list.cfg
+    godot --headless --xr-mode off --path ./godot --import
 
 # Run the test suite of the pure functions.
 test:
@@ -37,3 +37,13 @@ clean:
 # Watch the plugin and the library with ghcid.
 watch:
     ghcid --command="cabal repl all --enable-multi-repl --repl-options=-fobject-code"
+
+# Build the scene without a headset or a window, and check it. The output is
+# checked too, as Godot also exits with 0 when the extension fails to load.
+smoke: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    SIMULA_SMOKE=1 godot --headless --xr-mode off --path ./godot --quit-after 1000 2>&1 | tee "$log"
+    grep -qF '[SMOKE] PASS' "$log"

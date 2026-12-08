@@ -19,9 +19,9 @@ original implementation targets Godot 3 (GDNative) with `SimulaVR/godot-haskell`
 Each phase is developed on its own topic branch.
 
 1. **Foundation**
-   - [ ] Remove the `tenpo` scaffold.
-   - [ ] The `Simula` root node, and the build, Nix, Justfile and smoke tests around it.
-   - [ ] OpenXR initialization, and the desktop `PancakeCamera` for non-VR runs.
+   - [x] Remove the `tenpo` scaffold.
+   - [x] The `Simula` root node, and the build, Nix, Justfile and smoke tests around it.
+   - [ ] OpenXR initialization, and the desktop `PancakeCamera` for non-VR runs (implemented, not yet verified on a headset).
      (Original: `Simula.hs`, `VR.hs`, `PancakeCamera.hs`)
 1. **VR input**
    - [ ] Controller tracking, pointer, grab and telekinesis.

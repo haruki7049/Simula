@@ -45,7 +45,7 @@
           platform = if pkgs.stdenv.hostPlatform.isDarwin then "macos" else "linux";
           isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
           presetName = if isDarwin then "macOS" else "Linux";
-          exportPath = if isDarwin then "tenpo.app" else "bin/tenpo";
+          exportPath = if isDarwin then "simula.app" else "bin/simula";
 
           nativeBuildInputs = [
             GODOT # Godot game engine
@@ -91,11 +91,11 @@
               cp -r $src/godot/. $project
               chmod -R u+w $project
               mkdir -p $project/bin/${platform}
-              cp ${config.packages.tenpo}/lib/ghc-*/lib/libtenpo-plugin.* $project/bin/${platform}/
+              cp ${config.packages.simula}/lib/ghc-*/lib/libsimula-plugin.* $project/bin/${platform}/
 
               # Import the project; see the comment of `import` in the Justfile.
               mkdir -p $project/.godot
-              echo 'res://tenpo.gdextension' > $project/.godot/extension_list.cfg
+              echo 'res://simula.gdextension' > $project/.godot/extension_list.cfg
               godot --headless --path $project --import
               ${lib.optionalString isDarwin ''
                 # Godot calls codesign with flags that sigtool lacks; sign in installPhase instead.
@@ -115,12 +115,12 @@
               ${lib.optionalString isDarwin ''
                 # Sign ad hoc, which arm64 macOS requires of every executable and library.
                 export CODESIGN_ALLOCATE=${pkgs.cctools}/bin/codesign_allocate
-                codesign -f -s - $out/tenpo.app/Contents/Frameworks/libtenpo-plugin.dylib
-                codesign -f -s - $out/tenpo.app
+                codesign -f -s - $out/simula.app/Contents/Frameworks/libsimula-plugin.dylib
+                codesign -f -s - $out/simula.app
                 # Not a symlink: the executable finds its .pck through its own path.
                 # Godot of nixpkgs crashes on macOS with the default Metal renderer; see `renderer` in the Justfile.
-                printf '#!/bin/sh\nexec %s/tenpo.app/Contents/MacOS/tenpo --rendering-driver opengl3 "$@"\n' $out > $out/bin/tenpo
-                chmod +x $out/bin/tenpo
+                printf '#!/bin/sh\nexec %s/simula.app/Contents/MacOS/simula --rendering-driver opengl3 "$@"\n' $out > $out/bin/simula
+                chmod +x $out/bin/simula
               ''}
 
               runHook postInstall

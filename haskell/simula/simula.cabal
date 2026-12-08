@@ -25,14 +25,12 @@ library
   import:           warnings
   hs-source-dirs:   src
   exposed-modules:
-    Game
-    Game.Font
-    Game.Internal
+    Simula
+    Simula.Launch
 
   build-depends:
     , base
     , gdext
-    , unliftio
 
   default-language: GHC2024
 
@@ -41,10 +39,7 @@ test-suite simula-test
   type:               exitcode-stdio-1.0
   hs-source-dirs:     test
   main-is:            Spec.hs
-  other-modules:
-    Game.FontSpec
-    Game.InternalSpec
-
+  other-modules:      Simula.LaunchSpec
   build-tool-depends: hspec-discover:hspec-discover
   build-depends:
     , base

@@ -1,0 +1,165 @@
+-- | The @Simula@ node: the root of the game.
+--
+-- Like the original, it starts OpenXR, builds the headset rig inside a viewport
+-- of its own, and adds a desktop camera which takes the point of view of the
+-- headset, so that the window of the desktop shows what the player sees.
+module Simula
+  ( simula,
+  )
+where
+
+import Control.Monad (forM, forM_)
+import Control.Monad.IO.Class (liftIO)
+import Godot.Class (ClassSpec (..), Lifecycle (AtReady), Ref, extensionClass, getState, virtual)
+import Godot.ClassTags (node3DClass)
+import Godot.ClassTypes (Camera3D, Node3DTag, NodeTag, XRCamera3D, asNode3D)
+import Godot.Classes.C (camera3DMakeCurrent, newCamera3D)
+import Godot.Classes.D (displayServerSingleton, displayServerWindowSetTitle, displayServerWindowSetVsyncMode)
+import Godot.Classes.E (engineSetMaxFps, engineSingleton)
+import Godot.Classes.N
+  ( node3DGetGlobalTransform,
+    node3DSetGlobalTransform,
+    nodeAddChild,
+    nodeGetTree,
+    nodeHasNode,
+    nodeSetName,
+  )
+import Godot.Classes.S (newSubViewport, sceneTreeQuit, subViewportSetSize, subViewportSetUpdateMode)
+import Godot.Classes.V (viewportSetUseXr)
+import Godot.Classes.X
+  ( newXRCamera3D,
+    newXROrigin3D,
+    xrInterfaceInitialize,
+    xrServerFindInterface,
+    xrServerSingleton,
+  )
+import Godot.Core (GodotM, Obj, ObjectTag, Vector2i (..))
+import Godot.Enums.D (DisplayServerVSyncMode (..))
+import Godot.Enums.N (NodeInternalMode (..))
+import Godot.Enums.S (SubViewportUpdateMode (..))
+import Godot.Utility (gdPrint)
+import Godot.Variant (Variant (VariantString))
+import Godot.Virtuals.N (nodeVirtualProcess)
+import Simula.Launch (Launch (..), decide)
+import System.Environment (lookupEnv)
+
+-- | What @_ready@ builds.
+data Rig = Rig
+  { -- | The camera of the desktop window
+    pancake :: Camera3D,
+    -- | The camera which the headset moves; absent without VR
+    headset :: Maybe XRCamera3D
+  }
+
+type Self = Obj (ObjectTag (NodeTag (Node3DTag ())))
+
+-- | The class registered as @Simula@, derived from @Node3D@.
+simula :: ClassSpec Rig
+simula =
+  ClassSpec
+    { thisClass = extensionClass "Simula" node3DClass asNode3D,
+      lifecycle = AtReady ready,
+      virtuals = [virtual nodeVirtualProcess process],
+      methods = [],
+      signals = []
+    }
+
+ready :: Self -> GodotM Rig
+ready root = do
+  launch <-
+    liftIO $
+      decide <$> lookupEnv "SIMULA_SMOKE" <*> lookupEnv "RUNNING_UNDER_RR" <*> lookupEnv "DEBUG"
+  displayServer <- displayServerSingleton
+  displayServerWindowSetTitle displayServer "Simula" 0
+
+  rig <- case launch of
+    WithVR -> do
+      started <- initVR
+      if started
+        then do
+          say "[VR] Initialized VR interface."
+          Just <$> buildHeadset root
+        else do
+          say "[VR] Failed to initialize VR interface."
+          pure Nothing
+    DesktopOnly -> do
+      say "[VR] Not launching VR."
+      pure Nothing
+    Smoke -> Just <$> buildHeadset root
+
+  -- The desktop camera takes the point of view of the headset, if there is one
+  camera <- newCamera3D
+  nodeSetName camera "PancakeCamera"
+  addChild root camera
+  camera3DMakeCurrent camera
+  case launch of
+    Smoke -> smoke root
+    _ -> pure ()
+  pure (Rig camera rig)
+
+process :: Ref Rig -> Double -> GodotM ()
+process ref _delta = do
+  rig <- getState ref
+  -- Take the point of view of the headset, if it exists.
+  forM_ (headset rig) $ \eyes -> do
+    transform <- node3DGetGlobalTransform eyes
+    node3DSetGlobalTransform (pancake rig) transform
+
+-- | Finds the OpenXR interface and initializes it.
+--
+-- Vsync must be off, and the frame rate unlimited: the runtime paces the frames,
+-- and any other limit makes them jitter.
+initVR :: GodotM Bool
+initVR = do
+  server <- xrServerSingleton
+  found <- xrServerFindInterface server "OpenXR"
+  case found of
+    Nothing -> pure False
+    Just interface -> do
+      ok <- xrInterfaceInitialize interface
+      if ok
+        then do
+          displayServer <- displayServerSingleton
+          displayServerWindowSetVsyncMode displayServer DisplayServerVSyncModeDisabled 0
+          engine <- engineSingleton
+          engineSetMaxFps engine 0
+          pure True
+        else pure False
+
+-- | The viewport which renders to the headset, with the origin and the camera.
+buildHeadset :: Self -> GodotM XRCamera3D
+buildHeadset root = do
+  viewport <- newSubViewport
+  nodeSetName viewport "VRViewport"
+  subViewportSetUpdateMode viewport SubViewportUpdateModeAlways
+  viewportSetUseXr viewport True
+  -- The size is replaced by the one of the headset; the engine needs one anyway.
+  subViewportSetSize viewport (Vector2i 100 100)
+  addChild root viewport
+
+  origin <- newXROrigin3D
+  nodeSetName origin "XROrigin3D"
+  addChild viewport origin
+  eyes <- newXRCamera3D
+  nodeSetName eyes "XRCamera3D"
+  addChild origin eyes
+  pure eyes
+
+-- | Without a headset, checks that the scene was built, then quits with the
+-- verdict.
+smoke :: Self -> GodotM ()
+smoke root = do
+  checks <- forM expected $ \path -> (,) path <$> nodeHasNode root path
+  forM_ checks $ \(path, ok) -> say ("[SMOKE] " ++ (if ok then "ok: " else "FAILED: ") ++ path)
+  let passed = all snd checks
+  say (if passed then "[SMOKE] PASS" else "[SMOKE] FAIL")
+  tree <- nodeGetTree root
+  forM_ tree $ \found -> sceneTreeQuit found (if passed then 0 else 1)
+  where
+    expected = ["VRViewport/XROrigin3D/XRCamera3D", "PancakeCamera"]
+
+addChild :: Obj (ObjectTag (NodeTag a)) -> Obj (ObjectTag (NodeTag b)) -> GodotM ()
+addChild parent child = nodeAddChild parent child False NodeInternalModeDisabled
+
+say :: String -> GodotM ()
+say text = gdPrint (VariantString text) []

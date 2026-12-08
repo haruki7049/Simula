@@ -4,15 +4,15 @@
 -- rest comes from "Godot.Extension".
 module Extension () where
 
-import Game (tenpo)
 import Godot.Class (registerClass)
 import Godot.Extension (Setup, exportExtension)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
+import Simula (simula)
 
 setup :: Setup
-setup version = do
-  unregister <- registerClass (tenpo version)
+setup _ = do
+  unregister <- registerClass simula
   gdPrint (VariantString "[HASKELL] Registered the Simula class.") []
   pure unregister
 
