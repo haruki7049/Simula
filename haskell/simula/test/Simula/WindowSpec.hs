@@ -7,6 +7,13 @@ import Test.Hspec
 near :: Float -> Float -> Bool
 near a b = abs (a - b) < 1.0e-5
 
+nearPoint :: Vector3 -> Vector3 -> Bool
+nearPoint (Vector3 a b c) (Vector3 d e f) = near a d && near b e && near c f
+
+-- | A window which faces +Z, as a quad does without a rotation.
+facingBack :: Frame
+facingBack = Frame (Vector3 0 1 (-2)) (Vector3 1 0 0) (Vector3 0 1 0) (Vector3 0 0 1)
+
 spec :: Spec
 spec = do
   describe "quadSize" $
@@ -34,37 +41,6 @@ spec = do
       let (Vector3 x _ z, _) = placeAhead (Vector3 0 1 0) (Vector3 0 (-1) 0) 1
       (x, z) `shouldBe` (0, -1)
 
-  describe "Registry" $ do
-    it "numbers the windows from 1" $ do
-      let (first, registry) = spawn emptyRegistry
-          (second, registry') = spawn registry
-      (first, second) `shouldBe` (1, 2)
-      openWindows registry' `shouldBe` [1, 2]
-    it "closes the newest window" $ do
-      let (_, one) = spawn emptyRegistry
-          (_, two) = spawn one
-          (closed, left) = closeLast two
-      closed `shouldBe` Just 2
-      openWindows left `shouldBe` [1]
-    it "closes nothing when there is no window" $
-      closeLast emptyRegistry `shouldBe` (Nothing, emptyRegistry)
-    it "does not use a number twice" $ do
-      let (_, one) = spawn emptyRegistry
-          (_, left) = closeLast one
-          (number, _) = spawn left
-      number `shouldBe` 2
-
-  describe "windowName" $
-    it "puts the number after the word" $
-      windowName 3 `shouldBe` "Window3"
-
-  describe "checkerTiles" $ do
-    it "has a tile for each square" $
-      length (checkerTiles 8 4) `shouldBe` 32
-    it "starts with a light tile and alternates" $ do
-      take 3 (map tileDark (checkerTiles 8 4)) `shouldBe` [False, True, False]
-      map tileDark (take 2 (drop 8 (checkerTiles 8 4))) `shouldBe` [True, False]
-
   describe "forwardOf" $ do
     it "looks along -Z without a rotation" $
       forwardOf (Vector3 1 0 0) (Vector3 0 1 0) (Vector3 0 0 1) `shouldBe` Vector3 0 0 (-1)
@@ -72,3 +48,44 @@ spec = do
       -- The rows which the engine reports for a rotation of +90 degrees around Y
       let Vector3 x y z = forwardOf (Vector3 0 0 1) (Vector3 0 1 0) (Vector3 (-1) 0 0)
       (x, y, z) `shouldBe` (-1, 0, 0)
+
+  describe "spreadAngle" $ do
+    it "puts the first window straight ahead" $
+      spreadAngle 0 `shouldBe` 0
+    it "puts the next ones to the left and to the right by turns" $ do
+      spreadAngle 1 `shouldSatisfy` (> 0)
+      spreadAngle 2 `shouldSatisfy` (< 0)
+      spreadAngle 1 `shouldSatisfy` near (negate (spreadAngle 2))
+    it "goes further each time" $
+      abs (spreadAngle 3) `shouldSatisfy` (> abs (spreadAngle 1))
+    it "uses the places again after nine" $
+      spreadAngle 9 `shouldBe` spreadAngle 0
+
+  describe "turnAround" $ do
+    it "turns -Z to -X for a quarter turn to the left" $
+      turnAround (pi / 2) (Vector3 0 0 (-1)) `shouldSatisfy` nearPoint (Vector3 (-1) 0 0)
+    it "leaves the height alone" $
+      turnAround 1 (Vector3 0 3 0) `shouldSatisfy` nearPoint (Vector3 0 3 0)
+
+  describe "frameOfRows" $
+    it "makes the axes of the columns of the matrix" $ do
+      -- The rows of a rotation of +90 degrees around Y: the Z axis points to +X
+      let frame = frameOfRows (Vector3 0 0 0) (Vector3 0 0 1) (Vector3 0 1 0) (Vector3 (-1) 0 0)
+      frameZ frame `shouldSatisfy` nearPoint (Vector3 1 0 0)
+      frameX frame `shouldSatisfy` nearPoint (Vector3 0 0 (-1))
+
+  describe "rayHit" $ do
+    it "hits the middle of a window which is straight ahead" $ do
+      let Just (distance, x, y) = rayHit facingBack (1280, 720) 1000 (Vector3 0 1 0) (Vector3 0 0 (-1))
+      distance `shouldSatisfy` near 2
+      (x, y) `shouldBe` (640, 360)
+    it "finds the position in pixels from the top left corner" $ do
+      -- 0.32 m to the right and 0.18 m up of the middle: a quarter of the way
+      let Just (_, x, y) = rayHit facingBack (1280, 720) 1000 (Vector3 0.32 1.18 0) (Vector3 0 0 (-1))
+      (x, y) `shouldSatisfy` (\(a, b) -> abs (a - 960) < 0.01 && abs (b - 180) < 0.01)
+    it "misses a window beside the ray" $
+      rayHit facingBack (1280, 720) 1000 (Vector3 2 1 0) (Vector3 0 0 (-1)) `shouldBe` Nothing
+    it "does not hit the back of a window" $
+      rayHit facingBack (1280, 720) 1000 (Vector3 0 1 (-4)) (Vector3 0 0 1) `shouldBe` Nothing
+    it "does not hit a window which is behind the origin of the ray" $
+      rayHit facingBack (1280, 720) 1000 (Vector3 0 1 (-3)) (Vector3 0 0 (-1)) `shouldBe` Nothing

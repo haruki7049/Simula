@@ -55,11 +55,24 @@
             pkgs.wayland-scanner
           ];
 
+          # C libraries of hswlroots, and of the images which Simula makes with Vulkan
           buildInputs = [
             pkgs.wlroots_0_20
-            # pkgs.wayland
-            # pkgs.wayland-protocols
+            pkgs.wayland
+            pkgs.wayland-protocols # The XML of xdg_shell
+            pkgs.libxkbcommon
+            pkgs.pixman
+            pkgs.vulkan-headers
+            pkgs.vulkan-loader
           ];
+
+          # Gives a package the C libraries and tools of hswlroots
+          withCLibraries =
+            drv:
+            drv.overrideAttrs (old: {
+              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ nativeBuildInputs;
+              buildInputs = (old.buildInputs or [ ]) ++ buildInputs;
+            });
 
           # The game, exported with the Godot export templates.
           SIMULA_DRV = pkgs.stdenv.mkDerivation {
@@ -165,6 +178,11 @@
                 '';
               });
             packages.gdext-codegen.source = inputs.gdext-hs + /packages/gdext-codegen;
+
+            # The C libraries and tools which hswlroots, its tests and simula need at build time
+            settings.hswlroots.custom = withCLibraries;
+            settings.hswlroots-tests.custom = withCLibraries;
+            settings.simula.custom = withCLibraries;
 
             devShell = {
               enable = true;

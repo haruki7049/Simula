@@ -1,0 +1,873 @@
+-- | The Wayland compositor of Simula: the windows of Wayland clients are shown on
+-- quads in the room, and the mouse and the keyboard of the PC are handed to the
+-- window they point at.
+--
+-- @hswlroots@ speaks the protocol. Without a renderer of wlroots, the buffers of
+-- the clients stay as they are: the pixels of a client in shared memory are copied
+-- into images on the GPU of Godot, and the DMA-BUFs of a client which draws with
+-- a GPU are imported as images, so that Godot samples them without a copy. The
+-- images are shown on the quads as @Texture2DRD@ (see "Simula.Wayland.Present").
+--
+-- The mouse is a ray: the position of the mouse in the mirror of the headset on
+-- the PC is turned into a ray from the camera, and the first window it hits has
+-- the pointer. A small ball in the room shows where the ray ends, for the player
+-- who wears the headset and cannot see the mouse.
+module Simula.Wayland
+  ( Server,
+    socketName,
+    startServer,
+    stopServer,
+    processServer,
+    serverInput,
+    launchTerminal,
+    closeFocused,
+    toggleCapture,
+    windowCount,
+  )
+where
+
+import Control.Concurrent (forkIO)
+import Control.Monad (forM, forM_, join, unless, void, when)
+import Data.Either (isRight)
+import Data.List (find, minimumBy, partition)
+import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Ord (comparing)
+import Data.Word (Word32, Word8)
+import Foreign.Ptr (Ptr, intPtrToPtr, nullPtr)
+import GHC.Clock (getMonotonicTimeNSec)
+import Godot.ClassTypes
+  ( Camera3D,
+    InputEvent,
+    MeshInstance3D,
+    Node3D,
+    Node3DTag,
+    NodeTag,
+    QuadMesh,
+    Shader,
+    ShaderMaterial,
+    Texture2DRD,
+    asMaterial,
+    asMesh,
+    asNode3D,
+    asObject,
+  )
+import Godot.Classes.C (camera3DProjectRayNormal, camera3DProjectRayOrigin)
+import Godot.Classes.G (geometryInstance3DSetMaterialOverride)
+import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetPhysicalKeycode, inputEventMouseButtonGetButtonIndex, inputEventMouseGetPosition, inputEventMouseMotionGetRelative, inputSetMouseMode, inputSingleton)
+import Godot.Classes.M (meshInstance3DSetMesh, newMeshInstance3D)
+import Godot.Classes.N
+  ( newNode3D,
+    node3DGetGlobalTransform,
+    node3DSetGlobalPosition,
+    node3DSetPosition,
+    node3DSetRotation,
+    node3DSetVisible,
+    nodeAddChild,
+    nodeGetViewport,
+    nodeQueueFree,
+    nodeSetName,
+  )
+import Godot.Classes.P (planeMeshSetSize)
+import Godot.Classes.Q (newQuadMesh)
+import Godot.Classes.R (renderingDeviceGetDriverResource, renderingServerGetRenderingDevice, renderingServerSingleton)
+import Godot.Classes.S
+  ( newShader,
+    newShaderMaterial,
+    newSphereMesh,
+    shaderMaterialSetShader,
+    shaderMaterialSetShaderParameter,
+    shaderSetCode,
+    sphereMeshSetHeight,
+    sphereMeshSetRadius,
+  )
+import Godot.Classes.T (newTexture2DRD, texture2DRDSetTextureRdRid)
+import Godot.Classes.V (viewportGetVisibleRect)
+import Godot.Core (Basis (..), GodotM, MonadIO (..), Obj, ObjectTag, RID (..), Rect2 (..), Transform3D (..), Vector2 (..), Vector3 (..))
+import Godot.Enums.I (InputMouseMode (..))
+import Godot.Enums.K (Key (..))
+import Godot.Enums.M (MouseButton)
+import Godot.Enums.N (NodeInternalMode (..))
+import Godot.Enums.R (RenderingDeviceDriverResource (..))
+import Godot.Kinds.I (InputEventKind (..), inputEventKind)
+import Godot.Utility (gdPrint)
+import Godot.Variant (Variant (..))
+import Simula.Wayland.Keymap (evdevButton, evdevKey)
+import Simula.Wayland.Present
+import Simula.Wayland.Stack
+import Simula.Wayland.Vulkan (Image (..), initVulkan, probeDmabuf, renderNode)
+import Simula.Window
+import System.Environment (getEnvironment, lookupEnv)
+import System.Process (CreateProcess (..), createProcess, proc, waitForProcess)
+import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Wlroots.Buffer
+import Wlroots.Compositor
+import Wlroots.Output
+import Wlroots.Seat
+import Wlroots.Wayland
+import Wlroots.XdgShell
+
+-- State -----------------------------------------------------------------------
+
+-- | What shows a window: the texture of its material, the size in pixels of what
+-- it shows, and, for a client which draws in shared memory, the images behind it.
+-- A client which hands over DMA-BUFs has no ring: its memory is the image.
+data View = View
+  { viewTexture :: Texture2DRD,
+    viewSize :: (Int, Int),
+    viewRing :: Maybe Ring
+  }
+
+type WindowId = Int
+
+-- | The nodes which show a window while it is mapped.
+data Shown = Shown
+  { shownNode :: Node3D,
+    shownMesh :: QuadMesh,
+    shownMaterial :: ShaderMaterial
+  }
+
+-- | A window of a client.
+data Window = Window
+  { windowId :: WindowId,
+    windowToplevel :: Ptr Toplevel,
+    windowSurface :: Ptr Surface,
+    windowShown :: Maybe Shown,
+    windowView :: Maybe View,
+    -- | The latest buffer of the client, held until it has been copied. wlroots
+    -- lets go of it by itself right after the commit.
+    windowBuffer :: Maybe (Ptr Buffer),
+    -- | The DMA-BUF which the GPU reads now, kept locked until a newer one takes its
+    -- place and the frames which may still read it are over
+    windowReading :: Maybe (Ptr Buffer),
+    -- | The DMA-BUFs of the client which have been made images, by buffer. A client
+    -- hands over the same few buffers again and again.
+    windowImports :: [(Ptr Buffer, Imported, Listener)],
+    -- | Whether the material ignores the alpha of the texture
+    windowOpaque :: Bool,
+    -- | The frames to wait before copying a DMA-BUF again, because copying the memory
+    -- of a GPU through the CPU is slow and must not hold up the game
+    windowCooldown :: Int,
+    -- | Whether the client has committed something which is not shown yet
+    windowDirty :: Bool,
+    windowListeners :: [Listener]
+  }
+
+-- | A window which has not been shown yet.
+newWindow :: WindowId -> Ptr Toplevel -> Ptr Surface -> [Listener] -> Window
+newWindow identifier toplevel surface =
+  Window identifier toplevel surface Nothing Nothing Nothing Nothing [] False 0 False
+
+-- | What changes while the compositor runs.
+data State = State
+  { shellListener :: Maybe Listener,
+    -- | The windows, the oldest first
+    windows :: [Window],
+    nextId :: WindowId,
+    -- | The window with the keyboard focus
+    focused :: Maybe WindowId,
+    -- | The window with the pointer
+    hovered :: Maybe WindowId,
+    -- | Milliseconds since the node was ready
+    clock :: Word32,
+    -- | Whether the GPU of Godot has taken the DMA-BUFs so far. When it has not,
+    -- they are copied through the CPU.
+    importWorks :: Bool,
+    -- | Where the mouse is, in pixels of the game window. With the mouse captured
+    -- this is moved by the motion of the mouse, as the real position stays put.
+    cursor :: (Float, Float),
+    -- | Whether the mouse is captured, so that it can be used with the window of the
+    -- game out of sight
+    captured :: Bool
+  }
+
+-- | The compositor of one node.
+data Server = Server
+  { parent :: Obj (ObjectTag (NodeTag (Node3DTag ()))),
+    camera :: Camera3D,
+    -- | The ball where the ray of the mouse ends
+    marker :: MeshInstance3D,
+    -- | The code of the shader which every window uses
+    windowCode :: Shader,
+    presenter :: Presenter,
+    display :: Ptr Display,
+    loop :: Ptr EventLoop,
+    seat :: Ptr Seat,
+    keyboard :: Ptr Keyboard,
+    -- | Whether DMA-BUFs are always copied (SIMULA_DMABUF=copy), which is a way to
+    -- find out whether the import is at fault
+    copyOnly :: Bool,
+    backend :: Ptr Backend,
+    -- | The name of the socket of the display, which clients are pointed to
+    socketName :: Maybe String,
+    state :: IORef State
+  }
+
+readState :: (MonadIO m) => Server -> m State
+readState = readIORef . state
+
+modifyState :: (MonadIO m) => Server -> (State -> State) -> m ()
+modifyState w = modifyIORef' (state w)
+
+findWindow :: WindowId -> [Window] -> Maybe Window
+findWindow identifier = find ((== identifier) . windowId)
+
+-- | Runs the action with the window as it is now, if it still exists.
+withWindow :: (MonadIO m) => Server -> WindowId -> (Window -> m ()) -> m ()
+withWindow w identifier action = readState w >>= mapM_ action . findWindow identifier . windows
+
+modifyWindow :: (MonadIO m) => Server -> WindowId -> (Window -> Window) -> m ()
+modifyWindow w identifier f = modifyState w $ \s ->
+  s {windows = [if windowId window == identifier then f window else window | window <- windows s]}
+
+-- | Changes the window and returns what the change yields from the window as it
+-- was. Nothing if the window is gone.
+takeFromWindow :: (MonadIO m) => Server -> WindowId -> (Window -> (Window, a)) -> m (Maybe a)
+takeFromWindow w identifier f = atomicModifyIORef' (state w) $ \s ->
+  case findWindow identifier (windows s) of
+    Nothing -> (s, Nothing)
+    Just window ->
+      let (changed, result) = f window
+       in (s {windows = [if windowId other == identifier then changed else other | other <- windows s]}, Just result)
+
+say :: String -> GodotM ()
+say text = gdPrint (VariantString text) []
+
+readWindowCode :: Server -> GodotM Shader
+readWindowCode = pure . windowCode
+
+-- | The number of the windows which are shown.
+windowCount :: Server -> GodotM Int
+windowCount w = length . filter (isJust . windowShown) . windows <$> readState w
+
+-- Life cycle ------------------------------------------------------------------
+
+-- | The size in pixels of the output, which tells the clients how large the screen
+-- is. Nothing is drawn on it.
+outputWidth, outputHeight :: Int
+outputWidth = 1920
+outputHeight = 1080
+
+-- | The device of the GPU which Godot renders with. The images of the windows are
+-- made on it, so the renderer has to be one which uses it (Forward+ or Mobile).
+-- Nothing if Godot has none, as in a run without a window.
+presenterOf :: GodotM (Maybe Presenter)
+presenterOf = do
+  server <- renderingServerSingleton
+  found <- renderingServerGetRenderingDevice server
+  case found of
+    Nothing -> pure Nothing
+    Just device -> do
+      let handle index = intPtrToPtr . fromIntegral <$> renderingDeviceGetDriverResource device index (RID 0) 0
+      vkDevice <- handle RenderingDeviceDriverResourceVulkanDevice
+      vkPhysical <- handle RenderingDeviceDriverResourceVulkanPhysicalDevice
+      vkInstance <- handle RenderingDeviceDriverResourceVulkanInstance
+      failure <- initVulkan vkInstance vkPhysical vkDevice
+      case failure of
+        Just code -> do
+          say ("[WAYLAND] Vulkan could not be set up (code " ++ show code ++ ")")
+          pure Nothing
+        Nothing -> Just <$> newPresenter device
+
+-- | The globals of the DMA-BUFs, if the GPU takes them. Clients which draw with
+-- the GPU hand over their buffers as they are then. If it does not, they draw in
+-- shared memory instead. Returns whether it does.
+offerDmabuf :: Ptr Display -> GodotM Bool
+offerDmabuf displayPtr = do
+  probe <- probeDmabuf
+  node <- renderNode
+  offered <- case probe of
+    Right () | node /= 0 -> (/= nullPtr) <$> linuxDmabufCreate displayPtr node
+    _ -> pure False
+  unless offered $ say ("[WAYLAND] " ++ reason probe ++ "; clients draw in shared memory")
+  pure (isRight probe)
+  where
+    reason = either (\code -> "This GPU does not take DMA-BUFs (code " ++ show code ++ ")") (const "There is no DRM render node, so DMA-BUFs are not offered")
+
+-- | The shader of the windows. The texture is that of the client, in sRGB with
+-- the alpha premultiplied, and comes out as it is: it is made linear for the
+-- engine, which makes it sRGB again for the screen. A window of a format without
+-- alpha is opaque, whatever its unused byte holds.
+windowShader :: String
+windowShader =
+  unlines
+    [ "shader_type spatial;",
+      "render_mode unshaded, cull_disabled, blend_premul_alpha;",
+      "uniform sampler2D tex : filter_linear, repeat_disable;",
+      "uniform vec2 uv_scale = vec2(1.0);",
+      "uniform bool opaque = false;",
+      "vec3 to_linear(vec3 c) {",
+      "  return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThan(c, vec3(0.04045))));",
+      "}",
+      "void fragment() {",
+      "  vec4 t = texture(tex, UV * uv_scale);",
+      "  float a = opaque ? 1.0 : t.a;",
+      "  vec3 straight = opaque ? t.rgb : (t.a > 0.0 ? t.rgb / t.a : vec3(0.0));",
+      "  ALBEDO = to_linear(straight) * a;",
+      "  ALPHA = a;",
+      "}"
+    ]
+
+-- | Starts the compositor with the windows in the node. The camera gives the
+-- point of view of the mouse. Nothing if there is no Vulkan device to make the
+-- images on.
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> GodotM (Maybe Server)
+startServer object cameraNode capture = do
+  made <- presenterOf
+  case made of
+    Nothing -> do
+      say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
+      pure Nothing
+    Just presenterValue -> Just <$> start object cameraNode capture presenterValue
+
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> Presenter -> GodotM Server
+start object cameraNode capture presenterValue = do
+  displayPtr <- displayCreate
+  -- Without a renderer the compositor keeps the buffers of the clients as they
+  -- are, and the program reads them itself.
+  _ <- compositorCreate displayPtr 6 nullPtr
+  _ <- shmCreate displayPtr
+  takesDmabuf <- offerDmabuf displayPtr
+  _ <- subcompositorCreate displayPtr
+  _ <- dataDeviceManagerCreate displayPtr
+  shell <- xdgShellCreate displayPtr 6
+  seatPtr <- seatCreate displayPtr "seat0"
+  seatSetCapabilities seatPtr [HasPointer, HasKeyboard]
+  keyboardPtr <- keyboardCreate seatPtr
+  socket <- displayAddSocketAuto displayPtr
+  loopPtr <- displayGetEventLoop displayPtr
+  -- Many clients refuse to start without an output, which tells them how large the
+  -- screen is.
+  backendPtr <- headlessBackendCreate displayPtr
+  _ <- backendStart backendPtr
+  madeOutput <- outputCreate backendPtr displayPtr outputWidth outputHeight
+  when (isNothing madeOutput) $
+    say "[WAYLAND] Could not make an output; clients which need one will not start"
+  mode <- liftIO (lookupEnv "SIMULA_DMABUF")
+  when (mode == Just "copy") $
+    say "[WAYLAND] SIMULA_DMABUF=copy: DMA-BUFs are copied through the CPU, not imported"
+  code <- newWindowCode
+  ball <- newMarker
+  nodeAddChild object ball False NodeInternalModeDisabled
+  node3DSetVisible ball False
+  stateRef <- newIORef (State Nothing [] 1 Nothing Nothing 0 takesDmabuf (960, 540) capture)
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket stateRef
+  signal <- xdgShellNewToplevel shell
+  listener <- listen signal (newToplevel created)
+  modifyState created (\s -> s {shellListener = Just listener})
+  setMouseMode capture
+  say $ case socket of
+    Just name -> "[WAYLAND] Listening on " ++ name ++ ". F1 starts a terminal; or run a client with WAYLAND_DISPLAY=" ++ name
+    Nothing -> "[WAYLAND] Could not open a Wayland socket (is XDG_RUNTIME_DIR set?)"
+  pure created
+
+-- | The shader which every window uses.
+newWindowCode :: GodotM Shader
+newWindowCode = do
+  code <- newShader
+  shaderSetCode code windowShader
+  pure code
+
+-- | A material of its own for a window, as each sets its own parameters.
+newWindowMaterial :: Shader -> GodotM ShaderMaterial
+newWindowMaterial code = do
+  material <- newShaderMaterial
+  shaderMaterialSetShader material (Just code)
+  pure material
+
+-- | A small ball, for the end of the ray of the mouse.
+newMarker :: GodotM MeshInstance3D
+newMarker = do
+  mesh <- newSphereMesh
+  sphereMeshSetRadius mesh 0.008
+  sphereMeshSetHeight mesh 0.016
+  ball <- newMeshInstance3D
+  meshInstance3DSetMesh ball (Just (asMesh mesh))
+  nodeSetName ball "MouseMarker"
+  pure ball
+
+setMouseMode :: Bool -> GodotM ()
+setMouseMode capture = do
+  input <- inputSingleton
+  inputSetMouseMode input (if capture then InputMouseModeCaptured else InputMouseModeVisible)
+
+-- | Stops listening before anything is destroyed, so that nothing calls back into
+-- the scene while it is being freed.
+stopServer :: Server -> GodotM ()
+stopServer w = do
+  s <- readState w
+  mapM_ unlisten (shellListener s)
+  forM_ (windows s) $ \window -> do
+    mapM_ unlisten (windowListeners window)
+    dropView w (windowId window)
+  -- The images and the locks on the buffers go once the GPU is done with them,
+  -- while the buffers still have their clients
+  drainGraveyard (presenter w)
+  keyboardDestroy (keyboard w)
+  backendDestroy (backend w)
+  displayDestroyClients (display w)
+  displayDestroy (display w)
+
+-- | One pass per frame: hears the clients, shows what they have drawn and lets
+-- them draw the next frame.
+processServer :: Double -> Server -> GodotM ()
+processServer delta w = do
+  modifyState w (\s -> s {clock = clock s + round (delta * 1000)})
+  _ <- eventLoopDispatch (loop w) 0
+  ws <- windows <$> readState w
+  forM_ ws $ \window -> do
+    mapped <- surfaceMapped (windowSurface window)
+    when mapped $ do
+      upload w (windowId window)
+      -- Lets the client draw its next frame
+      surfaceSendFrameDone (windowSurface window)
+  -- Frees what is due first, so that the clients hear of the buffers which are
+  -- released now in the same flush
+  advanceFrame (presenter w)
+  displayFlushClients (display w)
+
+-- Windows ---------------------------------------------------------------------
+
+newToplevel :: Server -> Ptr Toplevel -> GodotM ()
+newToplevel w toplevel = do
+  surface <- toplevelSurface toplevel
+  identifier <- atomicModifyIORef' (state w) (\s -> (s {nextId = nextId s + 1}, nextId s))
+  let on source action = source >>= \signal -> listen signal (\(_ :: Ptr ()) -> action)
+  listeners <-
+    sequence
+      [ on (surfaceCommit surface) (onCommit w identifier),
+        on (surfaceMap surface) (onMap w identifier),
+        on (surfaceUnmap surface) (onUnmap w identifier),
+        on (toplevelDestroy toplevel) (onDestroy w identifier)
+      ]
+  modifyState w (\s -> s {windows = windows s ++ [newWindow identifier toplevel surface listeners]})
+
+onCommit :: Server -> WindowId -> GodotM ()
+onCommit w identifier = withWindow w identifier $ \window -> do
+  initial <- toplevelInitialCommit (windowToplevel window)
+  -- The first commit has to be answered with a configure event. 0 by 0 lets the
+  -- client choose its size.
+  if initial
+    then toplevelSetSize (windowToplevel window) 0 0
+    else do
+      -- The images lack what the client has changed
+      changed <- surfaceDamage (windowSurface window)
+      forM_ changed $ \box ->
+        modifyWindow w identifier $ \x ->
+          x {windowView = fmap (\v -> v {viewRing = addDamage box <$> viewRing v}) (windowView x)}
+      -- Hold the buffer, which wlroots lets go of after this commit
+      current <- surfaceBuffer (windowSurface window)
+      mapM_ bufferLock current
+      releaseBuffer w identifier
+      modifyWindow w identifier (\x -> x {windowBuffer = current, windowDirty = True})
+
+-- | The surface is ready to be shown: it gets a quad in front of the player.
+onMap :: Server -> WindowId -> GodotM ()
+onMap w identifier = do
+  node <- newNode3D
+  nodeSetName node ("Window" ++ show identifier)
+  mesh <- newQuadMesh
+  quad <- newMeshInstance3D
+  meshInstance3DSetMesh quad (Just (asMesh mesh))
+  nodeSetName quad "Quad"
+  material <- readWindowCode w >>= newWindowMaterial
+  geometryInstance3DSetMaterialOverride quad (Just (asMaterial material))
+  nodeAddChild (asNode3D node) quad False NodeInternalModeDisabled
+  -- In front of the player, to the side of the windows which are open already
+  open <- windowCount w
+  Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
+  let ahead = turnAround (spreadAngle open) (forwardOf rowX rowY rowZ)
+      (position, yaw) = placeAhead origin ahead spawnDistance
+  node3DSetPosition node position
+  node3DSetRotation node (Vector3 0 (yaw) 0)
+  nodeAddChild (parent w) node False NodeInternalModeDisabled
+  modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
+  focusWindow w identifier
+
+-- | The surface is no longer shown. The window may be mapped again.
+onUnmap :: Server -> WindowId -> GodotM ()
+onUnmap w identifier = do
+  shown <- takeFromWindow w identifier (\x -> (x {windowShown = Nothing}, windowShown x))
+  forM_ (join shown) (nodeQueueFree . shownNode)
+  dropView w identifier
+  s <- readState w
+  when (hovered s == Just identifier) $ do
+    modifyState w (\x -> x {hovered = Nothing})
+    pointerClearFocus (seat w)
+  when (focused s == Just identifier) $ do
+    modifyState w (\x -> x {focused = Nothing})
+    keyboardClearFocus (seat w)
+    -- The newest window which is left gets the focus
+    left <- filter (\x -> windowId x /= identifier && isJust (windowShown x)) . windows <$> readState w
+    mapM_ (focusWindow w . windowId) (lastOf left)
+  where
+    lastOf [] = Nothing
+    lastOf items = Just (last items)
+
+onDestroy :: Server -> WindowId -> GodotM ()
+onDestroy w identifier = do
+  onUnmap w identifier
+  withWindow w identifier (mapM_ unlisten . windowListeners)
+  modifyState w (\s -> s {windows = filter ((/= identifier) . windowId) (windows s)})
+
+-- | Gives the keyboard focus to the window.
+focusWindow :: Server -> WindowId -> GodotM ()
+focusWindow w identifier = do
+  s <- readState w
+  unless (focused s == Just identifier) $
+    forM_ (findWindow identifier (windows s)) $ \window -> do
+      forM_ (focused s >>= (`findWindow` windows s)) $ \old ->
+        toplevelSetActivated (windowToplevel old) False
+      toplevelSetActivated (windowToplevel window) True
+      keyboardEnter (keyboard w) (windowSurface window)
+      modifyState w (\x -> x {focused = Just identifier})
+
+-- | Gives up what the window shows: its images, the DMA-BUFs it has made images,
+-- and the buffers it holds.
+dropView :: Server -> WindowId -> GodotM ()
+dropView w identifier = do
+  dropped <- takeFromWindow w identifier $ \x ->
+    (x {windowView = Nothing, windowImports = [], windowOpaque = False}, (windowView x, windowImports x))
+  forM_ dropped $ \(view, imports) -> do
+    -- The texture lets go of the images first, so that Godot has no views of them
+    -- left to free when they are freed
+    forM_ view $ \shown -> texture2DRDSetTextureRdRid (viewTexture shown) (RID 0)
+    mapM_ (destroyRing (presenter w)) (view >>= viewRing)
+    forgetImports w imports
+  releaseBuffer w identifier
+  releaseReading w identifier
+
+forgetImports :: (MonadIO m) => Server -> [(Ptr Buffer, Imported, Listener)] -> m ()
+forgetImports w imports = forM_ imports $ \(_, imported, listener) -> do
+  unlisten listener
+  freeImported (presenter w) imported
+
+-- | Lets go of the buffer which the window holds, so that the client may draw on
+-- it again.
+releaseBuffer :: (MonadIO m) => Server -> WindowId -> m ()
+releaseBuffer w identifier = do
+  held <- takeFromWindow w identifier (\x -> (x {windowBuffer = Nothing}, windowBuffer x))
+  mapM_ (mapM_ bufferUnlock) held
+
+-- | Lets go of the DMA-BUF which the GPU reads, once Godot cannot be reading it
+-- any more.
+releaseReading :: (MonadIO m) => Server -> WindowId -> m ()
+releaseReading w identifier = do
+  reading <- takeFromWindow w identifier (\x -> (x {windowReading = Nothing}, windowReading x))
+  mapM_ (mapM_ (unlockLater (presenter w))) reading
+
+-- | Shows what the client has committed.
+upload :: Server -> WindowId -> GodotM ()
+upload w identifier = withWindow w identifier $ \window ->
+  case (windowDirty window, windowShown window, windowBuffer window) of
+    (True, Just shown, Just current) -> do
+      attributes <- bufferDmabuf current
+      done <- case attributes of
+        Just dmabuf -> presentDmabuf w identifier shown current dmabuf
+        Nothing -> presentShared w identifier shown current (bufferCopyBgra current) >> pure True
+      -- A frame which cannot be shown yet is tried again with the next one
+      when done $ modifyWindow w identifier (\x -> x {windowDirty = False})
+    _ -> pure ()
+
+-- | What the window shows now, if anything.
+viewOf :: (MonadIO m) => Server -> WindowId -> m (Maybe View)
+viewOf w identifier = do
+  s <- readState w
+  pure (findWindow identifier (windows s) >>= windowView)
+
+-- | The texture of the view, or a new one for the material, made when it first
+-- shows something.
+textureOf :: Maybe View -> Shown -> GodotM Texture2DRD
+textureOf view shown = case view of
+  Just current -> pure (viewTexture current)
+  Nothing -> do
+    created <- newTexture2DRD
+    shaderMaterialSetShaderParameter (shownMaterial shown) "tex" (VariantObject (Just (asObject created)))
+    pure created
+
+-- | Makes the quad as large as the window, in meters, and the material show the
+-- first pixels of its texture, as many as the window has. The texture of a
+-- DMA-BUF may be wider than that.
+showRegion :: Shown -> (Int, Int) -> Int -> GodotM ()
+showRegion shown (width, height) allocatedWidth = do
+  let (meterWidth, meterHeight) = quadSize width height pixelsPerMeter
+  planeMeshSetSize (shownMesh shown) (Vector2 meterWidth meterHeight)
+  shaderMaterialSetShaderParameter
+    (shownMaterial shown)
+    "uv_scale"
+    (VariantVector2 (Vector2 (fromIntegral width / fromIntegral (max 1 allocatedWidth)) 1))
+
+-- | Shows a buffer whose pixels the CPU copies, given the copy: its damaged box
+-- goes into the next image of the ring. That is a buffer in shared memory, or a
+-- DMA-BUF which is not imported.
+presentShared :: Server -> WindowId -> Shown -> Ptr Buffer -> (Ptr Word8 -> Int -> Box -> GodotM Bool) -> GodotM ()
+presentShared w identifier shown current copy = do
+  size@(width, height) <- bufferSize current
+  old <- viewOf w identifier
+  ring <- case old >>= viewRing of
+    Just existing | ringSize existing == size -> pure (Just existing)
+    stale -> do
+      mapM_ (destroyRing (presenter w)) stale
+      newRing (presenter w) width height
+  texture <- textureOf old shown
+  when (fmap viewSize old /= Just size || isNothing (old >>= viewRing)) $
+    showRegion shown size width
+  when (isNothing old) $ say ("[WAYLAND] Window " ++ show identifier ++ ": " ++ show width ++ "x" ++ show height ++ " pixels in shared memory")
+  -- Pixels in shared memory are copied with an alpha of their own
+  setOpaque w identifier shown False
+  written <- maybe (pure Nothing) (`writeRing` copy) ring
+  forM_ written $ \(_, rid) -> texture2DRDSetTextureRdRid texture rid
+  modifyWindow w identifier (\x -> x {windowView = Just (View texture size (maybe ring (Just . fst) written))})
+  -- The pixels are in the image, so the client may have its buffer back
+  releaseBuffer w identifier
+  releaseReading w identifier
+
+-- | Shows a DMA-BUF: the GPU reads the memory of the client, which is kept
+-- locked while it does. If the GPU of Godot cannot take the buffer, or the import
+-- is switched off, the pixels are copied through the CPU instead. Returns False
+-- when the client has not finished drawing, so that the frame has to wait.
+presentDmabuf :: Server -> WindowId -> Shown -> Ptr Buffer -> Dmabuf -> GodotM Bool
+presentDmabuf w identifier shown current attributes = do
+  working <- importWorks <$> readState w
+  -- A client which draws with a GPU commits before the GPU is done. Showing the
+  -- buffer then would show a frame which is half drawn.
+  finished <- dmabufReady attributes
+  if not finished
+    then pure False
+    else
+      if copyOnly w || not working
+        then copyDmabuf
+        else importAndShow
+  where
+    -- Memory of a GPU is read slowly by the CPU, as slowly as a few megabytes per
+    -- second, which would hold up the whole game. So a window which is slow to copy
+    -- is copied less often.
+    copyDmabuf = do
+      waiting <- takeFromWindow w identifier (\x -> (x {windowCooldown = max 0 (windowCooldown x - 1)}, windowCooldown x))
+      if fromMaybe 0 waiting > 0
+        then pure False
+        else do
+          began <- liftIO getMonotonicTimeNSec
+          presentShared w identifier shown current (dmabufCopyBgra attributes)
+          end <- liftIO getMonotonicTimeNSec
+          modifyWindow w identifier (\x -> x {windowCooldown = cooldownAfter (fromIntegral (end - began) / 1000000)})
+          pure True
+    importAndShow = do
+      known <- maybe [] windowImports . findWindow identifier . windows <$> readState w
+      imported <- case [imported | (buffer, imported, _) <- known, buffer == current] of
+        found : _ -> pure (Just found)
+        [] -> importBuffer (presenter w) attributes >>= either refused kept
+      maybe copyDmabuf showImported imported
+    refused reason = do
+      say ("[WAYLAND] " ++ reason ++ "; DMA-BUFs are copied through the CPU from now on")
+      modifyState w (\s -> s {importWorks = False})
+      pure Nothing
+    kept fresh = do
+      signal <- bufferDestroy current
+      listener <- listen signal (\(_ :: Ptr ()) -> forgetImport w identifier current)
+      modifyWindow w identifier (\x -> x {windowImports = (current, fresh, listener) : windowImports x})
+      pure (Just fresh)
+    showImported image = do
+      old <- viewOf w identifier
+      -- The images in shared memory are not needed any more
+      mapM_ (destroyRing (presenter w)) (old >>= viewRing)
+      texture <- textureOf old shown
+      let size = (dmabufWidth attributes, dmabufHeight attributes)
+      when (isNothing old) $ say ("[WAYLAND] Window " ++ show identifier ++ ": " ++ show (fst size) ++ "x" ++ show (snd size) ++ " pixels as a DMA-BUF")
+      when (fmap viewSize old /= Just size || isJust (old >>= viewRing)) $
+        showRegion shown size (imageWidth (importedImage image))
+      texture2DRDSetTextureRdRid texture (importedTexture image)
+      setOpaque w identifier shown (importedOpaque image)
+      -- The buffer is what the GPU reads now, and the lock which the window held
+      -- passes to it. The one before it may go once the frames which could still
+      -- read it are over, unless it is the same.
+      previous <- takeFromWindow w identifier $ \x ->
+        (x {windowView = Just (View texture size Nothing), windowReading = Just current, windowBuffer = Nothing}, windowReading x)
+      forM_ (join previous) $ \before ->
+        if before == current
+          then bufferUnlock before
+          else unlockLater (presenter w) before
+      pure True
+
+-- | The buffer has been destroyed, so the image which was made of it is not
+-- needed any more.
+forgetImport :: Server -> WindowId -> Ptr Buffer -> GodotM ()
+forgetImport w identifier buffer = do
+  gone <- takeFromWindow w identifier $ \x ->
+    let (destroyed, kept) = partition (\(candidate, _, _) -> candidate == buffer) (windowImports x)
+     in (x {windowImports = kept}, destroyed)
+  mapM_ (forgetImports w) gone
+
+-- | Makes the material ignore the alpha of its texture, or not. A DMA-BUF of a
+-- format without alpha has an unused byte where the alpha would be, and nothing
+-- says what is in it.
+setOpaque :: Server -> WindowId -> Shown -> Bool -> GodotM ()
+setOpaque w identifier shown wanted = do
+  previous <- takeFromWindow w identifier (\x -> (x {windowOpaque = wanted}, windowOpaque x))
+  when (previous == Just (not wanted)) $
+    shaderMaterialSetShaderParameter (shownMaterial shown) "opaque" (VariantBool wanted)
+
+-- Input -----------------------------------------------------------------------
+
+-- | Where the ray of the mouse hits the nearest window: the window, the distance
+-- along the ray, and the position in the window in pixels.
+windowAt :: Server -> (Vector3, Vector3) -> GodotM (Maybe (Window, Float, Double, Double))
+windowAt w (origin, direction) = do
+  ws <- windows <$> readState w
+  hits <- forM ws $ \window -> case (windowShown window, windowView window) of
+    (Just shown, Just view) -> do
+      Transform3D (Basis rowX rowY rowZ) place <- node3DGetGlobalTransform (shownNode shown)
+      pure [(window, distance, x, y) | Just (distance, x, y) <- [rayHit (frameOfRows place rowX rowY rowZ) (viewSize view) pixelsPerMeter origin direction]]
+    _ -> pure []
+  pure $ case concat hits of
+    [] -> Nothing
+    found -> Just (minimumBy (comparing (\(_, distance, _, _) -> distance)) found)
+
+-- | The ray which the mouse at the position makes, from the camera.
+rayOf :: Server -> (Float, Float) -> GodotM (Vector3, Vector3)
+rayOf w (x, y) = (,) <$> camera3DProjectRayOrigin (camera w) (Vector2 x y) <*> camera3DProjectRayNormal (camera w) (Vector2 x y)
+
+-- | The size in pixels of the window of the game.
+gameSize :: Server -> GodotM (Float, Float)
+gameSize w = do
+  found <- nodeGetViewport (camera w)
+  case found of
+    Nothing -> pure (1280, 720)
+    Just viewport -> do
+      Rect2 _ (Vector2 width height) <- viewportGetVisibleRect viewport
+      pure (width, height)
+
+-- | Hands an event of the engine to the compositor. Returns True if it was meant
+-- for the compositor, so that nothing else is to use it.
+serverInput :: InputEvent -> Server -> GodotM Bool
+serverInput event w = do
+  kind <- inputEventKind event
+  time <- clock <$> readState w
+  consumed <- case kind of
+    InputEventKindInputEventMouseMotion motion -> do
+      isCaptured <- captured <$> readState w
+      position <-
+        if isCaptured
+          then do
+            Vector2 dx dy <- inputEventMouseMotionGetRelative motion
+            (width, height) <- gameSize w
+            modifyState w (\s -> let (x, y) = cursor s in s {cursor = (clampTo width (x + dx), clampTo height (y + dy))})
+            cursor <$> readState w
+          else do
+            Vector2 x y <- inputEventMouseGetPosition motion
+            modifyState w (\s -> s {cursor = (x, y)})
+            pure (x, y)
+      pointerMoved w time position
+      pure True
+    InputEventKindInputEventMouseButton button -> do
+      index <- inputEventMouseButtonGetButtonIndex button
+      pressed <- inputEventIsPressed button
+      position <- cursor <$> readState w
+      pointerButton w time position index pressed
+      pure True
+    InputEventKindInputEventKey key -> do
+      code <- inputEventKeyGetPhysicalKeycode key
+      pressed <- inputEventIsPressed key
+      echo <- inputEventIsEcho key
+      case hotkey code of
+        Just action -> do
+          when (pressed && not echo) (action w)
+          pure True
+        Nothing -> do
+          -- The client repeats keys by itself
+          unless echo $ keyPressed w time code pressed
+          pure True
+    _ -> pure False
+  -- What the clients are to hear of this goes out now, not with the next frame
+  displayFlushClients (display w)
+  pure consumed
+  where
+    clampTo limit value = max 0 (min limit value)
+
+-- | The keys of the compositor itself, which no client hears of.
+hotkey :: Key -> Maybe (Server -> GodotM ())
+hotkey code = case code of
+  KeyF1 -> Just launchTerminal
+  KeyF2 -> Just closeFocused
+  KeyF3 -> Just toggleCapture
+  _ -> Nothing
+
+-- | The pointer has moved to the position, in the coordinates of the game window.
+pointerMoved :: Server -> Word32 -> (Float, Float) -> GodotM ()
+pointerMoved w time position = do
+  ray@(origin, Vector3 dx dy dz) <- rayOf w position
+  found <- windowAt w ray
+  -- The ball is where the ray ends: at the window, or a little way ahead
+  let reach = maybe spawnDistance (\(_, distance, _, _) -> distance - 0.003) found
+      Vector3 ox oy oz = origin
+  node3DSetVisible (marker w) True
+  node3DSetGlobalPosition (marker w) (Vector3 (ox + dx * reach) (oy + dy * reach) (oz + dz * reach))
+  before <- hovered <$> readState w
+  let now = fmap (\(window, _, _, _) -> windowId window) found
+  modifyState w (\s -> s {hovered = now})
+  case (pointerStep before now, found) of
+    (Entered, Just (window, _, x, y)) -> do
+      pointerNotifyEnter (seat w) (windowSurface window) x y
+      pointerNotifyFrame (seat w)
+    (Moved, Just (_, _, x, y)) -> do
+      pointerNotifyMotion (seat w) time x y
+      pointerNotifyFrame (seat w)
+    (Left', _) -> pointerClearFocus (seat w)
+    _ -> pure ()
+
+pointerButton :: Server -> Word32 -> (Float, Float) -> MouseButton -> Bool -> GodotM ()
+pointerButton w time position index pressed = do
+  pointerMoved w time position
+  found <- rayOf w position >>= windowAt w
+  -- A click gives the window the focus
+  when pressed $ forM_ found $ \(window, _, _, _) -> focusWindow w (windowId window)
+  over <- hovered <$> readState w
+  when (isJust over) $
+    case wheel index of
+      Just (Scroll vertical value steps) -> when pressed $ do
+        pointerNotifyAxis (seat w) time vertical value steps
+        pointerNotifyFrame (seat w)
+      Nothing -> forM_ (evdevButton index) $ \code -> do
+        pointerNotifyButton (seat w) time code pressed
+        pointerNotifyFrame (seat w)
+
+keyPressed :: Server -> Word32 -> Key -> Bool -> GodotM ()
+keyPressed w time code pressed = do
+  focus <- focused <$> readState w
+  when (isJust focus) $
+    forM_ (evdevKey code) $
+      \linuxCode -> keyboardKey (keyboard w) time linuxCode pressed
+
+-- Commands --------------------------------------------------------------------
+
+-- | Starts a terminal on the display of the compositor. The command is that of
+-- @SIMULA_TERMINAL@, @foot@ if it is not set.
+launchTerminal :: Server -> GodotM ()
+launchTerminal w = case socketName w of
+  Nothing -> say "[WAYLAND] There is no socket to start a client on"
+  Just name -> do
+    command <- fromMaybe "foot" <$> liftIO (lookupEnv "SIMULA_TERMINAL")
+    environment <- liftIO getEnvironment
+    case words command of
+      [] -> say "[WAYLAND] SIMULA_TERMINAL is empty"
+      program : arguments -> liftIO $ do
+        let withDisplay = ("WAYLAND_DISPLAY", name) : filter ((/= "WAYLAND_DISPLAY") . fst) environment
+        (_, _, _, handle) <- createProcess (proc program arguments) {env = Just withDisplay}
+        -- Reaps the child when it ends
+        void (forkIO (void (waitForProcess handle)))
+
+-- | Asks the client of the window with the keyboard focus to close it.
+closeFocused :: Server -> GodotM ()
+closeFocused w = do
+  s <- readState w
+  forM_ (focused s >>= (`findWindow` windows s)) $ \window ->
+    toplevelSendClose (windowToplevel window)
+
+-- | Captures the mouse, or gives it back. A captured mouse moves the ball in the
+-- room and can be used with the window of the game out of sight; the real mouse
+-- of the PC cannot leave the window then.
+toggleCapture :: Server -> GodotM ()
+toggleCapture w = do
+  now <- not . captured <$> readState w
+  modifyState w (\s -> s {captured = now})
+  setMouseMode now
+  say ("[WAYLAND] The mouse is " ++ (if now then "captured" else "released"))

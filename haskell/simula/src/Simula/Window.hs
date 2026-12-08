@@ -1,9 +1,7 @@
 -- | The rules of the windows in the room, without the engine: how big a window
--- is, where a new one appears, and which ones are open.
+-- is, where a new one appears, and where a ray from the mouse hits one.
 module Simula.Window
   ( -- * Size
-    pixelWidth,
-    pixelHeight,
     pixelsPerMeter,
     quadSize,
 
@@ -11,18 +9,13 @@ module Simula.Window
     spawnDistance,
     placeAhead,
     forwardOf,
+    spreadAngle,
+    turnAround,
 
-    -- * Registry
-    Registry,
-    emptyRegistry,
-    openWindows,
-    spawn,
-    closeLast,
-    windowName,
-
-    -- * Dummy content
-    Tile (..),
-    checkerTiles,
+    -- * Pointing
+    Frame (..),
+    frameOfRows,
+    rayHit,
   )
 where
 
@@ -30,16 +23,12 @@ import Godot.Types (Vector3 (..))
 
 -- Size ------------------------------------------------------------------------
 
--- | The size of the viewport of a window in pixels
-pixelWidth, pixelHeight :: Int
-pixelWidth = 1280
-pixelHeight = 720
-
 -- | How many pixels of a window make one meter in the room
 pixelsPerMeter :: Float
 pixelsPerMeter = 1000
 
--- | The size in meters of the quad which shows a viewport of the given size
+-- | The size in meters of the quad which shows a window of the given size in
+-- pixels
 quadSize :: Int -> Int -> Float -> (Float, Float)
 quadSize width height perMeter = (fromIntegral width / perMeter, fromIntegral height / perMeter)
 
@@ -75,50 +64,68 @@ placeAhead (Vector3 px py pz) (Vector3 fx _ fz) distance = (Vector3 (px + dx * d
 forwardOf :: Vector3 -> Vector3 -> Vector3 -> Vector3
 forwardOf (Vector3 _ _ xz) (Vector3 _ _ yz) (Vector3 _ _ zz) = Vector3 (negate xz) (negate yz) (negate zz)
 
--- Registry --------------------------------------------------------------------
+-- | How far a window is turned away from straight ahead, so that the windows
+-- which are open together do not hide each other: the first is ahead, the next
+-- ones go to the left and to the right by turns, a little further each time.
+-- The angle is in radians, positive to the left. After nine windows the places
+-- are used again.
+spreadAngle :: Int -> Float
+spreadAngle number = side * fromIntegral steps * (12 * pi / 180)
+  where
+    slot = number `mod` 9
+    steps = (slot + 1) `div` 2 :: Int
+    side = if odd slot then 1 else -1
 
--- | The windows which are open, and the number of the next one.
-data Registry = Registry
-  { nextNumber :: Int,
-    -- | The newest window comes first.
-    open :: [Int]
+-- | Turns a direction around the vertical axis by the angle, which is positive
+-- to the left, as seen from above with -Z ahead.
+turnAround :: Float -> Vector3 -> Vector3
+turnAround angle (Vector3 x y z) = Vector3 (x * c + z * s) y (z * c - x * s)
+  where
+    c = cos angle
+    s = sin angle
+
+-- Pointing --------------------------------------------------------------------
+
+-- | Where a window is: the position of its center and its three axes in the room.
+data Frame = Frame
+  { frameOrigin :: Vector3,
+    frameX :: Vector3,
+    frameY :: Vector3,
+    -- | The way the front of the window faces
+    frameZ :: Vector3
   }
   deriving (Eq, Show)
 
-emptyRegistry :: Registry
-emptyRegistry = Registry 1 []
+-- | The frame of a node, given its position and the three rows of its basis. The
+-- engine hands over the matrix by rows, so each axis is made of one component of
+-- every row.
+frameOfRows :: Vector3 -> Vector3 -> Vector3 -> Vector3 -> Frame
+frameOfRows origin (Vector3 xx xy xz) (Vector3 yx yy yz) (Vector3 zx zy zz) =
+  Frame origin (Vector3 xx yx zx) (Vector3 xy yy zy) (Vector3 xz yz zz)
 
--- | The numbers of the open windows, the oldest first
-openWindows :: Registry -> [Int]
-openWindows = reverse . open
+dot :: Vector3 -> Vector3 -> Float
+dot (Vector3 a b c) (Vector3 d e f) = a * d + b * e + c * f
 
--- | Opens a window. A number is never used twice, also after a window has been
--- closed.
-spawn :: Registry -> (Int, Registry)
-spawn (Registry number windows) = (number, Registry (number + 1) (number : windows))
+minus :: Vector3 -> Vector3 -> Vector3
+minus (Vector3 a b c) (Vector3 d e f) = Vector3 (a - d) (b - e) (c - f)
 
--- | Closes the newest window, if there is one.
-closeLast :: Registry -> (Maybe Int, Registry)
-closeLast registry = case open registry of
-  [] -> (Nothing, registry)
-  newest : older -> (Just newest, registry {open = older})
-
--- | The name of the node of a window
-windowName :: Int -> String
-windowName number = "Window" ++ show number
-
--- Dummy content ---------------------------------------------------------------
-
--- | A square of the checkerboard, counted from the top left corner.
-data Tile = Tile
-  { tileColumn :: Int,
-    tileRow :: Int,
-    tileDark :: Bool
-  }
-  deriving (Eq, Show)
-
--- | The squares of a checkerboard of the given number of columns and rows. The
--- top left one is light.
-checkerTiles :: Int -> Int -> [Tile]
-checkerTiles columns rows =
-  [Tile column row (odd (column + row)) | row <- [0 .. rows - 1], column <- [0 .. columns - 1]]
+-- | Where a ray hits the front of a window, given the frame of the window, its
+-- size in pixels, how many pixels make a meter, and the ray (its origin and its
+-- direction). It gives the distance along the ray and the position in the
+-- window, in pixels from the top left corner. Nothing if the ray misses the
+-- window, or comes from behind it.
+rayHit :: Frame -> (Int, Int) -> Float -> Vector3 -> Vector3 -> Maybe (Float, Double, Double)
+rayHit frame (width, height) perMeter rayOrigin direction
+  | facing >= -1.0e-6 = Nothing
+  | distance <= 0 = Nothing
+  | abs localX > meterWidth / 2 || abs localY > meterHeight / 2 = Nothing
+  | otherwise = Just (distance, realToFrac ((localX / meterWidth + 0.5) * fromIntegral width), realToFrac ((0.5 - localY / meterHeight) * fromIntegral height))
+  where
+    (meterWidth, meterHeight) = quadSize width height perMeter
+    facing = dot direction (frameZ frame)
+    distance = dot (frameOrigin frame `minus` rayOrigin) (frameZ frame) / facing
+    Vector3 hx hy hz = rayOrigin `minus` frameOrigin frame
+    Vector3 dx dy dz = direction
+    hit = Vector3 (hx + dx * distance) (hy + dy * distance) (hz + dz * distance)
+    localX = dot hit (frameX frame)
+    localY = dot hit (frameY frame)

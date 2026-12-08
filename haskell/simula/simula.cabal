@@ -22,19 +22,32 @@ foreign-library simula-plugin
   other-modules:    Extension
 
 library
-  import:           warnings
-  hs-source-dirs:   src
+  import:            warnings
+  hs-source-dirs:    src
   exposed-modules:
     Simula
     Simula.Launch
-    Simula.Surface
+    Simula.Wayland
+    Simula.Wayland.Damage
+    Simula.Wayland.Graveyard
+    Simula.Wayland.Keymap
+    Simula.Wayland.Present
+    Simula.Wayland.Stack
+    Simula.Wayland.Vulkan
     Simula.Window
 
   build-depends:
     , base
+    , containers
     , gdext
+    , hswlroots
+    , process
+    , unliftio
 
-  default-language: GHC2024
+  c-sources:         cbits/gdvk.c
+  cc-options:        -Wall -Wextra
+  pkgconfig-depends: vulkan
+  default-language:  GHC2024
 
 test-suite simula-test
   import:             warnings
@@ -43,6 +56,10 @@ test-suite simula-test
   main-is:            Spec.hs
   other-modules:
     Simula.LaunchSpec
+    Simula.Wayland.DamageSpec
+    Simula.Wayland.GraveyardSpec
+    Simula.Wayland.KeymapSpec
+    Simula.Wayland.StackSpec
     Simula.WindowSpec
 
   build-tool-depends: hspec-discover:hspec-discover
@@ -50,6 +67,7 @@ test-suite simula-test
     , base
     , gdext
     , hspec
+    , hswlroots
     , simula
 
   default-language:   GHC2024

@@ -19,29 +19,57 @@ original implementation targets Godot 3 (GDNative) with `SimulaVR/godot-haskell`
 Each phase is developed on its own topic branch.
 
 1. **Foundation**
+
    - [x] Remove the `tenpo` scaffold.
    - [x] The `Simula` root node, and the build, Nix, Justfile and smoke tests around it.
    - [x] OpenXR initialization, and the desktop `PancakeCamera` for non-VR runs.
      (Original: `Simula.hs`, `VR.hs`, `PancakeCamera.hs`)
+
 1. **VR input** (postponed: the windows are called from the keyboard of the PC for now)
+
    - [ ] Controller tracking, pointer, grab and telekinesis.
    - [ ] Hand tracking.
      (Original: `SimulaController.hs`, `Input.hs`, `Input/*`, `Pointer.hs`)
+
 1. **Window surface**
-   - [x] A surface that shows a window: a viewport drawn like a screen, and a quad that shows it. The content is a
-     dummy checkerboard, and the Wayland content replaces it in the next phase.
-   - [x] Open a window in front of the player with `N`, and close the newest one with `Delete`, on the physical keyboard
-     of the PC. The keys work only while the window of the game has the focus.
+
+   - [x] A surface that shows a window: a quad in front of the player, which shows the content of the window. It started
+     with a dummy checkerboard, which the content of Wayland clients has replaced.
    - [x] Verify on a headset that the window is seen in front of the player.
    - Not in this phase: the damage regions and the Wayland surfaces of `CanvasSurface`, and `CanvasAR` (the camera
      passthrough).
      (Original: `CanvasBase.hs`, `CanvasSurface.hs`, `CanvasAR.hs`)
-1. **Wayland integration** (blocked until `haskell/hswlroots` is ready)
-   - [ ] The compositor server and the view sprite.
+
+1. **Wayland integration**
+
+   - [x] The compositor (`Simula.Wayland`): the windows of Wayland clients are shown on quads in the room. The pixels of a
+     client in shared memory are copied into Vulkan images on the GPU of Godot, and the DMA-BUFs of a client which draws
+     with a GPU are imported as images, so that Godot samples them as `Texture2DRD`.
+   - [x] The mouse of the PC points at the windows with a ray from the camera, and a small ball in the room shows where
+     it ends. The keyboard of the PC goes to the window with the focus, which a click changes.
+   - [ ] Verify on a headset: that the windows are seen, and that the mouse and the keyboard work while the headset
+     is worn.
+   - Not in this phase: subsurfaces and popups (a client which draws its decorations or menus in them shows only the
+     main surface), `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
+
+   Keys of the compositor, on the physical keyboard of the PC; no client hears of them:
+
+   | Key | Does |
+   | --- | --- |
+   | `F1` | Starts a terminal on the compositor (`SIMULA_TERMINAL`, `foot` if it is not set) |
+   | `F2` | Asks the client of the window with the focus to close it |
+   | `F3` | Captures the mouse, or gives it back (captured by default while the headset is worn) |
+
+   A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DMABUF=copy`
+   makes every DMA-BUF be copied through the CPU, to find out whether the import of the GPU is at fault.
+
 1. **Other features**
+
    - [ ] Launcher, settings, keyboard and the rest of the original features. The scope is decided later.
+
 1. **Debug HUDs**
+
    - [ ] Monado HUD, profile HUD, memory HUD and damaged regions. Whether they are needed (many assume Monado) is
      decided later.
      (Original: `Debug/*`)
