@@ -22,7 +22,6 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "aarch64-darwin"
       ];
 
       imports = [
@@ -42,10 +41,9 @@
           GODOT = gp.godot;
           GODOT_TEMPLATE = gp.export-template;
 
-          platform = if pkgs.stdenv.hostPlatform.isDarwin then "macos" else "linux";
-          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
-          presetName = if isDarwin then "macOS" else "Linux";
-          exportPath = if isDarwin then "simula.app" else "bin/simula";
+          platform = "linux";
+          presetName = "Linux";
+          exportPath = "bin/simula";
 
           nativeBuildInputs = [
             GODOT # Godot game engine
@@ -90,11 +88,7 @@
             # Fixup would strip or patch the exported binaries and break the signature.
             dontFixup = true;
 
-            nativeBuildInputs = [
-              GODOT
-            ]
-            # Godot signs the exported bundle with codesign
-            ++ lib.optional isDarwin pkgs.darwin.sigtool;
+            nativeBuildInputs = [ GODOT ];
 
             buildPhase = ''
               runHook preBuild
@@ -102,9 +96,7 @@
               export HOME=$(mktemp -d)
 
               # Where Godot looks for the export templates
-              templates=${
-                if isDarwin then "$HOME/Library/Application\\ Support/Godot" else "$HOME/.local/share/godot"
-              }/export_templates
+              templates=$HOME/.local/share/godot/export_templates
               mkdir -p "$(dirname "$templates")"
               ln -s ${GODOT_TEMPLATE}/share/godot/export_templates "$templates"
 
@@ -118,10 +110,6 @@
               mkdir -p $project/.godot
               echo 'res://simula.gdextension' > $project/.godot/extension_list.cfg
               godot --headless --path $project --import
-              ${lib.optionalString isDarwin ''
-                # Godot calls codesign with flags that sigtool lacks; sign in installPhase instead.
-                sed -i 's/^application\/bundle_identifier=.*/&\ncodesign\/codesign=0/' $project/export_presets.cfg
-              ''}
               mkdir -p export/bin
               godot --headless --path $project --export-release ${presetName} $PWD/export/${exportPath}
 
@@ -133,16 +121,6 @@
 
               mkdir -p $out
               cp -r export/. $out
-              ${lib.optionalString isDarwin ''
-                # Sign ad hoc, which arm64 macOS requires of every executable and library.
-                export CODESIGN_ALLOCATE=${pkgs.cctools}/bin/codesign_allocate
-                codesign -f -s - $out/simula.app/Contents/Frameworks/libsimula-plugin.dylib
-                codesign -f -s - $out/simula.app
-                # Not a symlink: the executable finds its .pck through its own path.
-                # Godot of nixpkgs crashes on macOS with the default Metal renderer; see `renderer` in the Justfile.
-                printf '#!/bin/sh\nexec %s/simula.app/Contents/MacOS/simula --rendering-driver opengl3 "$@"\n' $out > $out/bin/simula
-                chmod +x $out/bin/simula
-              ''}
 
               runHook postInstall
             '';
