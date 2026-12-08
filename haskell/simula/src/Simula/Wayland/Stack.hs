@@ -10,6 +10,8 @@ module Simula.Wayland.Stack
     markerReach,
     moveCursor,
     nextFocus,
+    rootOf,
+    layerOf,
     uvScale,
     Hotkey (..),
     hotkeyOf,
@@ -108,6 +110,26 @@ nextFocus :: (Eq a) => a -> [(a, Bool)] -> Maybe a
 nextFocus gone windows = case [window | (window, True) <- windows, window /= gone] of
   [] -> Nothing
   left -> Just (last left)
+
+-- | The window at the root of the tree a window is in, given each window with the
+-- window it sits on, if any. A window which is not in the list is its own root, and
+-- so is one in a loop, which clients cannot make but which must not hang the compositor.
+rootOf :: (Eq a) => [(a, Maybe a)] -> a -> a
+rootOf windows = go (length windows)
+  where
+    go left window = case lookup window windows of
+      Just (Just above) | left > 0 -> go (left - 1) above
+      _ -> window
+
+-- | How many windows a window sits on, one above the other, given each window with
+-- the window it sits on, if any: 0 for a window of a client, 1 for a popup on it,
+-- 2 for a popup on that. The windows on the others are drawn after them.
+layerOf :: (Eq a) => [(a, Maybe a)] -> a -> Int
+layerOf windows = go (length windows) 0
+  where
+    go left count window = case lookup window windows of
+      Just (Just above) | left > 0 -> go (left - 1) (count + 1) above
+      _ -> count
 
 -- | How much of the width of a texture a window shows, given the width of the
 -- window and the width of the texture, which may be wider than the window.

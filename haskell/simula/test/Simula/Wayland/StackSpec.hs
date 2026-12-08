@@ -19,6 +19,24 @@ spec = do
   it "waits after a slow copy only" $
     map cooldownAfter [1, 4, 9, 40] `shouldBe` [0, 0, 2, 9]
 
+  describe "rootOf" $ do
+    it "is the window itself when nothing is under it" $
+      rootOf [(1, Nothing), (2, Nothing :: Maybe Int)] 2 `shouldBe` 2
+    it "goes up through the windows it sits on" $
+      rootOf [(1, Nothing), (2, Just 1), (3, Just 2 :: Maybe Int)] 3 `shouldBe` 1
+    it "stops at a window which is gone" $
+      rootOf [(2, Just 1 :: Maybe Int)] 2 `shouldBe` 1
+    it "does not hang in a loop" $
+      rootOf [(1, Just 2), (2, Just 1 :: Maybe Int)] 1 `shouldSatisfy` (`elem` [1, 2])
+
+  describe "layerOf" $ do
+    it "is 0 for a window which sits on nothing" $
+      layerOf [(1, Nothing :: Maybe Int)] 1 `shouldBe` 0
+    it "counts the windows which it sits on" $
+      layerOf [(1, Nothing), (2, Just 1), (3, Just 2 :: Maybe Int)] 3 `shouldBe` 2
+    it "does not hang in a loop" $
+      layerOf [(1, Just 2), (2, Just 1 :: Maybe Int)] 1 `shouldSatisfy` (>= 0)
+
   describe "nearest" $ do
     it "chooses the hit which is the nearest along the ray" $
       nearest [('a', 3, 1, 1), ('b', 1.5, 2, 2), ('c', 2, 3, 3 :: Double)] `shouldBe` Just ('b', 1.5, 2, 2)

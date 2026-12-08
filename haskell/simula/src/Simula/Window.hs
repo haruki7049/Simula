@@ -12,6 +12,10 @@ module Simula.Window
     spreadAngle,
     turnAround,
 
+    -- * Surfaces on a window
+    childCenter,
+    layerDepth,
+
     -- * Pointing
     Frame (..),
     frameOfRows,
@@ -83,6 +87,25 @@ turnAround angle (Vector3 x y z) = Vector3 (x * c + z * s) y (z * c - x * s)
   where
     c = cos angle
     s = sin angle
+
+-- Surfaces on a window ----------------------------------------------------------
+
+-- | Where the center of a surface which sits on another one goes, in meters, in
+-- the coordinates of the quad it sits on: the center of that quad is the origin,
+-- X goes to the right and Y goes up. It is given the size in pixels of the quad it
+-- sits on, the position of its own top left corner in pixels from the top left
+-- corner of that (as clients say it, with Y going down), its own size in pixels and
+-- how many pixels make a meter.
+childCenter :: (Int, Int) -> (Double, Double) -> (Int, Int) -> Float -> (Float, Float)
+childCenter (parentWidth, parentHeight) (offsetX, offsetY) (width, height) perMeter =
+  ( (realToFrac offsetX + (fromIntegral width - fromIntegral parentWidth) / 2) / perMeter,
+    (negate (realToFrac offsetY) + (fromIntegral parentHeight - fromIntegral height) / 2) / perMeter
+  )
+
+-- | How far in front of the quad it sits on a surface goes, in meters, so that the
+-- two do not fight over the pixels where they overlap.
+layerDepth :: Float
+layerDepth = 0.002
 
 -- Pointing --------------------------------------------------------------------
 

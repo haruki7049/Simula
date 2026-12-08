@@ -54,7 +54,7 @@ import Godot.ClassTypes
 import Godot.Classes.C (camera3DProjectRayNormal, camera3DProjectRayOrigin)
 import Godot.Classes.G (geometryInstance3DSetMaterialOverride)
 import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetPhysicalKeycode, inputEventMouseButtonGetButtonIndex, inputEventMouseGetPosition, inputEventMouseMotionGetRelative, inputSetMouseMode, inputSingleton)
-import Godot.Classes.M (meshInstance3DSetMesh, newMeshInstance3D)
+import Godot.Classes.M (materialSetRenderPriority, meshInstance3DSetMesh, newMeshInstance3D)
 import Godot.Classes.N
   ( newNode3D,
     node3DGetGlobalTransform,
@@ -127,10 +127,19 @@ data Shown = Shown
     shownMaterial :: ShaderMaterial
   }
 
--- | A window of a client.
+-- | What a window is: a window of a client, or a popup (a menu, a tooltip) which
+-- sits on one. A popup is shown on a quad of its own, in front of the quad of the
+-- window it sits on.
+data Kind
+  = KindToplevel (Ptr Toplevel)
+  | KindPopup (Ptr Popup)
+
+-- | A window of a client, or a surface on one.
 data Window = Window
   { windowId :: WindowId,
-    windowToplevel :: Ptr Toplevel,
+    windowKind :: Kind,
+    -- | The window which this one sits on, if it is a popup
+    windowParent :: Maybe WindowId,
     windowSurface :: Ptr Surface,
     windowShown :: Maybe Shown,
     windowView :: Maybe View,
@@ -156,9 +165,9 @@ data Window = Window
   }
 
 -- | A window which has not been shown yet.
-newWindow :: WindowId -> Ptr Toplevel -> Ptr Surface -> [Listener] -> Window
-newWindow identifier toplevel surface =
-  Window identifier toplevel surface Nothing Nothing Nothing Nothing [] False 0 False 0
+newWindow :: WindowId -> Kind -> Maybe WindowId -> Ptr Surface -> [Listener] -> Window
+newWindow identifier kind parentId surface =
+  Window identifier kind parentId surface Nothing Nothing Nothing Nothing [] False 0 False 0
 
 -- | What changes while the compositor runs.
 data State = State
@@ -240,9 +249,10 @@ say text = gdPrint (VariantString text) []
 readWindowCode :: Server -> GodotM Shader
 readWindowCode = pure . windowCode
 
--- | The number of the windows which are shown.
+-- | The number of the windows of clients which are shown. The popups and the
+-- popups on them are not counted.
 windowCount :: Server -> GodotM Int
-windowCount w = length . filter (isJust . windowShown) . windows <$> readState w
+windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (windowParent x)) . windows <$> readState w
 
 -- Life cycle ------------------------------------------------------------------
 
@@ -425,6 +435,9 @@ processServer delta w = do
       upload w (windowId window)
       -- Lets the client draw its next frame
       surfaceSendFrameDone (windowSurface window)
+  -- The surfaces on windows go where their clients put them, which may change
+  placed <- windows <$> readState w
+  forM_ placed (placeOnParent w)
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
   advanceFrame (presenter w)
@@ -432,27 +445,56 @@ processServer delta w = do
 
 -- Windows ---------------------------------------------------------------------
 
+-- | A number for a window which is new.
+freshId :: Server -> GodotM WindowId
+freshId w = atomicModifyIORef' (state w) (\s -> (s {nextId = nextId s + 1}, nextId s))
+
+-- | Listens to a signal which carries nothing.
+on :: GodotM (Ptr (Signal a)) -> GodotM () -> GodotM Listener
+on source action = source >>= \signal -> listen signal (\(_ :: Ptr a) -> action)
+
+-- | What every kind of window hears of its surface: the commits, the map and
+-- the unmap.
+watchSurface :: Server -> WindowId -> Ptr Surface -> GodotM [Listener]
+watchSurface w identifier surface =
+  sequence
+    [ on (surfaceCommit surface) (onCommit w identifier),
+      on (surfaceMap surface) (onMap w identifier),
+      on (surfaceUnmap surface) (onUnmap w identifier)
+    ]
+
 newToplevel :: Server -> Ptr Toplevel -> GodotM ()
 newToplevel w toplevel = do
   surface <- toplevelSurface toplevel
-  identifier <- atomicModifyIORef' (state w) (\s -> (s {nextId = nextId s + 1}, nextId s))
-  let on source action = source >>= \signal -> listen signal (\(_ :: Ptr ()) -> action)
-  listeners <-
-    sequence
-      [ on (surfaceCommit surface) (onCommit w identifier),
-        on (surfaceMap surface) (onMap w identifier),
-        on (surfaceUnmap surface) (onUnmap w identifier),
-        on (toplevelDestroy toplevel) (onDestroy w identifier)
-      ]
-  modifyState w (\s -> s {windows = windows s ++ [newWindow identifier toplevel surface listeners]})
+  identifier <- freshId w
+  common <- watchSurface w identifier surface
+  gone <- on (toplevelDestroy toplevel) (onDestroy w identifier)
+  popups <- toplevelNewPopup toplevel >>= \signal -> listen signal (newPopup w identifier)
+  modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindToplevel toplevel) Nothing surface (gone : popups : common)]})
+
+-- | A client has opened a popup on a window (or on another popup): a menu, or a
+-- tooltip. It is shown once the client has drawn it, on a quad in front of the one
+-- of the window.
+newPopup :: Server -> WindowId -> Ptr Popup -> GodotM ()
+newPopup w parentId popup = do
+  surface <- popupSurface popup
+  identifier <- freshId w
+  common <- watchSurface w identifier surface
+  gone <- on (popupDestroy popup) (onDestroy w identifier)
+  nested <- popupNewPopup popup >>= \signal -> listen signal (newPopup w identifier)
+  modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindPopup popup) (Just parentId) surface (gone : nested : common)]})
 
 onCommit :: Server -> WindowId -> GodotM ()
 onCommit w identifier = withWindow w identifier $ \window -> do
-  initial <- toplevelInitialCommit (windowToplevel window)
-  -- The first commit has to be answered with a configure event. 0 by 0 lets the
-  -- client choose its size.
+  initial <- case windowKind window of
+    KindToplevel toplevel -> toplevelInitialCommit toplevel
+    KindPopup popup -> popupInitialCommit popup
+  -- The first commit has to be answered with a configure event, or the client does
+  -- not get to draw. For a window, 0 by 0 lets the client choose its size.
   if initial
-    then toplevelSetSize (windowToplevel window) 0 0
+    then case windowKind window of
+      KindToplevel toplevel -> toplevelSetSize toplevel 0 0
+      KindPopup popup -> popupScheduleConfigure popup
     else do
       -- The images lack what the client has changed
       changed <- surfaceDamage (windowSurface window)
@@ -465,32 +507,75 @@ onCommit w identifier = withWindow w identifier $ \window -> do
       releaseBuffer w identifier
       modifyWindow w identifier (\x -> x {windowBuffer = current, windowDirty = True})
 
--- | The surface is ready to be shown: it gets a quad in front of the player.
+-- | The surface is ready to be shown: a window gets a quad in front of the player.
+-- A popup gets one in front of the quad of the window it sits on,
+-- which has to be shown already.
 onMap :: Server -> WindowId -> GodotM ()
-onMap w identifier = do
-  node <- newNode3D
-  nodeSetName node ("Window" ++ show identifier)
-  mesh <- newQuadMesh
-  quad <- newMeshInstance3D
-  meshInstance3DSetMesh quad (Just (asMesh mesh))
-  nodeSetName quad "Quad"
-  material <- readWindowCode w >>= newWindowMaterial
-  geometryInstance3DSetMaterialOverride quad (Just (asMaterial material))
-  nodeAddChild (asNode3D node) quad False NodeInternalModeDisabled
-  -- In front of the player, to the side of the windows which are open already
-  open <- windowCount w
-  Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
-  let ahead = turnAround (spreadAngle open) (forwardOf rowX rowY rowZ)
-      (position, yaw) = placeAhead origin ahead spawnDistance
-  node3DSetPosition node position
-  node3DSetRotation node (Vector3 0 yaw 0)
-  nodeAddChild (parent w) node False NodeInternalModeDisabled
-  modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
-  focusWindow w identifier
+onMap w identifier = withWindow w identifier $ \window -> do
+  s <- readState w
+  let below = windowParent window
+      belowShown = below >>= (`findWindow` windows s) >>= windowShown
+  -- A surface on a window which is not shown has nowhere to go
+  unless (isJust below && isNothing belowShown) $ do
+    node <- newNode3D
+    nodeSetName node ("Window" ++ show identifier)
+    mesh <- newQuadMesh
+    quad <- newMeshInstance3D
+    meshInstance3DSetMesh quad (Just (asMesh mesh))
+    nodeSetName quad "Quad"
+    material <- readWindowCode w >>= newWindowMaterial
+    -- The quads are see-through, so the engine draws them from the farthest to the
+    -- nearest by the distance of their centers, which would put a popup behind the
+    -- window it is on. Those on a window are drawn after it.
+    materialSetRenderPriority (asMaterial material) (fromIntegral (layerOf [(windowId x, windowParent x) | x <- windows s] identifier))
+    geometryInstance3DSetMaterialOverride quad (Just (asMaterial material))
+    nodeAddChild (asNode3D node) quad False NodeInternalModeDisabled
+    case belowShown of
+      Just under -> do
+        -- Hidden until it is known how large it is and where it goes
+        node3DSetVisible node False
+        nodeAddChild (shownNode under) node False NodeInternalModeDisabled
+      Nothing -> do
+        -- In front of the player, to the side of the windows which are open already
+        open <- windowCount w
+        Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
+        let ahead = turnAround (spreadAngle open) (forwardOf rowX rowY rowZ)
+            (position, yaw) = placeAhead origin ahead spawnDistance
+        node3DSetPosition node position
+        node3DSetRotation node (Vector3 0 yaw 0)
+        nodeAddChild (parent w) node False NodeInternalModeDisabled
+    modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
+    -- A popup does not take the keyboard from its window
+    when (isNothing below) $ focusWindow w identifier
+
+-- | Puts a popup where its client says it is, on the quad of the
+-- window it sits on. It is shown once it is known how large it is.
+placeOnParent :: Server -> Window -> GodotM ()
+placeOnParent w window = case (windowParent window, windowShown window, windowView window) of
+  (Just below, Just shown, Just view) -> do
+    s <- readState w
+    forM_ (findWindow below (windows s) >>= windowView) $ \underView -> do
+      offset <- offsetOnParent window
+      forM_ offset $ \place -> do
+        let (x, y) = childCenter (viewSize underView) place (viewSize view) pixelsPerMeter
+        node3DSetPosition (shownNode shown) (Vector3 x y layerDepth)
+        node3DSetVisible (shownNode shown) True
+  _ -> pure ()
+
+-- | Where the top left corner of the surface of a popup is, in
+-- pixels from that of the surface it sits on. Nothing if it sits on nothing now.
+offsetOnParent :: Window -> GodotM (Maybe (Double, Double))
+offsetOnParent window = case windowKind window of
+  KindToplevel _ -> pure Nothing
+  -- The position of a popup is worked out from its parent, which may be gone
+  KindPopup popup -> popupParent popup >>= maybe (pure Nothing) (const (Just <$> popupPosition popup))
 
 -- | The surface is no longer shown. The window may be mapped again.
 onUnmap :: Server -> WindowId -> GodotM ()
 onUnmap w identifier = do
+  -- What sits on the window goes first: its quads are freed with the one of the window
+  sitting <- windows <$> readState w
+  forM_ [windowId x | x <- sitting, windowParent x == Just identifier] (onUnmap w)
   shown <- takeFromWindow w identifier (\x -> (x {windowShown = Nothing}, windowShown x))
   forM_ (join shown) (nodeQueueFree . shownNode)
   dropView w identifier
@@ -503,7 +588,7 @@ onUnmap w identifier = do
     keyboardClearFocus (seat w)
     -- The newest window which is left gets the focus
     others <- windows <$> readState w
-    mapM_ (focusWindow w) (nextFocus identifier [(windowId x, isJust (windowShown x)) | x <- others])
+    mapM_ (focusWindow w) (nextFocus identifier [(windowId x, isJust (windowShown x)) | x <- others, isNothing (windowParent x)])
 
 onDestroy :: Server -> WindowId -> GodotM ()
 onDestroy w identifier = do
@@ -518,10 +603,17 @@ focusWindow w identifier = do
   unless (focused s == Just identifier) $
     forM_ (findWindow identifier (windows s)) $ \window -> do
       forM_ (focused s >>= (`findWindow` windows s)) $ \old ->
-        toplevelSetActivated (windowToplevel old) False
-      toplevelSetActivated (windowToplevel window) True
+        setActivated old False
+      setActivated window True
       keyboardEnter (keyboard w) (windowSurface window)
       modifyState w (\x -> x {focused = Just identifier})
+
+-- | Tells the client whether its window has the focus. Only a window of a client has
+-- one; a popup is not told.
+setActivated :: Window -> Bool -> GodotM ()
+setActivated window activated = case windowKind window of
+  KindToplevel toplevel -> toplevelSetActivated toplevel activated
+  _ -> pure ()
 
 -- | Gives up what the window shows: its images, the DMA-BUFs it has made images,
 -- and the buffers it holds.
@@ -829,8 +921,11 @@ pointerButton :: Server -> Word32 -> (Float, Float) -> MouseButton -> Bool -> Go
 pointerButton w time position index pressed = do
   pointerMoved w time position
   found <- rayOf w position >>= windowAt w
-  -- A click gives the window the focus
-  when pressed $ forM_ found $ \(window, _, _, _) -> focusWindow w (windowId window)
+  -- A click gives the window the focus. A click on a popup goes to
+  -- the window it is on, as it does not take the keyboard.
+  when pressed $ forM_ found $ \(window, _, _, _) -> do
+    everyone <- windows <$> readState w
+    focusWindow w (rootOf [(windowId x, windowParent x) | x <- everyone] (windowId window))
   over <- hovered <$> readState w
   when (isJust over) $
     case buttonEvent index pressed of
@@ -874,8 +969,9 @@ launchTerminal w = case socketName w of
 closeFocused :: Server -> GodotM ()
 closeFocused w = do
   s <- readState w
-  forM_ (focused s >>= (`findWindow` windows s)) $ \window ->
-    toplevelSendClose (windowToplevel window)
+  forM_ (focused s >>= (`findWindow` windows s)) $ \window -> case windowKind window of
+    KindToplevel toplevel -> toplevelSendClose toplevel
+    _ -> pure ()
 
 -- | Captures the mouse, or gives it back. A captured mouse moves the ball in the
 -- room and can be used with the window of the game out of sight; the real mouse

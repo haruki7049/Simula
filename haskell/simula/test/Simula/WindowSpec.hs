@@ -49,6 +49,25 @@ spec = do
       let Vector3 x y z = forwardOf (Vector3 0 0 1) (Vector3 0 1 0) (Vector3 (-1) 0 0)
       (x, y, z) `shouldBe` (-1, 0, 0)
 
+  describe "childCenter" $ do
+    it "puts a surface of the size of its parent at the center" $
+      childCenter (200, 100) (0, 0) (200, 100) 100 `shouldBe` (0, 0)
+    it "puts a surface at the top left corner when it is placed there" $ do
+      -- A 40x20 surface in the corner of a 200x100 quad: its center is 80 pixels
+      -- left of the center and 40 pixels up.
+      let (x, y) = childCenter (200, 100) (0, 0) (40, 20) 100
+      (x, y) `shouldSatisfy` (\(a, b) -> near a (-0.8) && near b 0.4)
+    it "moves to the right and down with the offset" $ do
+      let (x, y) = childCenter (200, 100) (30, 10) (40, 20) 100
+      (x, y) `shouldSatisfy` (\(a, b) -> near a (-0.5) && near b 0.3)
+    it "may go beyond the quad it sits on" $ do
+      let (x, _) = childCenter (200, 100) (190, 0) (40, 20) 100
+      x `shouldSatisfy` (> 1)
+
+  describe "layerDepth" $
+    it "puts a surface in front of its parent" $
+      layerDepth `shouldSatisfy` (> 0)
+
   describe "spreadAngle" $ do
     it "puts the first window straight ahead" $
       spreadAngle 0 `shouldBe` 0
