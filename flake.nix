@@ -66,6 +66,7 @@
             pkgs.wlroots_0_20
             pkgs.wayland
             pkgs.wayland-protocols # The XML of xdg_shell
+            pkgs.wlr-protocols # The XML of the layer shell
             pkgs.libxkbcommon
             pkgs.pixman
             pkgs.vulkan-headers
@@ -182,6 +183,8 @@
 
               mkShellArgs = {
                 nativeBuildInputs = nativeBuildInputs ++ smokeClients;
+                # wlroots brings wayland-protocols along, but not wlr-protocols
+                buildInputs = [ pkgs.wlr-protocols ];
               };
             };
           };

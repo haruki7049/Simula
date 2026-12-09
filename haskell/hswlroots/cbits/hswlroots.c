@@ -24,6 +24,7 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_seat.h>
@@ -670,6 +671,57 @@ struct wlr_surface *hswlr_xdg_popup_popup_surface_at(struct wlr_xdg_popup *popup
                                                      double x, double y, double *sub_x,
                                                      double *sub_y) {
   return wlr_xdg_surface_popup_surface_at(popup->base, x, y, sub_x, sub_y);
+}
+
+// wlr-layer-shell -----------------------------------------------------------------
+
+struct wlr_layer_shell_v1 *hswlr_layer_shell_create(struct wl_display *display,
+                                                    uint32_t version) {
+  return wlr_layer_shell_v1_create(display, version);
+}
+struct wl_signal *hswlr_layer_shell_new_surface(struct wlr_layer_shell_v1 *shell) {
+  return &shell->events.new_surface;
+}
+struct wlr_surface *hswlr_layer_surface_surface(struct wlr_layer_surface_v1 *layer) {
+  return layer->surface;
+}
+struct wl_signal *hswlr_layer_surface_destroy(struct wlr_layer_surface_v1 *layer) {
+  return &layer->events.destroy;
+}
+struct wl_signal *hswlr_layer_surface_new_popup(struct wlr_layer_surface_v1 *layer) {
+  return &layer->events.new_popup;
+}
+int hswlr_layer_surface_initial_commit(struct wlr_layer_surface_v1 *layer) {
+  return layer->initial_commit;
+}
+// The size which the client asks for; 0 in a direction means as much as there is.
+void hswlr_layer_surface_desired_size(struct wlr_layer_surface_v1 *layer, uint32_t *width,
+                                      uint32_t *height) {
+  *width = layer->current.desired_width;
+  *height = layer->current.desired_height;
+}
+// Whether the latest commit has changed the size which the client asks for.
+int hswlr_layer_surface_size_changed(struct wlr_layer_surface_v1 *layer) {
+  return (layer->current.committed & WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE) != 0;
+}
+// A combination of 1 (top), 2 (bottom), 4 (left) and 8 (right).
+uint32_t hswlr_layer_surface_anchor(struct wlr_layer_surface_v1 *layer) {
+  return layer->current.anchor;
+}
+// 0: no keyboard, 1: exclusive, 2: when it is asked for.
+int hswlr_layer_surface_keyboard_interactivity(struct wlr_layer_surface_v1 *layer) {
+  return (int)layer->current.keyboard_interactive;
+}
+uint32_t hswlr_layer_surface_configure(struct wlr_layer_surface_v1 *layer, uint32_t width,
+                                       uint32_t height) {
+  return wlr_layer_surface_v1_configure(layer, width, height);
+}
+// Tells the client that its surface is closed, and destroys it.
+void hswlr_layer_surface_close(struct wlr_layer_surface_v1 *layer) {
+  wlr_layer_surface_v1_destroy(layer);
+}
+const char *hswlr_layer_surface_namespace(struct wlr_layer_surface_v1 *layer) {
+  return layer->namespace;
 }
 
 // Subsurfaces ---------------------------------------------------------------------

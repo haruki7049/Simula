@@ -29,6 +29,23 @@ spec = do
     it "does not hang in a loop" $
       rootOf [(1, Just 2), (2, Just 1 :: Maybe Int)] 1 `shouldSatisfy` (`elem` [1, 2])
 
+  describe "focusAfter" $ do
+    it "gives the focus back to the window which had it before" $
+      focusAfter 3 [3, 1, 2] [(1, True), (2, True), (3, True), (4, True :: Bool)] `shouldBe` (Just (1 :: Int))
+    it "skips a window which cannot have the focus now" $
+      focusAfter 3 [3, 1, 2] [(1, False), (2, True), (3, True :: Bool)] `shouldBe` (Just (2 :: Int))
+    it "takes the newest window when none of those which had it is left" $
+      focusAfter 3 [3] [(1, True), (2, True), (3, True :: Bool)] `shouldBe` (Just (2 :: Int))
+    it "has nobody to give the focus to when no window can have it" $
+      focusAfter 3 [3] [(3, True :: Bool)] `shouldBe` (Nothing :: Maybe Int)
+
+  describe "layerSize" $ do
+    it "keeps the size which the client asks for" $
+      layerSize (1920, 1080) (600, 400) `shouldBe` (600, 400)
+    it "fills the output in a direction which the client leaves to it" $ do
+      layerSize (1920, 1080) (0, 30) `shouldBe` (1920, 30)
+      layerSize (1920, 1080) (200, 0) `shouldBe` (200, 1080)
+
   describe "layerOf" $ do
     it "is 0 for a window which sits on nothing" $
       layerOf [(1, Nothing :: Maybe Int)] 1 `shouldBe` 0

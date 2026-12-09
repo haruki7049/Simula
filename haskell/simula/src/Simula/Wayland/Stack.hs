@@ -10,6 +10,8 @@ module Simula.Wayland.Stack
     markerReach,
     moveCursor,
     nextFocus,
+    focusAfter,
+    layerSize,
     rootOf,
     layerOf,
     uvScale,
@@ -103,6 +105,22 @@ moveCursor :: (Float, Float) -> (Float, Float) -> (Float, Float) -> (Float, Floa
 moveCursor (width, height) (x, y) (dx, dy) = (clamp width (x + dx), clamp height (y + dy))
   where
     clamp limit value = max 0 (min limit value)
+
+-- | The window which gets the keyboard focus when the window goes, given the windows
+-- which have had it, the latest first, and each window with whether it can have it
+-- now: the latest which had it and can again, or else the newest of the others, as
+-- 'nextFocus' says.
+focusAfter :: (Eq a) => a -> [a] -> [(a, Bool)] -> Maybe a
+focusAfter gone history windows = case [window | window <- history, window /= gone, lookup window windows == Just True] of
+  window : _ -> Just window
+  [] -> nextFocus gone windows
+
+-- | The size to configure a layer surface with, given the size of the output and the
+-- size which the client asks for. 0 in a direction means as much as there is, which
+-- a client which is anchored to both edges of that direction asks for.
+layerSize :: (Int, Int) -> (Int, Int) -> (Int, Int)
+layerSize (outputWidth, outputHeight) (width, height) =
+  (if width == 0 then outputWidth else width, if height == 0 then outputHeight else height)
 
 -- | The window which gets the keyboard focus when the window goes: the newest of
 -- the others which are shown. Each window is given with whether it is shown.

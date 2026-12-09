@@ -102,6 +102,7 @@ import System.Process (CreateProcess (..), createProcess, proc, waitForProcess)
 import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
 import Wlroots.Buffer
 import Wlroots.Compositor
+import Wlroots.LayerShell
 import Wlroots.Output
 import Wlroots.Seat
 import Wlroots.Wayland
@@ -127,12 +128,14 @@ data Shown = Shown
     shownMaterial :: ShaderMaterial
   }
 
--- | What a window is: a window of a client, or a surface which sits on one: a
--- popup (a menu, a tooltip) or a subsurface. A surface which sits on another is
--- shown on a quad of its own, in front of the quad of the one it sits on.
+-- | What a window is: a window of a client, or a surface of the layer shell (a
+-- launcher, a bar, a notification), or a surface which sits on one of them: a popup
+-- (a menu, a tooltip) or a subsurface. A surface which sits on another is shown on a
+-- quad of its own, in front of the quad of the one it sits on.
 data Kind
   = KindToplevel (Ptr Toplevel)
   | KindPopup (Ptr Popup)
+  | KindLayer (Ptr LayerSurface)
   | KindSubsurface (Ptr Subsurface)
 
 -- | A window of a client, or a surface on one.
@@ -173,11 +176,14 @@ newWindow identifier kind parentId surface =
 -- | What changes while the compositor runs.
 data State = State
   { shellListener :: Maybe Listener,
+    layerShellListener :: Maybe Listener,
     -- | The windows, the oldest first
     windows :: [Window],
     nextId :: WindowId,
     -- | The window with the keyboard focus
     focused :: Maybe WindowId,
+    -- | The windows which have had it, the latest first
+    focusHistory :: [WindowId],
     -- | The window with the pointer
     hovered :: Maybe WindowId,
     -- | Milliseconds since the node was ready
@@ -349,6 +355,7 @@ start object cameraNode capture directory presenterValue = do
   _ <- subcompositorCreate displayPtr
   _ <- dataDeviceManagerCreate displayPtr
   shell <- xdgShellCreate displayPtr 6
+  layerShell <- layerShellCreate displayPtr 4
   seatPtr <- seatCreate displayPtr "seat0"
   seatSetCapabilities seatPtr [HasPointer, HasKeyboard]
   keyboardPtr <- keyboardCreate seatPtr
@@ -368,11 +375,13 @@ start object cameraNode capture directory presenterValue = do
   ball <- newMarker
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
-  stateRef <- newIORef (State Nothing [] 1 Nothing Nothing 0 takesDmabuf (960, 540) capture)
+  stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture)
   let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
-  modifyState created (\s -> s {shellListener = Just listener})
+  layerSignal <- layerShellNewSurface layerShell
+  layerListener <- listen layerSignal (newLayerSurface created)
+  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener})
   setMouseMode capture
   say $ case socket of
     Just name -> "[WAYLAND] Listening on " ++ name ++ ". F1 starts a terminal; or run a client with WAYLAND_DISPLAY=" ++ name
@@ -415,6 +424,7 @@ stopServer :: Server -> GodotM ()
 stopServer w = do
   s <- readState w
   mapM_ unlisten (shellListener s)
+  mapM_ unlisten (layerShellListener s)
   forM_ (windows s) $ \window -> do
     mapM_ unlisten (windowListeners window)
     dropView w (windowId window)
@@ -478,6 +488,29 @@ newToplevel w toplevel = do
   popups <- toplevelNewPopup toplevel >>= \signal -> listen signal (newPopup w identifier)
   modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindToplevel toplevel) Nothing surface (gone : popups : common)]})
 
+-- | A client has made a surface of the layer shell: a launcher, a bar, a notification.
+-- There is no screen in the room to put it at the edge of, so it is shown like a
+-- window, in front of the player, as large as the client asks for.
+newLayerSurface :: Server -> Ptr LayerSurface -> GodotM ()
+newLayerSurface w layer = do
+  surface <- layerSurfaceSurface layer
+  letGoOfKept surface
+  identifier <- freshId w
+  common <- watchSurface w identifier surface
+  gone <- on (layerSurfaceDestroy layer) (onDestroy w identifier)
+  popups <- layerSurfaceNewPopup layer >>= \signal -> listen signal (newPopup w identifier)
+  name <- layerSurfaceNamespace layer
+  say ("[WAYLAND] A surface of the layer shell: " ++ fromMaybe "(no name)" name)
+  modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindLayer layer) Nothing surface (gone : popups : common)]})
+
+-- | Tells the client of a layer surface how large it is: as large as it asks for,
+-- and as large as the output in a direction in which it asks for 0.
+configureLayer :: Ptr LayerSurface -> GodotM ()
+configureLayer layer = do
+  asked <- layerSurfaceDesiredSize layer
+  let (width, height) = layerSize (outputWidth, outputHeight) asked
+  layerSurfaceConfigure layer width height
+
 -- | A client has opened a popup on a window (or on another popup): a menu, or a
 -- tooltip. It is shown once the client has drawn it, on a quad in front of the one
 -- of the window.
@@ -513,6 +546,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
   initial <- case windowKind window of
     KindToplevel toplevel -> toplevelInitialCommit toplevel
     KindPopup popup -> popupInitialCommit popup
+    KindLayer layer -> layerSurfaceInitialCommit layer
     KindSubsurface _ -> pure False
   -- The first commit has to be answered with a configure event, or the client does
   -- not get to draw. For a window, 0 by 0 lets the client choose its size.
@@ -520,8 +554,13 @@ onCommit w identifier = withWindow w identifier $ \window -> do
     then case windowKind window of
       KindToplevel toplevel -> toplevelSetSize toplevel 0 0
       KindPopup popup -> popupScheduleConfigure popup
+      KindLayer layer -> configureLayer layer
       KindSubsurface _ -> pure ()
     else do
+      -- A layer surface which asks for another size is told what it gets
+      case windowKind window of
+        KindLayer layer -> layerSurfaceSizeChanged layer >>= \changed -> when changed (configureLayer layer)
+        _ -> pure ()
       -- The images lack what the client has changed
       changed <- surfaceDamage (windowSurface window)
       forM_ changed $ \box ->
@@ -571,8 +610,11 @@ onMap w identifier = withWindow w identifier $ \window -> do
         node3DSetRotation node (Vector3 0 yaw 0)
         nodeAddChild (parent w) node False NodeInternalModeDisabled
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
-    -- A popup or a subsurface does not take the keyboard from its window
-    when (isNothing below) $ focusWindow w identifier
+    -- A popup or a subsurface does not take the keyboard from its window, and a
+    -- layer surface only if it wants it
+    when (isNothing below) $ do
+      wants <- wantsFocus window
+      when wants $ focusWindow w identifier
     -- wlroots maps what sits on a surface before it maps the surface itself, so a
     -- subsurface which was there from the start has been mapped already, and has
     -- nowhere to go until now
@@ -600,6 +642,7 @@ placeOnParent w window = case (windowParent window, windowShown window, windowVi
 offsetOnParent :: Window -> GodotM (Maybe (Double, Double))
 offsetOnParent window = case windowKind window of
   KindToplevel _ -> pure Nothing
+  KindLayer _ -> pure Nothing
   -- The position of a popup is worked out from its parent, which may be gone
   KindPopup popup -> popupParent popup >>= maybe (pure Nothing) (const (Just <$> popupPosition popup))
   KindSubsurface subsurface -> do
@@ -622,9 +665,12 @@ onUnmap w identifier = do
   when (focused s == Just identifier) $ do
     modifyState w (\x -> x {focused = Nothing})
     keyboardClearFocus (seat w)
-    -- The newest window which is left gets the focus
-    others <- windows <$> readState w
-    mapM_ (focusWindow w) (nextFocus identifier [(windowId x, isJust (windowShown x)) | x <- others, isNothing (windowParent x)])
+    -- The window which had the focus before gets it back
+    now <- readState w
+    candidates <- forM [x | x <- windows now, isNothing (windowParent x)] $ \x -> do
+      wants <- wantsFocus x
+      pure (windowId x, isJust (windowShown x) && wants)
+    mapM_ (focusWindow w) (focusAfter identifier (focusHistory now) candidates)
 
 onDestroy :: Server -> WindowId -> GodotM ()
 onDestroy w identifier = do
@@ -642,7 +688,15 @@ focusWindow w identifier = do
         setActivated old False
       setActivated window True
       keyboardEnter (keyboard w) (windowSurface window)
-      modifyState w (\x -> x {focused = Just identifier})
+      modifyState w (\x -> x {focused = Just identifier, focusHistory = identifier : filter (/= identifier) (focusHistory x)})
+
+-- | Whether the window takes the keyboard: a window of a client does, a layer surface
+-- does if it asks for it, and a popup or a subsurface never does.
+wantsFocus :: Window -> GodotM Bool
+wantsFocus window = case windowKind window of
+  KindToplevel _ -> pure True
+  KindLayer layer -> (/= NoKeyboard) <$> layerSurfaceKeyboardInteractivity layer
+  _ -> pure False
 
 -- | Tells the client whether its window has the focus. Only a window of a client has
 -- one; a popup or a subsurface is not told.
@@ -961,7 +1015,10 @@ pointerButton w time position index pressed = do
   -- the window they are on, as they do not take the keyboard.
   when pressed $ forM_ found $ \(window, _, _, _) -> do
     everyone <- windows <$> readState w
-    focusWindow w (rootOf [(windowId x, windowParent x) | x <- everyone] (windowId window))
+    let root = rootOf [(windowId x, windowParent x) | x <- everyone] (windowId window)
+    forM_ (findWindow root everyone) $ \rootWindow -> do
+      wants <- wantsFocus rootWindow
+      when wants $ focusWindow w root
   over <- hovered <$> readState w
   when (isJust over) $
     case buttonEvent index pressed of
@@ -1007,6 +1064,7 @@ closeFocused w = do
   s <- readState w
   forM_ (focused s >>= (`findWindow` windows s)) $ \window -> case windowKind window of
     KindToplevel toplevel -> toplevelSendClose toplevel
+    KindLayer layer -> layerSurfaceClose layer
     _ -> pure ()
 
 -- | Captures the mouse, or gives it back. A captured mouse moves the ball in the
