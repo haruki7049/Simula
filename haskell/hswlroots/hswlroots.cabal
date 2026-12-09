@@ -49,11 +49,15 @@ library
     , base
     , unliftio-core
 
-  c-sources:         cbits/hswlroots.c
-                     cbits/shortcuts_inhibit.c
+  c-sources:
+    cbits/hswlroots.c
+    cbits/shortcuts_inhibit.c
+
   include-dirs:      cbits
 
   -- wlroots keeps its API unstable and refuses to be included without this.
   cc-options:        -DWLR_USE_UNSTABLE -Wall -Wextra
-  pkgconfig-depends: pixman-1, wayland-client, wayland-server, wlroots-0.20, xkbcommon
+  pkgconfig-depends:
+    pixman-1, wayland-client, wayland-server, wlroots-0.20, xkbcommon
+
   default-language:  Haskell2010

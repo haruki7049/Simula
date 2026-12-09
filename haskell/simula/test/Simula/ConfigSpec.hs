@@ -6,11 +6,11 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Simula.Config
 import Simula.Keybinding (Action (..), Modifier (..))
-import Wlroots.LayerShell qualified as Wlr
 import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.IO.Unsafe (unsafePerformIO)
 import Test.Hspec
+import Wlroots.LayerShell qualified as Wlr
 
 -- | A directory which is made for the test and removed after it.
 withTempDirectory :: (FilePath -> IO a) -> IO a
@@ -43,7 +43,7 @@ sample = Text.readFile "test/data/sample-config.dhall"
 -- | The text of a configuration file with one more field, as it is written in
 -- Dhall: @_workingDirectory = None Text@.
 withField :: String -> Text.Text -> Text.Text
-withField field text = Text.replace (Text.pack "\n  }\n") (Text.pack ("\n  , " ++ field ++ "\n  }\n")) text
+withField field = Text.replace (Text.pack "\n  }\n") (Text.pack ("\n  , " ++ field ++ "\n  }\n"))
 
 spec :: Spec
 spec = do
@@ -107,7 +107,7 @@ spec = do
       fmap _workingDirectory found `shouldBe` Right Nothing
     it "reads the working directory" $ do
       text <- sample
-      let withDirectory = withField ("_workingDirectory = Some \"/srv/work\"") text
+      let withDirectory = withField "_workingDirectory = Some \"/srv/work\"" text
       withDirectory `shouldNotBe` text
       found <- parseConfiguration "." withDirectory
       fmap _workingDirectory found `shouldBe` Right (Just "/srv/work")
@@ -117,18 +117,18 @@ spec = do
       fmap _followLayers found `shouldBe` Right [Bottom, Top, Overlay]
     it "reads the layers which follow the head" $ do
       text <- sample
-      let named = withField ("_followLayers = [ < Background | Bottom | Top | Overlay >.Top ]") text
+      let named = withField "_followLayers = [ < Background | Bottom | Top | Overlay >.Top ]" text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap _followLayers found `shouldBe` Right [Top]
     it "reads no layers, so that nothing follows the head" $ do
       text <- sample
-      let named = withField ("_followLayers = [] : List < Background | Bottom | Top | Overlay >") text
+      let named = withField "_followLayers = [] : List < Background | Bottom | Top | Overlay >" text
       found <- parseConfiguration "." named
       fmap _followLayers found `shouldBe` Right []
     it "does not take a layer which does not exist" $ do
       text <- sample
-      let named = withField ("_followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]") text
+      let named = withField "_followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]" text
       found <- parseConfiguration "." named
       found `shouldSatisfy` either (const True) (const False)
     it "takes a file without the angle of the view to have the default" $ do
@@ -137,7 +137,7 @@ spec = do
       fmap (_height . _followView) found `shouldBe` Right 15
     it "reads the angle of the view" $ do
       text <- sample
-      let named = withField ("_followView = { _height = 22.5, _width = 25.0 }") text
+      let named = withField "_followView = { _height = 22.5, _width = 25.0 }" text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap (_height . _followView) found `shouldBe` Right 22.5
@@ -147,7 +147,7 @@ spec = do
       fmap (_width . _followView) found `shouldBe` Right 25
     it "reads the angle of the width of the view" $ do
       text <- sample
-      let named = withField ("_followView = { _height = 15.0, _width = 20.0 }") text
+      let named = withField "_followView = { _height = 15.0, _width = 20.0 }" text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap (_width . _followView) found `shouldBe` Right 20
@@ -294,14 +294,14 @@ spec = do
       withHome Nothing $ \home -> do
         createDirectoryIfMissing True (home </> "work")
         text <- sample
-        let named = withField ("_workingDirectory = Some \"~/work\"") text
+        let named = withField "_workingDirectory = Some \"~/work\"" text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, _) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` home </> "work"
     it "starts in the home directory, and says so, when the directory is not there" $
       withHome Nothing $ \home -> do
         text <- sample
-        let named = withField ("_workingDirectory = Some \"/nonexistent-simula-directory\"") text
+        let named = withField "_workingDirectory = Some \"/nonexistent-simula-directory\"" text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` home
@@ -309,7 +309,7 @@ spec = do
     it "starts in the home directory, and says so, when the path is not absolute" $
       withHome Nothing $ \home -> do
         text <- sample
-        let named = withField ("_workingDirectory = Some \"work\"") text
+        let named = withField "_workingDirectory = Some \"work\"" text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` home

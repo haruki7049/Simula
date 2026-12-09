@@ -34,7 +34,7 @@ import System.Posix.IO (closeFd, dup)
 import System.Posix.Types (CDev (..), Fd (..))
 import Vulkan.CStruct.Extends (Chain, pattern (:&))
 import Vulkan.Core10
-  (     DeviceMemory (..),
+  ( DeviceMemory (..),
     Extent3D (..),
     Format (..),
     ImageAspectFlagBits (..),

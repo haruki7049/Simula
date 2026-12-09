@@ -32,7 +32,8 @@ parseDebug (Just value) = foldl step (Debug False Nothing, []) (filter (not . nu
   where
     step (current, notes) name
       | name == "keys" = (current {debugKeys = True}, notes)
-      | Just motionName <- stripPrefix "head-" name, Just motion <- parseMotion motionName = case debugHead current of
+      | Just motionName <- stripPrefix "head-" name,
+        Just motion <- parseMotion motionName = case debugHead current of
           Nothing -> (current {debugHead = Just motion}, notes)
           Just _ -> (current, notes ++ ["SIMULA_DEBUG names more than one motion of the head; the first is used, and " ++ name ++ " is not"])
       | otherwise = (current, notes ++ ["SIMULA_DEBUG has " ++ show name ++ ", which is not known; the names are keys, head-yaw, head-pitch and head-walk"])

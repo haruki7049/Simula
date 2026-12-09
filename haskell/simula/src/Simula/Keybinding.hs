@@ -139,7 +139,8 @@ routeKey bindings isCaptured key pressed echo state = case modifierOf key of
   Nothing
     | Set.member key (taken state) && not (pressed && not echo) ->
         (Swallow, if pressed then state else state {taken = Set.delete key (taken state)})
-    | pressed && not echo, Just binding <- matching ->
+    | pressed && not echo,
+      Just binding <- matching ->
         (RunCommand (bindingCommand binding), state {taken = Set.insert key (taken state)})
     | echo -> (Ignore, state)
     | otherwise -> (ToClient, state)

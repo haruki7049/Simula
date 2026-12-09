@@ -52,13 +52,13 @@ import Data.Text.IO qualified as Text
 import Dhall (Encoder, FromDhall, InputSettings, ToDhall, auto, declared, defaultInputSettings, embed, inject, inputWithSettings, rootDirectory)
 import Dhall.Core qualified
 import GHC.Generics (Generic)
-import Simula.Keybinding (Action (..), Modifier (..))
-import Wlroots.LayerShell qualified as Wlr
 import Lens.Family (set)
+import Simula.Keybinding (Action (..), Modifier (..))
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getHomeDirectory, removeFile, renameFile)
 import System.Environment (lookupEnv)
 import System.FilePath (isAbsolute, takeDirectory, (</>))
 import System.IO (hClose, hSetEncoding, openTempFile, utf8)
+import Wlroots.LayerShell qualified as Wlr
 
 -- The schema ------------------------------------------------------------------
 
@@ -174,7 +174,7 @@ renderConfiguration configuration =
   where
     -- The unions are named by 'withDefaults', so that a binding reads Action.TerminateWindow
     -- and not the whole union with its name after it.
-    named :: (Encoder a) -> String -> Text -> Text
+    named :: Encoder a -> String -> Text -> Text
     named encoder name = Text.replace (Dhall.Core.pretty (declared encoder)) (Text.pack name)
     body = named (inject :: Encoder Layer) "Layer" (named (inject :: Encoder Action) "Action" (named (inject :: Encoder Modifier) "Modifier" (Dhall.Core.pretty (embed inject configuration))))
     header =

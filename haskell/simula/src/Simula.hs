@@ -13,6 +13,7 @@ where
 import Control.Monad (forM_)
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (isJust)
+import Data.Set qualified as Set
 import Godot.Class (ClassSpec (..), Lifecycle (AtReady), Ref, extensionClass, getState, putState, virtual)
 import Godot.ClassTags (node3DClass)
 import Godot.ClassTypes (Camera3D, InputEvent, Node3DTag, NodeTag, XRCamera3D, asNode3D)
@@ -45,13 +46,12 @@ import Godot.Enums.S (SubViewportUpdateMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
+import Simula.Config (Configuration (..), FollowView (..), KeyboardShortcut (..), Settings (..), followsLayer, loadSettings)
 import Simula.Debug (Debug (..), parseDebug)
 import Simula.DebugHead (Motion, poseAt)
-import Simula.Config (Configuration (..), FollowView (..), KeyboardShortcut (..), Settings (..), followsLayer, loadSettings)
 import Simula.Keybinding (bindingsFrom)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
 import Simula.Wayland (Server, processServer, serverInput, startServer, stopServer)
-import Data.Set qualified as Set
 import System.Environment (lookupEnv)
 
 -- | What @_ready@ builds, and what changes while the game runs.

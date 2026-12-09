@@ -32,11 +32,11 @@ spec = do
 
   describe "focusAfter" $ do
     it "gives the focus back to the window which had it before" $
-      focusAfter 3 [3, 1, 2] [(1, True), (2, True), (3, True), (4, True :: Bool)] `shouldBe` (Just (1 :: Int))
+      focusAfter 3 [3, 1, 2] [(1, True), (2, True), (3, True), (4, True :: Bool)] `shouldBe` Just (1 :: Int)
     it "skips a window which cannot have the focus now" $
-      focusAfter 3 [3, 1, 2] [(1, False), (2, True), (3, True :: Bool)] `shouldBe` (Just (2 :: Int))
+      focusAfter 3 [3, 1, 2] [(1, False), (2, True), (3, True :: Bool)] `shouldBe` Just (2 :: Int)
     it "takes the newest window when none of those which had it is left" $
-      focusAfter 3 [3] [(1, True), (2, True), (3, True :: Bool)] `shouldBe` (Just (2 :: Int))
+      focusAfter 3 [3] [(1, True), (2, True), (3, True :: Bool)] `shouldBe` Just (2 :: Int)
     it "has nobody to give the focus to when no window can have it" $
       focusAfter 3 [3] [(3, True :: Bool)] `shouldBe` (Nothing :: Maybe Int)
 

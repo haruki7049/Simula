@@ -41,7 +41,7 @@ spec = do
     it "leaves out a key which does not exist, and says so" $ do
       let (found, notes) = bindingsFrom [([Meta], "KEY_NOPE", Shell "foot")]
       found `shouldBe` []
-      notes `shouldSatisfy` (\ns -> case ns of [note] -> "KEY_NOPE" `elem` words note; _ -> False)
+      notes `shouldSatisfy` (\case [note] -> "KEY_NOPE" `elem` words note; _ -> False)
     it "makes the two bindings of the defaults, and has nothing to say" $
       bindingsFrom [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings defaultConfiguration]
         `shouldBe` ([close, terminal], [])

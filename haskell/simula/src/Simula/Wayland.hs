@@ -31,6 +31,8 @@ import Control.Monad (filterM, forM, forM_, join, unless, void, when)
 import Data.Either (isRight)
 import Data.List (find, partition)
 import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Word (Word32, Word8)
 import Foreign.Ptr (Ptr, intPtrToPtr, nullPtr)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -51,19 +53,20 @@ import Godot.ClassTypes
     asObject,
   )
 import Godot.Classes.C (camera3DProjectRayNormal, camera3DProjectRayOrigin)
+import Godot.Classes.D (displayServerGetName, displayServerSingleton, displayServerWindowGetNativeHandle)
 import Godot.Classes.G (geometryInstance3DSetMaterialOverride)
 import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputEventMouseButtonGetButtonIndex, inputEventMouseGetPosition, inputEventMouseMotionGetRelative, inputSetMouseMode, inputSingleton)
 import Godot.Classes.M (materialSetRenderPriority, meshInstance3DSetMesh, newMeshInstance3D)
 import Godot.Classes.N
   ( newNode3D,
     node3DGetGlobalTransform,
-    node3DSetGlobalPosition,
     node3DGetPosition,
     node3DGetRotation,
     node3DGetScale,
-    node3DSetScale,
+    node3DSetGlobalPosition,
     node3DSetPosition,
     node3DSetRotation,
+    node3DSetScale,
     node3DSetVisible,
     nodeAddChild,
     nodeGetViewport,
@@ -86,7 +89,6 @@ import Godot.Classes.S
 import Godot.Classes.T (newTexture2DRD, texture2DRDSetTextureRdRid)
 import Godot.Classes.V (viewportGetVisibleRect)
 import Godot.Core (Basis (..), GodotM, MonadIO (..), Obj, ObjectTag, RID (..), Rect2 (..), Transform3D (..), Vector2 (..), Vector3 (..))
-import Godot.Classes.D (displayServerGetName, displayServerSingleton, displayServerWindowGetNativeHandle)
 import Godot.Enums.D (DisplayServerHandleType (..))
 import Godot.Enums.I (InputMouseMode (..))
 import Godot.Enums.K (Key (..))
@@ -96,10 +98,8 @@ import Godot.Enums.R (RenderingDeviceDriverResource (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
-import Data.Set (Set)
-import Data.Set qualified as Set
-import Simula.Launch (clientEnvironment)
 import Simula.Keybinding (Action (..), Binding, Command (..), KeyRoute (..), KeyState, Modifier, heldModifiers, initialKeyState, routeKey)
+import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Present
 import Simula.Wayland.Stack

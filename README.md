@@ -41,7 +41,6 @@ topic branch. The phases which are done come first, and then the ones which are 
      passthrough).
      (Original: `CanvasBase.hs`, `CanvasSurface.hs`, `CanvasAR.hs`)
 
-
 1. **Wayland integration**
 
    - [x] The compositor (`Simula.Wayland`): the windows of Wayland clients are shown on quads in the room. The pixels of a
@@ -213,4 +212,4 @@ Every field has an effect. Of
 `_keyBindings`, the actions `TerminateWindow` and `Shell` are done, and they are the only ones which can be
 named; a key which does not exist is told of in the log. An action or a modifier
 which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its
-place, as with any file which cannot be read. 
+place, as with any file which cannot be read.

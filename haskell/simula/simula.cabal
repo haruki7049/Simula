@@ -23,8 +23,8 @@ foreign-library simula-plugin
   other-modules:    Extension
 
 library
-  import:            warnings
-  hs-source-dirs:    src
+  import:           warnings
+  hs-source-dirs:   src
   exposed-modules:
     Simula
     Simula.Config
@@ -58,7 +58,7 @@ library
     , vector
     , vulkan
 
-  default-language:  GHC2024
+  default-language: GHC2024
 
 test-suite simula-test
   import:             warnings
