@@ -75,7 +75,7 @@ Each phase is developed on its own topic branch.
    | Action | Key by default | Does |
    | --- | --- | --- |
    | `TerminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
-   | `Shell` | `Super` + `/` (`foot`, a terminal) | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory |
+   | `Shell` | `Super` + `/` (`foot`, a terminal) | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory; `HYPRLAND_INSTANCE_SIGNATURE` is taken out of its environment, so that a bar does not show the workspaces of the Hyprland Simula runs under |
 
    The key which captures the mouse, or gives it back, is the same for everyone and is not in the configuration: `Super` +
    `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).

@@ -92,6 +92,7 @@ import Godot.Enums.R (RenderingDeviceDriverResource (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
+import Simula.Launch (clientEnvironment)
 import Simula.Keybinding (Action (..), Binding, Command (..), KeyRoute (..), KeyState, initialKeyState, routeKey)
 import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Present
@@ -1143,8 +1144,7 @@ startOnDisplay w name program arguments = case socketName w of
   Just socket -> do
     environment <- liftIO getEnvironment
     liftIO $ do
-      let withDisplay = ("WAYLAND_DISPLAY", socket) : filter ((/= "WAYLAND_DISPLAY") . fst) environment
-      started <- try (createProcess (proc program arguments) {env = Just withDisplay, cwd = Just (workingDirectory w)})
+      started <- try (createProcess (proc program arguments) {env = Just (clientEnvironment socket environment), cwd = Just (workingDirectory w)})
       case started of
         Left failure -> hPutStrLn stderr ("[WAYLAND] Could not start " ++ name ++ ": " ++ show (failure :: IOException))
         -- Reaps the child when it ends

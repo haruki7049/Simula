@@ -1,4 +1,5 @@
--- | How the @Simula@ node starts, decided from the environment.
+-- | How the @Simula@ node starts, decided from the environment, and the environment
+-- of the clients which it starts.
 --
 -- The original Simula does not start VR when @RUNNING_UNDER_RR@ or @DEBUG@ is
 -- set; it then runs as a desktop application only.
@@ -7,6 +8,7 @@ module Simula.Launch
     decide,
     startsCompositor,
     capturesMouse,
+    clientEnvironment,
   )
 where
 
@@ -48,3 +50,18 @@ startsCompositor launch = launch /= Smoke
 -- on the desktop it is left alone.
 capturesMouse :: Launch -> Bool -> Bool
 capturesMouse launch headsetRunning = launch == WithVR && headsetRunning
+
+-- | The environment of a client which Simula starts: the environment of Simula, with
+-- the display of Simula in the place of its own, and without the variable by which a
+-- client finds the Hyprland that Simula may be running under. A client such as a bar
+-- would take Simula for that Hyprland, and show its workspaces.
+clientEnvironment ::
+  -- | The name of the socket of Simula
+  String ->
+  -- | The environment of Simula
+  [(String, String)] ->
+  [(String, String)]
+clientEnvironment socket environment =
+  ("WAYLAND_DISPLAY", socket) : filter (\(name, _) -> name `notElem` hidden) environment
+  where
+    hidden = ["WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"]
