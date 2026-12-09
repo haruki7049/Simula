@@ -708,6 +708,10 @@ int hswlr_layer_surface_size_changed(struct wlr_layer_surface_v1 *layer) {
 uint32_t hswlr_layer_surface_anchor(struct wlr_layer_surface_v1 *layer) {
   return layer->current.anchor;
 }
+// 0: background, 1: bottom, 2: top, 3: overlay.
+int hswlr_layer_surface_layer(struct wlr_layer_surface_v1 *layer) {
+  return (int)layer->current.layer;
+}
 // 0: no keyboard, 1: exclusive, 2: when it is asked for.
 int hswlr_layer_surface_keyboard_interactivity(struct wlr_layer_surface_v1 *layer) {
   return (int)layer->current.keyboard_interactive;

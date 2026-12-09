@@ -12,6 +12,11 @@ module Simula.Window
     spreadAngle,
     turnAround,
 
+    -- * Following the head
+    followRate,
+    approach,
+    approachAngle,
+
     -- * Surfaces on a window
     childCenter,
     layerDepth,
@@ -87,6 +92,26 @@ turnAround angle (Vector3 x y z) = Vector3 (x * c + z * s) y (z * c - x * s)
   where
     c = cos angle
     s = sin angle
+
+-- Following the head ------------------------------------------------------------
+
+-- | How fast a window which follows the head catches up, per second. The window
+-- covers 1 - 1/e of the distance to the head in 1/rate seconds, so the small
+-- tremors of the head are not passed on.
+followRate :: Float
+followRate = 4
+
+-- | Moves a value toward its target, exponentially: the share of the distance
+-- which is covered depends on the time that has passed and not on the frame rate.
+approach :: Float -> Float -> Float -> Float -> Float
+approach rate delta current target = current + (target - current) * (1 - exp (negate rate * delta))
+
+-- | The same for an angle, along the shorter way around.
+approachAngle :: Float -> Float -> Float -> Float -> Float
+approachAngle rate delta current target = current + wrapped * (1 - exp (negate rate * delta))
+  where
+    gap = target - current
+    wrapped = gap - 2 * pi * fromIntegral (round (gap / (2 * pi)) :: Int)
 
 -- Surfaces on a window ----------------------------------------------------------
 

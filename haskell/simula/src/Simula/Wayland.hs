@@ -28,7 +28,7 @@ where
 
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
-import Control.Monad (forM, forM_, join, unless, void, when)
+import Control.Monad (filterM, forM, forM_, join, unless, void, when)
 import Data.Either (isRight)
 import Data.List (find, partition)
 import Data.Maybe (fromMaybe, isJust, isNothing)
@@ -59,6 +59,8 @@ import Godot.Classes.N
   ( newNode3D,
     node3DGetGlobalTransform,
     node3DSetGlobalPosition,
+    node3DGetPosition,
+    node3DGetRotation,
     node3DSetPosition,
     node3DSetRotation,
     node3DSetVisible,
@@ -452,6 +454,7 @@ processServer delta w = do
   -- The surfaces on windows go where their clients put them, which may change
   placed <- windows <$> readState w
   forM_ placed (placeOnParent w)
+  followHeads delta w
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
   advanceFrame (presenter w)
@@ -601,14 +604,15 @@ onMap w identifier = withWindow w identifier $ \window -> do
         node3DSetVisible node False
         nodeAddChild (shownNode under) node False NodeInternalModeDisabled
       Nothing -> do
-        -- In front of the player, to the side of the windows which are open already
-        open <- windowCount w
-        Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
-        let ahead = turnAround (spreadAngle open) (forwardOf rowX rowY rowZ)
-            (position, yaw) = placeAhead origin ahead spawnDistance
-        node3DSetPosition node position
-        node3DSetRotation node (Vector3 0 yaw 0)
-        nodeAddChild (parent w) node False NodeInternalModeDisabled
+        follows <- followsHead window
+        if follows
+          then do
+            -- Straight ahead, where it is kept by 'followHeads'
+            (position, yaw) <- headTarget w
+            node3DSetPosition node position
+            node3DSetRotation node (Vector3 0 yaw 0)
+            nodeAddChild (parent w) node False NodeInternalModeDisabled
+          else placeInFront w node
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
     -- A popup or a subsurface does not take the keyboard from its window, and a
     -- layer surface only if it wants it
@@ -622,6 +626,48 @@ onMap w identifier = withWindow w identifier $ \window -> do
     forM_ [x | x <- sitting, windowParent x == Just identifier, isNothing (windowShown x)] $ \child -> do
       mapped <- surfaceMapped (windowSurface child)
       when mapped $ onMap w (windowId child)
+
+-- | Puts a node in front of the player, to the side of the windows which are open
+-- already.
+placeInFront :: Server -> Node3D -> GodotM ()
+placeInFront w node = do
+  open <- windowCount w
+  Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
+  let ahead = turnAround (spreadAngle open) (forwardOf rowX rowY rowZ)
+      (position, yaw) = placeAhead origin ahead spawnDistance
+  node3DSetPosition node position
+  node3DSetRotation node (Vector3 0 yaw 0)
+  nodeAddChild (parent w) node False NodeInternalModeDisabled
+
+-- | Where a window which follows the head would be now, and how it is turned.
+headTarget :: Server -> GodotM (Vector3, Float)
+headTarget w = do
+  Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
+  pure (placeAhead origin (forwardOf rowX rowY rowZ) spawnDistance)
+
+-- | Moves the windows which follow the head toward where the head looks now, a
+-- part of the way each frame, so that the shake of the head does not reach them.
+followHeads :: Double -> Server -> GodotM ()
+followHeads delta w = do
+  ws <- windows <$> readState w
+  following <- filterM followsHead ws
+  unless (null following) $ do
+    (Vector3 tx ty tz, targetYaw) <- headTarget w
+    let step = approach followRate (realToFrac delta)
+        stepAngle = approachAngle followRate (realToFrac delta)
+    forM_ following $ \window -> forM_ (windowShown window) $ \shown -> do
+      Vector3 x y z <- node3DGetPosition (shownNode shown)
+      Vector3 _ yaw _ <- node3DGetRotation (shownNode shown)
+      node3DSetPosition (shownNode shown) (Vector3 (step x tx) (step y ty) (step z tz))
+      node3DSetRotation (shownNode shown) (Vector3 0 (stepAngle yaw targetYaw) 0)
+
+-- | Whether a window follows the head of the player, like the visor of a helmet,
+-- though a little behind it: the layer surfaces of the top and the overlay layers do, and the rest stays
+-- where it was put.
+followsHead :: Window -> GodotM Bool
+followsHead window = case windowKind window of
+  KindLayer layer -> (`elem` [Top, Overlay]) <$> layerSurfaceLayer layer
+  _ -> pure False
 
 -- | Puts a popup or a subsurface where its client says it is, on the quad of the
 -- window it sits on. It is shown once it is known how large it is.

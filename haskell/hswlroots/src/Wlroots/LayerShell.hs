@@ -16,6 +16,8 @@ module Wlroots.LayerShell
     layerSurfaceSizeChanged,
     Edge (..),
     layerSurfaceAnchors,
+    Layer (..),
+    layerSurfaceLayer,
     KeyboardInteractivity (..),
     layerSurfaceKeyboardInteractivity,
     layerSurfaceConfigure,
@@ -118,6 +120,22 @@ layerSurfaceAnchors :: (MonadIO m) => Ptr LayerSurface -> m [Edge]
 layerSurfaceAnchors layer = liftIO $ do
   anchor <- c_layerSurfaceAnchor layer
   pure [edge | (bit, edge) <- [(1, EdgeTop), (2, EdgeBottom), (4, EdgeLeft), (8, EdgeRight)], anchor .&. bit /= 0]
+
+-- | The layer a surface asks to be in, from the farthest to the nearest.
+data Layer = Background | Bottom | Top | Overlay
+  deriving (Eq, Show)
+
+foreign import ccall unsafe "hswlr_layer_surface_layer"
+  c_layerSurfaceLayer :: Ptr LayerSurface -> IO CInt
+
+layerSurfaceLayer :: (MonadIO m) => Ptr LayerSurface -> m Layer
+layerSurfaceLayer layer = liftIO $ do
+  value <- c_layerSurfaceLayer layer
+  pure $ case value of
+    0 -> Background
+    1 -> Bottom
+    3 -> Overlay
+    _ -> Top
 
 -- | Whether the surface wants the keyboard.
 data KeyboardInteractivity

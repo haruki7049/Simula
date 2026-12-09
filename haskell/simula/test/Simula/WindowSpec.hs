@@ -108,3 +108,22 @@ spec = do
       rayHit facingBack (1280, 720) 1000 (Vector3 0 1 (-4)) (Vector3 0 0 1) `shouldBe` Nothing
     it "does not hit a window which is behind the origin of the ray" $
       rayHit facingBack (1280, 720) 1000 (Vector3 0 1 (-3)) (Vector3 0 0 (-1)) `shouldBe` Nothing
+
+  describe "approach" $ do
+    it "covers a part of the distance" $ do
+      let moved = approach 4 0.25 0 1
+      moved `shouldSatisfy` (\v -> v > 0.6 && v < 0.7)
+    it "does not move with no time" $
+      approach 4 0 3 10 `shouldSatisfy` near 3
+    it "reaches the same place whether the time is split or not" $ do
+      let once = approach 4 0.2 0 1
+          twice = approach 4 0.1 (approach 4 0.1 0 1) 1
+      once `shouldSatisfy` near twice
+
+  describe "approachAngle" $ do
+    it "takes the shorter way around" $ do
+      -- From just under pi to just over -pi is a short step forward, not a turn back
+      let moved = approachAngle 4 0.25 3 (-3)
+      moved `shouldSatisfy` (> 3)
+    it "ends at the target" $
+      approachAngle 4 100 0.5 1.5 `shouldSatisfy` near 1.5
