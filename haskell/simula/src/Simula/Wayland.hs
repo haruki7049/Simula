@@ -1327,12 +1327,15 @@ settleZoom w = do
           when (abs (now - scale) > 1.0e-4) $ node3DSetScale (shownNode shown) (Vector3 scale scale scale)
     _ -> pure ()
 
+-- | Gives a key to the keyboard of the seat, which hands it to the window with the focus, if
+-- there is one. The keyboard hears of every key all the same: it keeps what is held, and
+-- the next window to get the focus is told of that. A release which was kept from it, as the
+-- window went while the key was down, would leave the key held for good, and the next window
+-- would see Control held, for one.
 keyPressed :: Server -> Word32 -> Key -> Bool -> GodotM ()
-keyPressed w time code pressed = do
-  focus <- focused <$> readState w
-  when (isJust focus) $
-    forM_ (evdevKey code) $
-      \linuxCode -> keyboardKey (keyboard w) time linuxCode pressed
+keyPressed w time code pressed =
+  forM_ (evdevKey code) $
+    \linuxCode -> keyboardKey (keyboard w) time linuxCode pressed
 
 -- Commands --------------------------------------------------------------------
 

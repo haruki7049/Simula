@@ -132,13 +132,15 @@ data ClientState = ClientState
     statePopupsConfigured :: Int,
     stateFrames :: Int,
     statePointer :: (Double, Double),
-    stateAxisValue :: Double
+    stateAxisValue :: Double,
+    -- | The modifiers which the keyboard says are held, as xkb has them (4 is Control)
+    stateModifiers :: Int
   }
   deriving (Eq, Show)
 
 -- | The number of integers which @client_state@ writes
 stateCount :: Int
-stateCount = 15
+stateCount = 16
 
 clientState :: Ptr Client -> IO ClientState
 clientState client = allocaArray stateCount $ \numbers -> allocaArray 3 $ \values -> do
@@ -146,6 +148,6 @@ clientState client = allocaArray stateCount $ \numbers -> allocaArray 3 $ \value
   n <- map fromIntegral <$> peekArray stateCount numbers :: IO [Int]
   v <- map (\(CDouble d) -> d) <$> peekArray 3 values
   pure $ case (n, v) of
-    ([w, h, activated, closed, entered, button, buttonState, axisEvents, key, keyState, keyboard, configures, motions, popups, frames], [px, py, axis]) ->
-      ClientState (w, h) (activated /= 0) (closed /= 0) (entered /= 0) (button, buttonState /= 0) axisEvents (key, keyState /= 0) (keyboard /= 0) configures motions popups frames (px, py) axis
+    ([w, h, activated, closed, entered, button, buttonState, axisEvents, key, keyState, keyboard, configures, motions, popups, frames, modifiers], [px, py, axis]) ->
+      ClientState (w, h) (activated /= 0) (closed /= 0) (entered /= 0) (button, buttonState /= 0) axisEvents (key, keyState /= 0) (keyboard /= 0) configures motions popups frames (px, py) axis modifiers
     _ -> error "clientState: unexpected shape"

@@ -56,6 +56,7 @@ enum {
   STATE_POINTER_MOTIONS,
   STATE_POPUP_CONFIGURED,
   STATE_FRAME_DONE,
+  STATE_MODS_DEPRESSED,
   STATE_COUNT
 };
 
@@ -355,7 +356,11 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
   pthread_mutex_unlock(&client->lock);
 }
 static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
-  (void)data; (void)k; (void)serial; (void)a; (void)b; (void)c; (void)d;
+  struct client *client = data;
+  (void)k; (void)serial; (void)b; (void)c; (void)d;
+  pthread_mutex_lock(&client->lock);
+  client->state[STATE_MODS_DEPRESSED] = (int)a;
+  pthread_mutex_unlock(&client->lock);
 }
 static void keyboard_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay) {
   (void)data; (void)k; (void)rate; (void)delay;

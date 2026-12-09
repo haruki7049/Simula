@@ -466,6 +466,51 @@ specSeat = describe "the seat" $ do
       left <- dispatchUntil rig (not . stateKeyboardEntered <$> clientState client)
       left `shouldBe` True
 
+  -- The modifiers which the keyboard holds are told to a window when it gets the keyboard.
+  -- A key whose release is not given to the keyboard stays held for the next window.
+  it "tells a window which gets the keyboard that a key is still held, if its release was not given" $
+    withWindow $ \rig _ client seen -> do
+      (_, surface) <- window seen
+      holdControlWithoutFocus rig client surface
+      -- No release
+      modifiersAfterEnter rig client surface `shouldReturn` controlMask
+
+  it "lets a key go which is released while no window has the keyboard" $
+    withWindow $ \rig _ client seen -> do
+      (_, surface) <- window seen
+      holdControlWithoutFocus rig client surface
+      -- Nobody has the keyboard, and the key goes up all the same
+      keyboardKey (rigKeyboard rig) 20 29 False
+      modifiersAfterEnter rig client surface `shouldReturn` 0
+
+-- | Control (KEY_LEFTCTRL) goes down while the surface has the keyboard, and then the
+-- surface loses it.
+holdControlWithoutFocus :: Rig -> Ptr Client -> Ptr Surface -> IO ()
+holdControlWithoutFocus rig client surface = do
+  keyboardEnter (rigKeyboard rig) surface
+  entered <- dispatchUntil rig (stateKeyboardEntered <$> clientState client)
+  entered `shouldBe` True
+  keyboardKey (rigKeyboard rig) 10 29 True
+  held <- dispatchUntil rig ((== controlMask) . stateModifiers <$> clientState client)
+  held `shouldBe` True
+  keyboardClearFocus (rigSeat rig)
+  left <- dispatchUntil rig (not . stateKeyboardEntered <$> clientState client)
+  left `shouldBe` True
+
+-- | The modifiers which the client has heard of after the surface gets the keyboard again.
+-- A key (KEY_A) is pressed after it, so that the client has handled all that came before.
+modifiersAfterEnter :: Rig -> Ptr Client -> Ptr Surface -> IO Int
+modifiersAfterEnter rig client surface = do
+  keyboardEnter (rigKeyboard rig) surface
+  keyboardKey (rigKeyboard rig) 30 30 True
+  heard <- dispatchUntil rig ((== (30, True)) . stateKey <$> clientState client)
+  heard `shouldBe` True
+  stateModifiers <$> clientState client
+
+-- | The bit of Control in the modifiers of xkb
+controlMask :: Int
+controlMask = 4
+
 -- The renderer -----------------------------------------------------------------
 
 specRenderer :: Spec
