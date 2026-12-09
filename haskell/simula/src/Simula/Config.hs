@@ -135,7 +135,7 @@ defaultConfiguration =
       _mouseSensitivityScaler = 1.0,
       _keyBindings =
         [ KeyboardShortcut [Meta] "KEY_BACKSPACE" TerminateWindow,
-          KeyboardShortcut [Meta] "KEY_SLASH" LaunchTerminal
+          KeyboardShortcut [Meta] "KEY_SLASH" (Shell "foot")
         ],
       _keyRemappings = [],
       _environmentDefault = "AllSkyFree_Sky_EpicBlueSunset_Equirect.png",
@@ -167,7 +167,7 @@ renderConfiguration :: Configuration -> Text
 renderConfiguration configuration =
   Text.unlines (map Text.pack header) <> Text.pack "\n" <> typeDefinitions <> body <> Text.pack "\n"
   where
-    -- The unions are named once at the top, so that a binding reads Action.LaunchTerminal
+    -- The unions are named once at the top, so that a binding reads Action.TerminateWindow
     -- and not the whole union with its name after it.
     named :: (Encoder a) -> String -> Text -> Text
     named encoder name = Text.replace (Dhall.Core.pretty (declared encoder)) (Text.pack name)

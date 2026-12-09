@@ -19,7 +19,6 @@ module Simula.Wayland
     stopServer,
     processServer,
     serverInput,
-    launchTerminal,
     closeFocused,
     toggleCapture,
     windowCount,
@@ -1034,7 +1033,6 @@ serverInput event w = do
 -- | Does what a key of the compositor itself says. No client hears of these keys.
 runCommand :: Command -> Server -> GodotM ()
 runCommand command w = case command of
-  Do LaunchTerminal -> launchTerminal w
   Do TerminateWindow -> closeFocused w
   Do (Shell line) -> runShell w line
   ToggleCapture -> toggleCapture w
@@ -1094,18 +1092,8 @@ keyPressed w time code pressed = do
 
 -- Commands --------------------------------------------------------------------
 
--- | Starts a terminal on the display of the compositor, in the working directory of
--- the configuration. The command is that of @SIMULA_TERMINAL@, @foot@ if it is not
--- set. A terminal which cannot be started is told of, and does not stop the game.
-launchTerminal :: Server -> GodotM ()
-launchTerminal w = do
-  command <- fromMaybe "foot" <$> liftIO (lookupEnv "SIMULA_TERMINAL")
-  case words command of
-    [] -> say "[WAYLAND] SIMULA_TERMINAL is empty"
-    program : arguments -> startOnDisplay w command program arguments
-
 -- | Runs a command of the shell (@sh -c@), on the display of the compositor and in
--- the working directory of the configuration, as a terminal is started.
+-- the working directory of the configuration, as a client is started.
 runShell :: Server -> String -> GodotM ()
 runShell w command = startOnDisplay w command "sh" ["-c", command]
 

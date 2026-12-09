@@ -65,14 +65,13 @@ Each phase is developed on its own topic branch.
    Keys of the compositor, on the physical keyboard of the PC; no client hears of them. The bindings are those of
    `_keyBindings` of the configuration, and they work only while the mouse is captured, so that the keys of a window of
    the desktop are left alone. A binding is the modifiers (`Modifier.Meta`, `Shift`, `Alt` or `Ctrl`), the name of a key
-   (`"KEY_SLASH"`) and an action (`Action.LaunchTerminal`); the modifiers and the actions are Dhall unions, so a name
+   (`"KEY_SLASH"`) and an action (`Action.TerminateWindow`); the modifiers and the actions are Dhall unions, so a name
    which does not exist is an error of types. Only the actions which are done can be named:
 
    | Action | Key by default | Does |
    | --- | --- | --- |
-   | `LaunchTerminal` | `Super` + `/` | Starts a terminal on the compositor (`SIMULA_TERMINAL`, `foot` if it is not set) |
    | `TerminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
-   | `Shell` | none | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory |
+   | `Shell` | `Super` + `/` (`foot`, a terminal) | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory |
 
    The key which captures the mouse, or gives it back, is the same for everyone and is not in the configuration: `Super` +
    `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).
@@ -85,7 +84,7 @@ Each phase is developed on its own topic branch.
 
    - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
      the defaults when there is none, and has the fields of the original, with key bindings made differently and one more field, `_workingDirectory`, which
-     is the directory the terminal begins in.
+     is the directory the programs which `Shell` runs begin in.
    - [ ] The other fields of the configuration, which are read and checked but have no effect yet: the starting apps,
      the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
      the environments.
@@ -119,7 +118,7 @@ and reads it. It never writes a file which is there. The file is readable by its
 
 The fields are those of the original Simula, with two differences, so a `config.dhall` of the original is not read as
 it is; see `haskell/simula/test/data/sample-config.dhall` for a file which is read. The key bindings are made of Dhall
-unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.LaunchTerminal }`
+unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.Shell "foot" }`
 instead of the two texts of the original. And one field is new:
 
 | Field | Type | Meaning |
@@ -139,7 +138,7 @@ defaults are used in the place of the file: Simula starts anyway. What the confi
 `[CONFIG]`.
 
 Every field is read and checked, but only `_workingDirectory` and `_keyBindings` have an effect so far. Of
-`_keyBindings`, the actions `LaunchTerminal`, `TerminateWindow` and `Shell` are done, and they are the only ones which can be
+`_keyBindings`, the actions `TerminateWindow` and `Shell` are done, and they are the only ones which can be
 named; a key which does not exist is told of in the log. An action or a modifier
 which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its
 place, as with any file which cannot be read. The rest of the fields is for features which are not made yet.

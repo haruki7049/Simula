@@ -2,7 +2,7 @@
 
 let Modifier = < Meta | Shift | Alt | Ctrl >
 
-let Action = < LaunchTerminal | TerminateWindow | Shell : Text >
+let Action = < TerminateWindow | Shell : Text >
 
 let Configuration =
     -- Simula can handle up to 5 default starting apps (parsed as shell commands).
@@ -24,7 +24,7 @@ let Configuration =
   , _defaultWindowScale      = 1.0 : Double                -- In addition to resolution, apps can be scaled up or down by this factor upon launch
   , _mouseSensitivityScaler  = 1.00 : Double
   , _keyBindings             = [ { _keyModifiers = [ Modifier.Meta ], _key = "KEY_BACKSPACE", _keyAction = Action.TerminateWindow }
-                              , { _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.LaunchTerminal }
+                              , { _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.Shell "foot" }
                               , { _keyModifiers = [ Modifier.Meta, Modifier.Shift ], _key = "KEY_BACKSPACE", _keyAction = Action.TerminateWindow }
                               , { _keyModifiers = [ Modifier.Meta ], _key = "KEY_K", _keyAction = Action.Shell "firefox -new-window" }
                               ]

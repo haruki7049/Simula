@@ -43,8 +43,7 @@ instance ToDhall Modifier
 -- | What a binding of the configuration can do. Every action here is done; one
 -- which is not done yet is not here, so that the configuration cannot name it.
 data Action
-  = LaunchTerminal
-  | TerminateWindow
+  = TerminateWindow
   | -- | Runs a command of the shell
     Shell String
   deriving (Eq, Show, Generic)

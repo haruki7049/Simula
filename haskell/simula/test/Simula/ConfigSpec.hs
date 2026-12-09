@@ -83,12 +83,12 @@ spec = do
           _defaultWindowResolution configuration `shouldBe` Just (900, 900)
           _defaultWindowScale configuration `shouldBe` 1.0
           _scenes configuration `shouldBe` []
-          _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_SLASH" LaunchTerminal)
+          _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_SLASH" (Shell "foot"))
           _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_K" (Shell "firefox -new-window"))
           length (_keyBindings configuration) `shouldBe` 4
     it "does not take an action which does not exist" $ do
       text <- sample
-      found <- parseConfiguration "." (Text.replace (Text.pack "Action.LaunchTerminal") (Text.pack "Action.LaunchTerminl") text)
+      found <- parseConfiguration "." (Text.replace (Text.pack "Action.TerminateWindow") (Text.pack "Action.TerminateWindo") text)
       found `shouldSatisfy` either (const True) (const False)
     it "does not take a modifier which does not exist" $ do
       text <- sample
@@ -96,7 +96,7 @@ spec = do
       found `shouldSatisfy` either (const True) (const False)
     it "does not take the old form of a binding, which is made of text" $ do
       text <- sample
-      let old = Text.replace (Text.pack "{ _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.LaunchTerminal }") (Text.pack "{ _keyCombination = [\"KEY_MASK_META\", \"KEY_SLASH\"], _keyAction = \"launchTerminal\" }") text
+      let old = Text.replace (Text.pack "{ _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.Shell \"foot\" }") (Text.pack "{ _keyCombination = [\"KEY_MASK_META\", \"KEY_SLASH\"], _keyAction = \"launchTerminal\" }") text
       old `shouldNotBe` text
       found <- parseConfiguration "." old
       found `shouldSatisfy` either (const True) (const False)
@@ -158,8 +158,8 @@ spec = do
       found `shouldBe` Right written
     it "names the unions once, at the top" $ do
       let text = Text.unpack (renderConfiguration defaultConfiguration)
-      text `shouldSatisfy` isIn "let Action = < LaunchTerminal | TerminateWindow | Shell : Text >"
-      text `shouldSatisfy` isIn "Action.LaunchTerminal"
+      text `shouldSatisfy` isIn "let Action = < TerminateWindow | Shell : Text >"
+      text `shouldSatisfy` isIn "Action.TerminateWindow"
 
   describe "withDefaults" $
     it "puts the fields which a file may leave out before the file" $

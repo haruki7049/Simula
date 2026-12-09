@@ -8,7 +8,7 @@ import Test.Hspec
 
 -- | Super and the slash start a terminal.
 terminal :: Binding
-terminal = Binding (Set.fromList [Meta]) KeySlash (Do LaunchTerminal)
+terminal = Binding (Set.fromList [Meta]) KeySlash (Do (Shell "foot"))
 
 close :: Binding
 close = Binding (Set.fromList [Meta]) KeyBackspace (Do TerminateWindow)
@@ -29,17 +29,17 @@ spec :: Spec
 spec = do
   describe "bindingsFrom" $ do
     it "makes a binding of the configuration" $
-      bindingsFrom [([Meta], "KEY_SLASH", LaunchTerminal)] `shouldBe` ([terminal], [])
+      bindingsFrom [([Meta], "KEY_SLASH", Shell "foot")] `shouldBe` ([terminal], [])
     it "keeps all the modifiers which a binding has" $
       fst (bindingsFrom [([Meta, Shift], "KEY_BACKSPACE", TerminateWindow)])
         `shouldBe` [Binding (Set.fromList [Meta, Shift]) KeyBackspace (Do TerminateWindow)]
     it "does not mind the order of the modifiers" $
-      bindingsFrom [([Shift, Meta], "KEY_A", LaunchTerminal)] `shouldBe` bindingsFrom [([Meta, Shift], "KEY_A", LaunchTerminal)]
+      bindingsFrom [([Shift, Meta], "KEY_A", Shell "foot")] `shouldBe` bindingsFrom [([Meta, Shift], "KEY_A", Shell "foot")]
     it "makes a binding which runs a command of the shell" $
       fst (bindingsFrom [([Meta], "KEY_K", Shell "firefox -new-window")])
         `shouldBe` [Binding (Set.fromList [Meta]) KeyK (Do (Shell "firefox -new-window"))]
     it "leaves out a key which does not exist, and says so" $ do
-      let (found, notes) = bindingsFrom [([Meta], "KEY_NOPE", LaunchTerminal)]
+      let (found, notes) = bindingsFrom [([Meta], "KEY_NOPE", Shell "foot")]
       found `shouldBe` []
       notes `shouldSatisfy` (\ns -> case ns of [note] -> "KEY_NOPE" `elem` words note; _ -> False)
     it "makes the two bindings of the defaults, and has nothing to say" $
@@ -48,7 +48,7 @@ spec = do
 
   describe "routeKey" $ do
     it "runs a binding while the mouse is captured" $
-      play True [(KeyMeta, True, False), (KeySlash, True, False)] `shouldBe` [ToClient, RunCommand (Do LaunchTerminal)]
+      play True [(KeyMeta, True, False), (KeySlash, True, False)] `shouldBe` [ToClient, RunCommand (Do (Shell "foot"))]
     it "gives the keys to the client while the mouse is not captured" $
       play False [(KeyMeta, True, False), (KeySlash, True, False)] `shouldBe` [ToClient, ToClient]
     it "needs exactly the modifiers of the binding" $
@@ -61,13 +61,13 @@ spec = do
         `shouldBe` [ToClient, ToClient, ToClient]
     it "swallows the repeat and the release of a key which ran" $
       play True [(KeyMeta, True, False), (KeySlash, True, False), (KeySlash, True, True), (KeySlash, False, False)]
-        `shouldBe` [ToClient, RunCommand (Do LaunchTerminal), Swallow, Swallow]
+        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), Swallow, Swallow]
     it "does not swallow the key when it is pressed again" $
       play True [(KeyMeta, True, False), (KeySlash, True, False), (KeySlash, False, False), (KeySlash, True, False)]
-        `shouldBe` [ToClient, RunCommand (Do LaunchTerminal), Swallow, RunCommand (Do LaunchTerminal)]
+        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), Swallow, RunCommand (Do (Shell "foot"))]
     it "swallows the release even if the modifier went first" $
       play True [(KeyMeta, True, False), (KeySlash, True, False), (KeyMeta, False, False), (KeySlash, False, False)]
-        `shouldBe` [ToClient, RunCommand (Do LaunchTerminal), ToClient, Swallow]
+        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), ToClient, Swallow]
     it "gives the other keys to the client, pressed or released" $
       play True [(KeyN, True, False), (KeyN, False, False)] `shouldBe` [ToClient, ToClient]
     it "does not repeat the keys of a client, as the client repeats them" $
