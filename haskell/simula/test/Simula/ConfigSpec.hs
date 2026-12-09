@@ -5,6 +5,7 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Simula.Config
+import Simula.Keybinding (Action (..), Modifier (..))
 import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.IO.Unsafe (unsafePerformIO)
@@ -34,9 +35,9 @@ withHome contents action = withTempDirectory $ \home -> do
 parse :: String -> IO (Either String Configuration)
 parse = parseConfiguration "." . Text.pack
 
--- | The configuration file of the original.
-original :: IO Text.Text
-original = Text.readFile "test/data/original-config.dhall"
+-- | A configuration file with every field.
+sample :: IO Text.Text
+sample = Text.readFile "test/data/sample-config.dhall"
 
 spec :: Spec
 spec = do
@@ -71,8 +72,8 @@ spec = do
       problem `shouldSatisfy` (/= Nothing)
 
   describe "parseConfiguration" $ do
-    it "reads a configuration file of the original as it is" $ do
-      text <- original
+    it "reads a configuration file" $ do
+      text <- sample
       found <- parseConfiguration "." text
       case found of
         Left reason -> expectationFailure reason
@@ -82,35 +83,49 @@ spec = do
           _defaultWindowResolution configuration `shouldBe` Just (900, 900)
           _defaultWindowScale configuration `shouldBe` 1.0
           _scenes configuration `shouldBe` []
-          _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut ["KEY_MASK_META", "KEY_SLASH"] "launchTerminal")
-          _keyBindings configuration `shouldSatisfy` ((> 30) . length)
-    it "takes a file of the original to have no working directory" $ do
-      text <- original
+          _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_SLASH" LaunchTerminal)
+          length (_keyBindings configuration) `shouldBe` 3
+    it "does not take an action which does not exist" $ do
+      text <- sample
+      found <- parseConfiguration "." (Text.replace (Text.pack "Action.LaunchTerminal") (Text.pack "Action.LaunchTerminl") text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "does not take a modifier which does not exist" $ do
+      text <- sample
+      found <- parseConfiguration "." (Text.replace (Text.pack "Modifier.Shift") (Text.pack "Modifier.Super") text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "does not take the old form of a binding, which is made of text" $ do
+      text <- sample
+      let old = Text.replace (Text.pack "{ _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.LaunchTerminal }") (Text.pack "{ _keyCombination = [\"KEY_MASK_META\", \"KEY_SLASH\"], _keyAction = \"launchTerminal\" }") text
+      old `shouldNotBe` text
+      found <- parseConfiguration "." old
+      found `shouldSatisfy` either (const True) (const False)
+    it "takes a file without the working directory to have none" $ do
+      text <- sample
       found <- parseConfiguration "." text
       fmap _workingDirectory found `shouldBe` Right Nothing
     it "reads the working directory" $ do
-      text <- original
+      text <- sample
       let withDirectory = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"/srv/work\"") text
       withDirectory `shouldNotBe` text
       found <- parseConfiguration "." withDirectory
       fmap _workingDirectory found `shouldBe` Right (Just "/srv/work")
     it "reads a file which ends with a comment and no line break" $ do
-      text <- original
+      text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")
       fmap _backend found `shouldBe` Right "OpenXR"
     it "does not take a field of the wrong type" $ do
-      text <- original
+      text <- sample
       found <- parseConfiguration "." (Text.replace (Text.pack "_backend = \"OpenXR\"") (Text.pack "_backend = 5") text)
       found `shouldSatisfy` either (const True) (const False)
     it "does not take a file which is not Dhall" $
       parse "this is { not dhall" >>= (`shouldSatisfy` either (const True) (const False))
-    it "does not take a file which has left out a field of the original" $ do
-      text <- original
+    it "does not take a file which has left out a field" $ do
+      text <- sample
       found <- parseConfiguration "." (Text.replace (Text.pack ", _scenes = [] : List Text") Text.empty text)
       found `shouldSatisfy` either (const True) (const False)
     it "reads an import which is relative to the directory of the file" $
       withTempDirectory $ \directory -> do
-        text <- original
+        text <- sample
         Text.writeFile (directory </> "backend.dhall") (Text.pack "\"OpenXR\"")
         let imported = Text.replace (Text.pack "_backend = \"OpenXR\"") (Text.pack "_backend = ./backend.dhall") text
         found <- parseConfiguration directory imported
@@ -135,11 +150,15 @@ spec = do
       Text.unpack (renderConfiguration defaultConfiguration) `shouldSatisfy` isIn "-- The configuration of Simula"
     it "has the working directory, which is none" $
       Text.unpack (renderConfiguration defaultConfiguration) `shouldSatisfy` isIn "_workingDirectory = None Text"
-    it "has the fields of the original, so that a file of the original can be compared with it" $ do
-      text <- original
-      Right original' <- parseConfiguration "." text
-      found <- parseConfiguration "." (renderConfiguration original')
-      found `shouldBe` Right original'
+    it "reads back a configuration with other values than the defaults" $ do
+      text <- sample
+      Right written <- parseConfiguration "." text
+      found <- parseConfiguration "." (renderConfiguration written)
+      found `shouldBe` Right written
+    it "names the unions once, at the top" $ do
+      let text = Text.unpack (renderConfiguration defaultConfiguration)
+      text `shouldSatisfy` isIn "let Action = < LaunchTerminal | TerminateWindow >"
+      text `shouldSatisfy` isIn "Action.LaunchTerminal"
 
   describe "withDefaults" $
     it "puts the fields which a file may leave out before the file" $
@@ -186,7 +205,7 @@ spec = do
         notes `shouldSatisfy` any (isIn "could not be made")
     it "looks in XDG_CONFIG_HOME first" $
       withTempDirectory $ \root -> do
-        text <- original
+        text <- sample
         let directory = root </> "Simula"
         createDirectoryIfMissing True directory
         Text.writeFile (directory </> "config.dhall") text
@@ -194,7 +213,7 @@ spec = do
         notes `shouldSatisfy` any (\note -> "Read " `isIn` note)
     it "reads the file, and starts in the directory it names" $
       withTempDirectory $ \work -> withHome Nothing $ \home -> do
-        text <- original
+        text <- sample
         let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack (", _scenes = [] : List Text\n  , _workingDirectory = Some \"" ++ work ++ "\"")) text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home
@@ -204,14 +223,14 @@ spec = do
     it "expands ~ in the working directory" $
       withHome Nothing $ \home -> do
         createDirectoryIfMissing True (home </> "work")
-        text <- original
+        text <- sample
         let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"~/work\"") text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, _) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` home </> "work"
     it "starts in the home directory, and says so, when the directory is not there" $
       withHome Nothing $ \home -> do
-        text <- original
+        text <- sample
         let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"/nonexistent-simula-directory\"") text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home
@@ -219,7 +238,7 @@ spec = do
         notes `shouldSatisfy` any (\note -> "does not exist" `isIn` note)
     it "starts in the home directory, and says so, when the path is not absolute" $
       withHome Nothing $ \home -> do
-        text <- original
+        text <- sample
         let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"work\"") text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home

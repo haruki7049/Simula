@@ -63,9 +63,10 @@ Each phase is developed on its own topic branch.
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
    Keys of the compositor, on the physical keyboard of the PC; no client hears of them. The bindings are those of
-   `_keyBindings` of the configuration, which are the ones of the original by default, and they work only while the mouse
-   is captured, so that the keys of a window of the desktop are left alone. Only these actions are done so far; the
-   other actions of a binding do nothing yet:
+   `_keyBindings` of the configuration, and they work only while the mouse is captured, so that the keys of a window of
+   the desktop are left alone. A binding is the modifiers (`Modifier.Meta`, `Shift`, `Alt` or `Ctrl`), the name of a key
+   (`"KEY_SLASH"`) and an action (`Action.LaunchTerminal`); the modifiers and the actions are Dhall unions, so a name
+   which does not exist is an error of types. Only the actions which are done can be named:
 
    | Action | Key by default | Does |
    | --- | --- | --- |
@@ -82,10 +83,10 @@ Each phase is developed on its own topic branch.
 1. **Other features**
 
    - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
-     the defaults when there is none, and has the schema of the original with one more field, `_workingDirectory`, which
+     the defaults when there is none, and has the fields of the original, with key bindings made differently and one more field, `_workingDirectory`, which
      is the directory the terminal begins in.
    - [ ] The other fields of the configuration, which are read and checked but have no effect yet: the starting apps,
-     the key bindings of the actions other than the two above, the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
+     the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
      the environments.
    - [ ] The launcher, moving and scaling the windows, workspaces, X11 clients (`xwayland-satellite`), the view of the
      webcam of the headset, screenshots and recording, and the rest of the original features. The scope is decided
@@ -115,8 +116,10 @@ Simula reads `config.dhall` from `$XDG_CONFIG_HOME/Simula`, which is `~/.config/
 set (or is not an absolute path). When there is no file, Simula makes it with the defaults, and the directory if need be,
 and reads it. It never writes a file which is there. The file is readable by its owner only.
 
-The schema is that of the original Simula: one record, with the same fields, of the same types, in the same places. A
-`config.dhall` of the original is read as it is; see `haskell/simula/test/data/original-config.dhall`. One field is new:
+The fields are those of the original Simula, with two differences, so a `config.dhall` of the original is not read as
+it is; see `haskell/simula/test/data/sample-config.dhall` for a file which is read. The key bindings are made of Dhall
+unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.LaunchTerminal }`
+instead of the two texts of the original. And one field is new:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -135,5 +138,7 @@ defaults are used in the place of the file: Simula starts anyway. What the confi
 `[CONFIG]`.
 
 Every field is read and checked, but only `_workingDirectory` and `_keyBindings` have an effect so far. Of
-`_keyBindings`, the actions `launchTerminal` and `terminateWindow` are done, and a binding for another action is left
-out without a word (a command of the shell is not run yet); a key which does not exist is told of in the log. The rest of the fields is for features which are not made yet.
+`_keyBindings`, the actions `LaunchTerminal` and `TerminateWindow` are done, and they are the only ones which can be
+named (a command of the shell is not run yet); a key which does not exist is told of in the log. An action or a modifier
+which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its
+place, as with any file which cannot be read. The rest of the fields is for features which are not made yet.

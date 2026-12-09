@@ -9,6 +9,7 @@
 module Simula.Keybinding
   ( Modifier (..),
     Action (..),
+    Command (..),
     Binding (..),
     bindingsFrom,
     captureBinding,
@@ -20,23 +21,40 @@ module Simula.Keybinding
 where
 
 import Data.Char (toUpper)
-import Data.List (partition)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Dhall (FromDhall, ToDhall)
+import GHC.Generics (Generic)
 import Godot.Enums.K (Key (..))
 import Simula.Wayland.Keymap (mappedKeys)
 
--- | A key which changes what the other keys mean.
+-- | A key which changes what the other keys mean. In the configuration it is a
+-- Dhall union of the same name, so that a name which does not exist is an error of
+-- types.
 data Modifier = Meta | Shift | Alt | Ctrl
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Generic)
 
--- | What a key of the compositor does.
+instance FromDhall Modifier
+
+instance ToDhall Modifier
+
+-- | What a binding of the configuration can do. Every action here is done; one
+-- which is not done yet is not here, so that the configuration cannot name it.
 data Action
   = LaunchTerminal
   | TerminateWindow
+  deriving (Eq, Show, Generic)
+
+instance FromDhall Action
+
+instance ToDhall Action
+
+-- | What a key of the compositor does: an action of the configuration, or the
+-- capture of the mouse, which is not in the configuration.
+data Command
+  = Do Action
   | ToggleCapture
   deriving (Eq, Show)
 
@@ -44,29 +62,13 @@ data Action
 data Binding = Binding
   { bindingModifiers :: Set Modifier,
     bindingKey :: Key,
-    bindingAction :: Action
+    bindingCommand :: Command
   }
   deriving (Eq, Show)
 
 -- | The key which captures the mouse, or gives it back: Super, Alt and F12.
 captureBinding :: Binding
 captureBinding = Binding (Set.fromList [Meta, Alt]) KeyF12 ToggleCapture
-
--- | The action of a name of the configuration, if Simula has it. The configuration
--- is that of the original, which has many more actions than there are here.
-actionNamed :: String -> Maybe Action
-actionNamed name = case name of
-  "launchTerminal" -> Just LaunchTerminal
-  "terminateWindow" -> Just TerminateWindow
-  _ -> Nothing
-
-modifierNamed :: String -> Maybe Modifier
-modifierNamed name = case name of
-  "KEY_MASK_META" -> Just Meta
-  "KEY_MASK_SHIFT" -> Just Shift
-  "KEY_MASK_ALT" -> Just Alt
-  "KEY_MASK_CTRL" -> Just Ctrl
-  _ -> Nothing
 
 -- | The name Godot gives to a key: @KeyBackspace@ is @KEY_BACKSPACE@.
 keyName :: Key -> String
@@ -75,31 +77,17 @@ keyName key = "KEY_" ++ map toUpper (drop 3 (show key))
 keysByName :: Map String Key
 keysByName = Map.fromList [(keyName key, key) | key <- mappedKeys]
 
--- | Makes the bindings of the configuration, given a combination of keys and the
--- name of an action for each. A binding whose action Simula does not have is left
--- out without a word; one whose keys cannot be understood is left out, and the
--- notes say why.
-bindingsFrom :: [([String], String)] -> ([Binding], [String])
+-- | Makes the bindings of the configuration, given the modifiers, the name of the
+-- key and the action of each. A binding whose key does not exist is left out, and
+-- the notes say so: the names of the keys are text, as there are too many to be a
+-- union.
+bindingsFrom :: [([Modifier], String, Action)] -> ([Binding], [String])
 bindingsFrom shortcuts = (concat found, concat notes)
   where
     (found, notes) = unzip (map one shortcuts)
-    one (combination, actionName) = case actionNamed actionName of
-      Nothing -> ([], [])
-      Just action -> case parseCombination combination of
-        Right (modifiers, key) -> ([Binding modifiers key action], [])
-        Left reason -> ([], ["The key binding for " ++ actionName ++ " is left out: " ++ reason])
-
-parseCombination :: [String] -> Either String (Set Modifier, Key)
-parseCombination names = case (unknown, keys) of
-  (name : _, _) -> Left ("there is no key named " ++ name)
-  ([], [key]) -> Right (Set.fromList modifiers, key)
-  ([], []) -> Left "there is no key in the combination"
-  ([], _) -> Left "there is more than one key in the combination"
-  where
-    (modifierNames, rest) = partition (\name -> modifierNamed name /= Nothing) names
-    modifiers = mapMaybe modifierNamed modifierNames
-    keys = mapMaybe (`Map.lookup` keysByName) rest
-    unknown = [name | name <- rest, Map.notMember name keysByName]
+    one (modifiers, name, action) = case Map.lookup name keysByName of
+      Just key -> ([Binding (Set.fromList modifiers) key (Do action)], [])
+      Nothing -> ([], ["The key binding for " ++ show action ++ " is left out: there is no key named " ++ name])
 
 -- What is held and what is taken ------------------------------------------------
 
@@ -117,7 +105,7 @@ initialKeyState = KeyState Set.empty Set.empty
 -- | What becomes of a key of the engine.
 data KeyRoute
   = -- | The compositor does what the key says
-    RunAction Action
+    RunCommand Command
   | -- | A key of the compositor, but not a press: no one is to hear of it
     Swallow
   | -- | The focused client hears of it
@@ -146,7 +134,7 @@ routeKey bindings isCaptured key pressed echo state = case modifierOf key of
     | Set.member key (taken state) && not (pressed && not echo) ->
         (Swallow, if pressed then state else state {taken = Set.delete key (taken state)})
     | pressed && not echo, Just binding <- matching ->
-        (RunAction (bindingAction binding), state {taken = Set.insert key (taken state)})
+        (RunCommand (bindingCommand binding), state {taken = Set.insert key (taken state)})
     | echo -> (Ignore, state)
     | otherwise -> (ToClient, state)
   where

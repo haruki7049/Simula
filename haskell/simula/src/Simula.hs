@@ -111,7 +111,7 @@ ready root = do
       then do
         (settings, notes) <- liftIO loadSettings
         mapM_ (say . ("[CONFIG] " ++)) notes
-        let shortcuts = [(_keyCombination k, _keyAction k) | k <- _keyBindings (settingsConfiguration settings)]
+        let shortcuts = [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings (settingsConfiguration settings)]
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings

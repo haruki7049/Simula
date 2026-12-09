@@ -93,7 +93,7 @@ import Godot.Enums.R (RenderingDeviceDriverResource (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
-import Simula.Keybinding (Action (..), Binding, KeyRoute (..), KeyState, initialKeyState, routeKey)
+import Simula.Keybinding (Action (..), Binding, Command (..), KeyRoute (..), KeyState, initialKeyState, routeKey)
 import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Present
 import Simula.Wayland.Stack
@@ -1022,7 +1022,7 @@ serverInput event w = do
       let (route, keyState') = routeKey (bindings w) (captured current) code pressed echo (keyState current)
       modifyState w (\s -> s {keyState = keyState'})
       case route of
-        RunAction action -> runAction action w >> pure True
+        RunCommand command -> runCommand command w >> pure True
         Swallow -> pure True
         Ignore -> pure True
         ToClient -> keyPressed w time code pressed >> pure True
@@ -1032,10 +1032,10 @@ serverInput event w = do
   pure consumed
 
 -- | Does what a key of the compositor itself says. No client hears of these keys.
-runAction :: Action -> Server -> GodotM ()
-runAction action = case action of
-  LaunchTerminal -> launchTerminal
-  TerminateWindow -> closeFocused
+runCommand :: Command -> Server -> GodotM ()
+runCommand command = case command of
+  Do LaunchTerminal -> launchTerminal
+  Do TerminateWindow -> closeFocused
   ToggleCapture -> toggleCapture
 
 -- | The pointer has moved to the position, in the coordinates of the game window.

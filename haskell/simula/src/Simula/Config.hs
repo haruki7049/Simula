@@ -1,15 +1,15 @@
 -- | The configuration file @config.dhall@, which lives in @$XDG_CONFIG_HOME/Simula@,
 -- or @~/.config/Simula@ if that is not set.
 --
--- The schema is that of the original Simula (@SimulaVR/Simula@): one record, with
--- the same fields, of the same types, in the same places. A configuration file of the
--- original is read as it is. There is one more field, @_workingDirectory@, which
--- says where the programs which Simula starts begin. The file may leave it out; it
--- is then taken to be @None Text@.
+-- The schema comes from the original Simula (@SimulaVR/Simula@), with changes, so
+-- that a configuration file of the original is not read as it is: the key bindings
+-- are made of Dhall unions (see 'KeyboardShortcut'). There is one more field,
+-- @_workingDirectory@, which says where the programs which Simula starts begin. The
+-- file may leave it out; it is then taken to be @None Text@.
 --
 -- Every field of the schema is read and checked, but only @_workingDirectory@ and
--- @_keyBindings@ have an effect for now (and of the bindings, only those for the
--- actions which are made): the rest is for features which are not made yet.
+-- @_keyBindings@ have an effect for now: the rest is for features which are not
+-- made yet.
 module Simula.Config
   ( -- * The schema
     Configuration (..),
@@ -50,9 +50,10 @@ import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
-import Dhall (FromDhall, InputSettings, ToDhall, auto, defaultInputSettings, embed, inject, inputWithSettings, rootDirectory)
+import Dhall (Encoder, FromDhall, InputSettings, ToDhall, auto, declared, defaultInputSettings, embed, inject, inputWithSettings, rootDirectory)
 import Dhall.Core qualified
 import GHC.Generics (Generic)
+import Simula.Keybinding (Action (..), Modifier (..))
 import Lens.Family (set)
 import Numeric.Natural (Natural)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getHomeDirectory, removeFile, renameFile)
@@ -72,9 +73,14 @@ data StartingApps = StartingApps
   }
   deriving (Eq, Generic, Show)
 
+-- | A key with the modifiers which are held with it, and what it does. The
+-- modifiers and the action are Dhall unions, so that a name which does not exist
+-- is an error of types; the name of the key is text, as there are too many keys
+-- for a union.
 data KeyboardShortcut = KeyboardShortcut
-  { _keyCombination :: [String],
-    _keyAction :: String
+  { _keyModifiers :: [Modifier],
+    _key :: String,
+    _keyAction :: Action
   }
   deriving (Eq, Generic, Show)
 
@@ -117,8 +123,8 @@ instance ToDhall KeyboardRemapping
 instance ToDhall Configuration
 
 -- | What Simula uses without a configuration file: the defaults of the original,
--- except for the backend, as only OpenXR is left, and for @toggleGrabMode@, which
--- is left out as the key which captures the mouse is fixed (see "Simula.Keybinding").
+-- except for the backend, as only OpenXR is left, and for the key bindings, which
+-- are only those of the actions which are done (see "Simula.Keybinding").
 defaultConfiguration :: Configuration
 defaultConfiguration =
   Configuration
@@ -128,37 +134,8 @@ defaultConfiguration =
       _defaultWindowScale = 1.0,
       _mouseSensitivityScaler = 1.0,
       _keyBindings =
-        [ KeyboardShortcut ["KEY_MASK_META", "KEY_BACKSPACE"] "terminateWindow",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_SLASH"] "launchTerminal",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_APOSTROPHE"] "moveCursor",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_ENTER"] "clickLeft",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_MASK_SHIFT", "KEY_ENTER"] "clickRight",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_ALT_R"] "grabWindow",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_ALT_L"] "grabWindow",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_A"] "launchAppLauncher",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_E"] "cycleEnvironment",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_F"] "orientWindowTowardsGaze",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_9"] "scaleWindowDown",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_0"] "scaleWindowUp",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_MINUS"] "zoomOut",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_EQUAL"] "zoomIn",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_LEFT"] "contractWindowHorizontally",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_RIGHT"] "extendWindowHorizontally",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_UP"] "contractWindowVertically",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_DOWN"] "extendWindowVertically",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_S"] "resizeWindowToDefaultSize",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_COMMA"] "pullWindow",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_PERIOD"] "pushWindow",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_W"] "launchHMDWebCam",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_R"] "emacsclient -c",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_MASK_SHIFT", "KEY_ESCAPE"] "terminateSimula",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_MASK_ALT", "KEY_UP"] "increaseTransparency",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_MASK_ALT", "KEY_DOWN"] "decreaseTransparency",
-          KeyboardShortcut ["KEY_PRINT"] "toggleScreenshotMode",
-          KeyboardShortcut ["KEY_MASK_SHIFT", "KEY_PRINT"] "takeScreenshotGlobal",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_K"] "firefox -new-window",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_G"] "google-chrome-stable --new-window news.ycombinator.com",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_J"] "gvim"
+        [ KeyboardShortcut [Meta] "KEY_BACKSPACE" TerminateWindow,
+          KeyboardShortcut [Meta] "KEY_SLASH" LaunchTerminal
         ],
       _keyRemappings = [],
       _environmentDefault = "AllSkyFree_Sky_EpicBlueSunset_Equirect.png",
@@ -188,15 +165,31 @@ configDirectory xdgConfigHome home = base </> "Simula"
 -- what the file is. The text is Dhall, which reads back as the same configuration.
 renderConfiguration :: Configuration -> Text
 renderConfiguration configuration =
-  Text.unlines (map Text.pack header) <> Text.pack "\n" <> Dhall.Core.pretty (embed inject configuration) <> Text.pack "\n"
+  Text.unlines (map Text.pack header) <> Text.pack "\n" <> typeDefinitions <> body <> Text.pack "\n"
   where
+    -- The unions are named once at the top, so that a binding reads Action.LaunchTerminal
+    -- and not the whole union with its name after it.
+    named :: (Encoder a) -> String -> Text -> Text
+    named encoder name = Text.replace (Dhall.Core.pretty (declared encoder)) (Text.pack name)
+    body = named (inject :: Encoder Action) "Action" (named (inject :: Encoder Modifier) "Modifier" (Dhall.Core.pretty (embed inject configuration)))
+    typeDefinitions =
+      Text.unlines
+        [ Text.pack "let Modifier = " <> Dhall.Core.pretty (declared (inject :: Encoder Modifier)),
+          Text.pack "let Action = " <> Dhall.Core.pretty (declared (inject :: Encoder Action)),
+          Text.pack "in"
+        ]
     header =
       [ "-- The configuration of Simula. Simula made this file with the defaults, as there was none.",
         "-- Change it as you like: Simula does not write it again.",
         "--",
-        "-- The schema is that of the original Simula (https://github.com/SimulaVR/Simula): the same",
-        "-- fields, of the same types, in the same places. Every field is read and checked, but only",
+        "-- The fields are those of the original Simula (https://github.com/SimulaVR/Simula), but a key",
+        "-- binding is made differently (see below). Every field is read and checked, but only",
         "-- _workingDirectory and _keyBindings have an effect so far.",
+        "--",
+        "-- A key binding is the modifiers which are held, the name of the key and an action. The",
+        "-- modifiers and the actions are the alternatives of the unions Modifier and Action below,",
+        "-- so a name which does not exist is an error of types. Only the actions which are done",
+        "-- can be named. The name of a key is KEY_ and the name of Godot: KEY_SLASH, KEY_F12.",
         "--",
         "-- _workingDirectory is where the programs which Simula starts begin. It is not in the",
         "-- original. `None Text` is the home directory; `Some \"~/work\"` is a directory in it. A path",
@@ -223,8 +216,8 @@ generateConfiguration directory = do
 -- Reading it ------------------------------------------------------------------
 
 -- | The text of a configuration file with the fields which the file may leave out.
--- The fields of the file take the place of these, so a file of the original, which
--- has no @_workingDirectory@, is taken to have @None Text@.
+-- The fields of the file take the place of these, so a file which has no
+-- @_workingDirectory@ is taken to have @None Text@.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
