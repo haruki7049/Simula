@@ -131,6 +131,26 @@ spec = do
       let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]") text
       found <- parseConfiguration "." named
       found `shouldSatisfy` either (const True) (const False)
+    it "takes a file without the angle of the view to have the default" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _followViewAngle found `shouldBe` Right 15
+    it "reads the angle of the view" $ do
+      text <- sample
+      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followViewAngle = 22.5") text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _followViewAngle found `shouldBe` Right 22.5
+    it "takes a file without the angle of the width of the view to have the default" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _followViewWidthAngle found `shouldBe` Right 25
+    it "reads the angle of the width of the view" $ do
+      text <- sample
+      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followViewWidthAngle = 20.0") text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _followViewWidthAngle found `shouldBe` Right 20
     it "reads a file which ends with a comment and no line break" $ do
       text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")

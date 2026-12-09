@@ -8,7 +8,7 @@
 -- file may leave it out; it is then taken to be @None Text@.
 --
 -- Every field of the schema is read and checked, but only @_workingDirectory@,
--- @_keyBindings@ and @_followLayers@ have an effect for now: the rest is for features which are not
+-- @_keyBindings@, @_followLayers@, @_followViewAngle@ and @_followViewWidthAngle@ have an effect for now: the rest is for features which are not
 -- made yet.
 module Simula.Config
   ( -- * The schema
@@ -124,7 +124,16 @@ data Configuration = Configuration
     _workingDirectory :: Maybe String,
     -- | The layers of the layer shell whose surfaces follow the head. Not in the
     -- original.
-    _followLayers :: [Layer]
+    _followLayers :: [Layer],
+    -- | The angle in degrees from the center of the view to its top, and to its
+    -- bottom, which a layer surface anchored to an edge goes to. It depends on the
+    -- headset: the view of the eyes is not as tall as the field of view it has. Not in
+    -- the original.
+    _followViewAngle :: Double,
+    -- | The same, from the center of the view to its left side and to its right side,
+    -- which is as wide as a layer surface anchored to both sides is. Not in the
+    -- original.
+    _followViewWidthAngle :: Double
   }
   deriving (Eq, Generic, Show)
 
@@ -167,7 +176,9 @@ defaultConfiguration =
       _environmentDefault = "AllSkyFree_Sky_EpicBlueSunset_Equirect.png",
       _scenes = [],
       _workingDirectory = Nothing,
-      _followLayers = [Bottom, Top, Overlay]
+      _followLayers = [Bottom, Top, Overlay],
+      _followViewAngle = 15,
+      _followViewWidthAngle = 25
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -212,7 +223,7 @@ renderConfiguration configuration =
         "--",
         "-- The fields are those of the original Simula (https://github.com/SimulaVR/Simula), but a key",
         "-- binding is made differently (see below). Every field is read and checked, but only",
-        "-- _workingDirectory, _keyBindings and _followLayers have an effect so far.",
+        "-- _workingDirectory, _keyBindings, _followLayers, _followViewAngle and _followViewWidthAngle have an effect so far.",
         "--",
         "-- A key binding is the modifiers which are held, the name of the key and an action. The",
         "-- modifiers and the actions are the alternatives of the unions Modifier and Action below,",
@@ -227,7 +238,17 @@ renderConfiguration configuration =
         "-- _followLayers are the layers of the layer shell (Background, Bottom, Top, Overlay) whose",
         "-- surfaces follow the head, like the visor of a helmet, a little behind it, and go where",
         "-- their anchors say in the view: a bar at the top stays at the top. It is not in the",
-        "-- original. The surfaces of the other layers are put in front of you once, like a window."
+        "-- original. The surfaces of the other layers are put in front of you once, like a window.",
+        "--",
+        "-- _followViewAngle is the angle in degrees from the center of your view to its top and",
+        "-- to its bottom: a bar anchored to the top is put at that angle above the center. Make it",
+        "-- smaller to bring the bars nearer to the middle, if the headset hides the edges of the",
+        "-- view. It is between 1 and 80. It is not in the original.",
+        "--",
+        "-- _followViewWidthAngle is the same from the center of your view to its left and to its",
+        "-- right. A bar which is anchored to both sides, which asks for a width of 0, is as wide as",
+        "-- that view: make it smaller if the ends of such a bar are hard to see. It is between 1",
+        "-- and 80. It is not in the original."
       ]
 
 -- | Makes the configuration file in the directory, with the defaults, and the directory
@@ -252,11 +273,12 @@ generateConfiguration directory = do
 -- | The text of a configuration file with the fields which the file may leave out.
 -- The fields of the file take the place of these, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@ is taken to have the layers of 'defaultConfiguration'.
+-- @_followLayers@, @_followViewAngle@ or @_followViewWidthAngle@ is taken to have those of
+-- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
-    [ Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ " }\n  // ("),
+    [ Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followViewAngle = " ++ show (_followViewAngle defaultConfiguration) ++ ", _followViewWidthAngle = " ++ show (_followViewWidthAngle defaultConfiguration) ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"

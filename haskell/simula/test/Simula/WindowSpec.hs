@@ -127,3 +127,60 @@ spec = do
       moved `shouldSatisfy` (> 3)
     it "ends at the target" $
       approachAngle 4 100 0.5 1.5 `shouldSatisfy` near 1.5
+
+  describe "facingHead" $ do
+    it "puts the window straight ahead of a camera which looks level, as placeAhead does" $ do
+      let (Vector3 x y z, yaw, pitch) = facingHead (Vector3 1 1.6 2) (Vector3 0 0 (-1)) 1.5
+      (x, y, z) `shouldSatisfy` (\(a, b, c) -> near a 1 && near b 1.6 && near c 0.5)
+      (yaw, pitch) `shouldSatisfy` (\(a, b) -> near a 0 && near b 0)
+    it "goes up with a camera which looks up, and tilts to face it" $ do
+      -- 30 degrees upward
+      let (Vector3 x y z, yaw, pitch) = facingHead (Vector3 0 0 0) (Vector3 0 0.5 (-0.8660254)) 2
+      (x, y, z) `shouldSatisfy` (\(a, b, c) -> near a 0 && near b 1 && near c (-1.7320508))
+      pitch `shouldSatisfy` near (30 * pi / 180)
+      yaw `shouldSatisfy` near 0
+    it "goes down with a camera which looks down" $ do
+      let (Vector3 _ y _, _, pitch) = facingHead (Vector3 0 0 0) (Vector3 0 (-0.5) (-0.8660254)) 2
+      y `shouldSatisfy` near (-1)
+      pitch `shouldSatisfy` near (negate (30 * pi / 180))
+    it "turns with the camera" $ do
+      let (Vector3 x _ z, yaw, _) = facingHead (Vector3 0 0 0) (Vector3 1 0 0) 2
+      (x, z) `shouldSatisfy` (\(a, b) -> near a 2 && near b 0)
+      sin yaw `shouldSatisfy` near (-1)
+    it "has no yaw for a camera which looks straight up" $ do
+      let (_, yaw, pitch) = facingHead (Vector3 0 0 0) (Vector3 0 1 0) 1
+      yaw `shouldSatisfy` near 0
+      pitch `shouldSatisfy` near (pi / 2)
+
+  describe "headAxes" $ do
+    it "is +X to the right and +Y upward, without a turn" $ do
+      let (right, up) = headAxes 0 0
+      right `shouldSatisfy` (`nearPoint` Vector3 1 0 0)
+      up `shouldSatisfy` (`nearPoint` Vector3 0 1 0)
+    it "leans the up axis away from the player when the window looks up" $ do
+      -- A window which is raised looks down at the player: its top leans back, away from the player
+      let (_, Vector3 _ y z) = headAxes 0 (30 * pi / 180)
+      y `shouldSatisfy` near (cos (30 * pi / 180))
+      z `shouldSatisfy` near (sin (30 * pi / 180))
+    it "keeps the axes at right angles" $ do
+      let (Vector3 a b c, Vector3 d e f) = headAxes 0.7 0.4
+      (a * d + b * e + c * f) `shouldSatisfy` near 0
+
+  describe "viewHeight" $ do
+    it "is the height of the view which the angle makes at the distance of the windows" $
+      -- 2 * 1.5 m * tan 15 degrees = 0.8038 m, at 1000 pixels to the meter
+      viewHeight 15 `shouldBe` 804
+    it "grows with the angle" $
+      viewHeight 10 `shouldSatisfy` (< viewHeight 15)
+    it "takes an angle which is too small or too large to be the nearest allowed" $ do
+      viewHeight 0 `shouldBe` viewHeight 1
+      viewHeight (-5) `shouldBe` viewHeight 1
+      viewHeight 90 `shouldBe` viewHeight 80
+
+  describe "viewWidth" $ do
+    it "is the width of the view which the angle makes at the distance of the windows" $
+      -- 2 * 1.5 m * tan 25 degrees = 1.399 m, at 1000 pixels to the meter
+      viewWidth 25 `shouldBe` 1399
+    it "is held between 1 and 80 degrees" $ do
+      viewWidth 0 `shouldBe` viewWidth 1
+      viewWidth 90 `shouldBe` viewWidth 80

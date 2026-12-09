@@ -122,7 +122,7 @@ ready root = do
         let shortcuts = [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings (settingsConfiguration settings)]
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings)))
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_followViewAngle (settingsConfiguration settings))) (realToFrac (_followViewWidthAngle (settingsConfiguration settings)))
       else pure Nothing
   debug <- liftIO (lookupEnv "SIMULA_DEBUG_HEAD")
   motion <- case debug of

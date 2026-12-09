@@ -13,6 +13,10 @@ module Simula.Window
     turnAround,
 
     -- * Following the head
+    viewHeight,
+    viewWidth,
+    facingHead,
+    headAxes,
     followRate,
     approach,
     approachAngle,
@@ -94,6 +98,52 @@ turnAround angle (Vector3 x y z) = Vector3 (x * c + z * s) y (z * c - x * s)
     s = sin angle
 
 -- Following the head ------------------------------------------------------------
+
+-- | The height in pixels of the view in which the layer surfaces which follow the head
+-- are placed by their anchors, given the angle in degrees from the center of the view
+-- to its top and to its bottom, at the distance of the windows. An angle which is
+-- not between 1 and 80 degrees is taken to be the nearest of the two.
+viewHeight :: Float -> Int
+viewHeight degrees = round (2 * spawnDistance * tan (clamped * pi / 180) * pixelsPerMeter)
+  where
+    clamped = max 1 (min 80 degrees)
+
+-- | The width in pixels of the view of the layer surfaces which follow the head,
+-- given the angle in degrees from the center of the view to its left side and to its
+-- right side, at the distance of the windows. A surface which is anchored to both
+-- sides is as wide as this. The angle is held between 1 and 80 degrees, as that of
+-- 'viewHeight' is.
+viewWidth :: Float -> Int
+viewWidth = viewHeight
+
+-- | Where a window which follows the head goes, given the position of the camera
+-- and the direction it looks in: straight ahead of it, at the distance, and turned
+-- to face it, as the camera is turned but without the roll, so that the window does
+-- not lean when the head does. The result is the position, the yaw and the pitch, the
+-- angles in radians (positive to the left, and upward).
+--
+-- A camera which looks straight up or down has no yaw; it is then 0.
+facingHead :: Vector3 -> Vector3 -> Float -> (Vector3, Float, Float)
+facingHead (Vector3 px py pz) (Vector3 fx fy fz) distance = (Vector3 (px + ux * distance) (py + uy * distance) (pz + uz * distance), yaw, pitch)
+  where
+    len = sqrt (fx * fx + fy * fy + fz * fz)
+    (ux, uy, uz)
+      | len < 1.0e-6 = (0, 0, -1)
+      | otherwise = (fx / len, fy / len, fz / len)
+    pitch = asin (max (-1) (min 1 uy))
+    horizontal = sqrt (ux * ux + uz * uz)
+    yaw
+      | horizontal < 1.0e-6 = 0
+      | otherwise = atan2 (negate ux) (negate uz)
+
+-- | The directions to the right and upward of a window which is turned by the yaw
+-- and the pitch (see 'facingHead'), as the player sees it: the layer surfaces are
+-- moved along these to go where their anchors say.
+headAxes :: Float -> Float -> (Vector3, Vector3)
+headAxes yaw pitch =
+  ( Vector3 (cos yaw) 0 (negate (sin yaw)),
+    Vector3 (sin pitch * sin yaw) (cos pitch) (sin pitch * cos yaw)
+  )
 
 -- | How fast a window which follows the head catches up, per second. The window
 -- covers 1 - 1/e of the distance to the head in 1/rate seconds, so the small

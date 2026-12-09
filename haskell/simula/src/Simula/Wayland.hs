@@ -231,6 +231,10 @@ data Server = Server
     bindings :: [Binding],
     -- | Whether the surfaces of a layer of the layer shell follow the head
     followsLayer :: Layer -> Bool,
+    -- | The angle in degrees from the center of the view to its top and its bottom
+    viewAngle :: Float,
+    -- | The angle in degrees from the center of the view to its left side and its right side
+    viewWidthAngle :: Float,
     state :: IORef State
   }
 
@@ -343,17 +347,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -387,7 +391,7 @@ start object cameraNode capture directory keyBindings followed presenterValue = 
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
   stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture initialKeyState)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -516,11 +520,14 @@ newLayerSurface w layer = do
   modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindLayer layer) Nothing surface (gone : popups : common)]})
 
 -- | Tells the client of a layer surface how large it is: as large as it asks for,
--- and as large as the output in a direction in which it asks for 0.
-configureLayer :: Ptr LayerSurface -> GodotM ()
-configureLayer layer = do
+-- and as large as the output in a direction in which it asks for 0. A surface which
+-- follows the head is as wide as its view in the width, not as the output.
+configureLayer :: Server -> Ptr LayerSurface -> GodotM ()
+configureLayer w layer = do
   asked <- layerSurfaceDesiredSize layer
-  let (width, height) = layerSize (outputWidth, outputHeight) asked
+  follows <- followsLayer w <$> layerSurfaceLayer layer
+  let wide = if follows then viewWidth (viewWidthAngle w) else outputWidth
+      (width, height) = layerSize (wide, outputHeight) asked
   layerSurfaceConfigure layer width height
 
 -- | A client has opened a popup on a window (or on another popup): a menu, or a
@@ -566,12 +573,12 @@ onCommit w identifier = withWindow w identifier $ \window -> do
     then case windowKind window of
       KindToplevel toplevel -> toplevelSetSize toplevel 0 0
       KindPopup popup -> popupScheduleConfigure popup
-      KindLayer layer -> configureLayer layer
+      KindLayer layer -> configureLayer w layer
       KindSubsurface _ -> pure ()
     else do
       -- A layer surface which asks for another size is told what it gets
       case windowKind window of
-        KindLayer layer -> layerSurfaceSizeChanged layer >>= \changed -> when changed (configureLayer layer)
+        KindLayer layer -> layerSurfaceSizeChanged layer >>= \changed -> when changed (configureLayer w layer)
         _ -> pure ()
       -- The images lack what the client has changed
       changed <- surfaceDamage (windowSurface window)
@@ -617,9 +624,9 @@ onMap w identifier = withWindow w identifier $ \window -> do
         if follows
           then do
             -- Straight ahead, where it is kept by 'followHeads'
-            (position, yaw) <- headTarget w
+            (position, yaw, pitch) <- headTarget w
             node3DSetPosition node position
-            node3DSetRotation node (Vector3 0 yaw 0)
+            node3DSetRotation node (Vector3 pitch yaw 0)
             nodeAddChild (parent w) node False NodeInternalModeDisabled
           else placeInFront w node
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
@@ -657,10 +664,10 @@ placeInFront w node = do
   nodeAddChild (parent w) node False NodeInternalModeDisabled
 
 -- | Where a window which follows the head would be now, and how it is turned.
-headTarget :: Server -> GodotM (Vector3, Float)
+headTarget :: Server -> GodotM (Vector3, Float, Float)
 headTarget w = do
   Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
-  pure (placeAhead origin (forwardOf rowX rowY rowZ) spawnDistance)
+  pure (facingHead origin (forwardOf rowX rowY rowZ) spawnDistance)
 
 -- | Moves the windows which follow the head toward their places in the view, a part
 -- of the way each frame, so that the shake of the head does not reach them. A layer
@@ -671,28 +678,28 @@ followHeads delta w = do
   ws <- windows <$> readState w
   following <- filterM (followsHead w) ws
   unless (null following) $ do
-    (Vector3 tx ty tz, targetYaw) <- headTarget w
+    (Vector3 tx ty tz, targetYaw, targetPitch) <- headTarget w
     let step = approach followRate (realToFrac delta)
         stepAngle = approachAngle followRate (realToFrac delta)
-        -- To the right of a window which faces the player
-        (rightX, rightZ) = (cos targetYaw, negate (sin targetYaw))
+        -- To the right, and upward, of a window which faces the player
+        (Vector3 rightX rightY rightZ, Vector3 upX upY upZ) = headAxes targetYaw targetPitch
     forM_ following $ \window -> forM_ ((,) <$> windowShown window <*> windowView window) $ \(shown, view) -> do
       edges <- case windowKind window of
         KindLayer layer -> layerSurfaceAnchors layer
         _ -> pure []
-      let (offsetX, offsetY) = layerOffset (outputWidth, outputHeight) (viewSize view) edges
+      let (offsetX, offsetY) = layerOffset (viewWidth (viewWidthAngle w), viewHeight (viewAngle w)) (viewSize view) edges
           (right, up) = (offsetX / pixelsPerMeter, offsetY / pixelsPerMeter)
-          (goalX, goalY, goalZ) = (tx + rightX * right, ty + up, tz + rightZ * right)
+          (goalX, goalY, goalZ) = (tx + rightX * right + upX * up, ty + rightY * right + upY * up, tz + rightZ * right + upZ * up)
           node = shownNode shown
       if windowSettled window
         then do
           Vector3 x y z <- node3DGetPosition node
-          Vector3 _ yaw _ <- node3DGetRotation node
+          Vector3 pitch yaw _ <- node3DGetRotation node
           node3DSetPosition node (Vector3 (step x goalX) (step y goalY) (step z goalZ))
-          node3DSetRotation node (Vector3 0 (stepAngle yaw targetYaw) 0)
+          node3DSetRotation node (Vector3 (stepAngle pitch targetPitch) (stepAngle yaw targetYaw) 0)
         else do
           node3DSetPosition node (Vector3 goalX goalY goalZ)
-          node3DSetRotation node (Vector3 0 targetYaw 0)
+          node3DSetRotation node (Vector3 targetPitch targetYaw 0)
           modifyWindow w (windowId window) (\x -> x {windowSettled = True})
 
 -- | Whether a window follows the head of the player, like the visor of a helmet,
