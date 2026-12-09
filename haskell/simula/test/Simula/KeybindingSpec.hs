@@ -35,6 +35,9 @@ spec = do
         `shouldBe` [Binding (Set.fromList [Meta, Shift]) KeyBackspace (Do TerminateWindow)]
     it "does not mind the order of the modifiers" $
       bindingsFrom [([Shift, Meta], "KEY_A", LaunchTerminal)] `shouldBe` bindingsFrom [([Meta, Shift], "KEY_A", LaunchTerminal)]
+    it "makes a binding which runs a command of the shell" $
+      fst (bindingsFrom [([Meta], "KEY_K", Shell "firefox -new-window")])
+        `shouldBe` [Binding (Set.fromList [Meta]) KeyK (Do (Shell "firefox -new-window"))]
     it "leaves out a key which does not exist, and says so" $ do
       let (found, notes) = bindingsFrom [([Meta], "KEY_NOPE", LaunchTerminal)]
       found `shouldBe` []

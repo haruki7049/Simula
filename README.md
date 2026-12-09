@@ -70,8 +70,9 @@ Each phase is developed on its own topic branch.
 
    | Action | Key by default | Does |
    | --- | --- | --- |
-   | `launchTerminal` | `Super` + `/` | Starts a terminal on the compositor (`SIMULA_TERMINAL`, `foot` if it is not set) |
-   | `terminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
+   | `LaunchTerminal` | `Super` + `/` | Starts a terminal on the compositor (`SIMULA_TERMINAL`, `foot` if it is not set) |
+   | `TerminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
+   | `Shell` | none | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory |
 
    The key which captures the mouse, or gives it back, is the same for everyone and is not in the configuration: `Super` +
    `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).
@@ -138,7 +139,7 @@ defaults are used in the place of the file: Simula starts anyway. What the confi
 `[CONFIG]`.
 
 Every field is read and checked, but only `_workingDirectory` and `_keyBindings` have an effect so far. Of
-`_keyBindings`, the actions `LaunchTerminal` and `TerminateWindow` are done, and they are the only ones which can be
-named (a command of the shell is not run yet); a key which does not exist is told of in the log. An action or a modifier
+`_keyBindings`, the actions `LaunchTerminal`, `TerminateWindow` and `Shell` are done, and they are the only ones which can be
+named; a key which does not exist is told of in the log. An action or a modifier
 which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its
 place, as with any file which cannot be read. The rest of the fields is for features which are not made yet.

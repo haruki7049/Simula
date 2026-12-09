@@ -1033,10 +1033,11 @@ serverInput event w = do
 
 -- | Does what a key of the compositor itself says. No client hears of these keys.
 runCommand :: Command -> Server -> GodotM ()
-runCommand command = case command of
-  Do LaunchTerminal -> launchTerminal
-  Do TerminateWindow -> closeFocused
-  ToggleCapture -> toggleCapture
+runCommand command w = case command of
+  Do LaunchTerminal -> launchTerminal w
+  Do TerminateWindow -> closeFocused w
+  Do (Shell line) -> runShell w line
+  ToggleCapture -> toggleCapture w
 
 -- | The pointer has moved to the position, in the coordinates of the game window.
 pointerMoved :: Server -> Word32 -> (Float, Float) -> GodotM ()
@@ -1097,20 +1098,32 @@ keyPressed w time code pressed = do
 -- the configuration. The command is that of @SIMULA_TERMINAL@, @foot@ if it is not
 -- set. A terminal which cannot be started is told of, and does not stop the game.
 launchTerminal :: Server -> GodotM ()
-launchTerminal w = case socketName w of
+launchTerminal w = do
+  command <- fromMaybe "foot" <$> liftIO (lookupEnv "SIMULA_TERMINAL")
+  case words command of
+    [] -> say "[WAYLAND] SIMULA_TERMINAL is empty"
+    program : arguments -> startOnDisplay w command program arguments
+
+-- | Runs a command of the shell (@sh -c@), on the display of the compositor and in
+-- the working directory of the configuration, as a terminal is started.
+runShell :: Server -> String -> GodotM ()
+runShell w command = startOnDisplay w command "sh" ["-c", command]
+
+-- | Starts a program, which is told of the display of the compositor, in the working
+-- directory of the configuration, and is not waited for. The name is what the log
+-- calls it. A program which cannot be started is told of, and does not stop the game.
+startOnDisplay :: Server -> String -> FilePath -> [String] -> GodotM ()
+startOnDisplay w name program arguments = case socketName w of
   Nothing -> say "[WAYLAND] There is no socket to start a client on"
-  Just name -> do
-    command <- fromMaybe "foot" <$> liftIO (lookupEnv "SIMULA_TERMINAL")
+  Just socket -> do
     environment <- liftIO getEnvironment
-    case words command of
-      [] -> say "[WAYLAND] SIMULA_TERMINAL is empty"
-      program : arguments -> liftIO $ do
-        let withDisplay = ("WAYLAND_DISPLAY", name) : filter ((/= "WAYLAND_DISPLAY") . fst) environment
-        started <- try (createProcess (proc program arguments) {env = Just withDisplay, cwd = Just (workingDirectory w)})
-        case started of
-          Left failure -> hPutStrLn stderr ("[WAYLAND] Could not start " ++ command ++ ": " ++ show (failure :: IOException))
-          -- Reaps the child when it ends
-          Right (_, _, _, handle) -> void (forkIO (void (waitForProcess handle)))
+    liftIO $ do
+      let withDisplay = ("WAYLAND_DISPLAY", socket) : filter ((/= "WAYLAND_DISPLAY") . fst) environment
+      started <- try (createProcess (proc program arguments) {env = Just withDisplay, cwd = Just (workingDirectory w)})
+      case started of
+        Left failure -> hPutStrLn stderr ("[WAYLAND] Could not start " ++ name ++ ": " ++ show (failure :: IOException))
+        -- Reaps the child when it ends
+        Right (_, _, _, handle) -> void (forkIO (void (waitForProcess handle)))
 
 -- | Asks the client of the window with the keyboard focus to close it.
 closeFocused :: Server -> GodotM ()

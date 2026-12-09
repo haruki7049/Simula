@@ -45,6 +45,8 @@ instance ToDhall Modifier
 data Action
   = LaunchTerminal
   | TerminateWindow
+  | -- | Runs a command of the shell
+    Shell String
   deriving (Eq, Show, Generic)
 
 instance FromDhall Action

@@ -84,7 +84,8 @@ spec = do
           _defaultWindowScale configuration `shouldBe` 1.0
           _scenes configuration `shouldBe` []
           _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_SLASH" LaunchTerminal)
-          length (_keyBindings configuration) `shouldBe` 3
+          _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_K" (Shell "firefox -new-window"))
+          length (_keyBindings configuration) `shouldBe` 4
     it "does not take an action which does not exist" $ do
       text <- sample
       found <- parseConfiguration "." (Text.replace (Text.pack "Action.LaunchTerminal") (Text.pack "Action.LaunchTerminl") text)
@@ -157,7 +158,7 @@ spec = do
       found `shouldBe` Right written
     it "names the unions once, at the top" $ do
       let text = Text.unpack (renderConfiguration defaultConfiguration)
-      text `shouldSatisfy` isIn "let Action = < LaunchTerminal | TerminateWindow >"
+      text `shouldSatisfy` isIn "let Action = < LaunchTerminal | TerminateWindow | Shell : Text >"
       text `shouldSatisfy` isIn "Action.LaunchTerminal"
 
   describe "withDefaults" $

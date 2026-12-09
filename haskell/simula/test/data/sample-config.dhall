@@ -2,7 +2,7 @@
 
 let Modifier = < Meta | Shift | Alt | Ctrl >
 
-let Action = < LaunchTerminal | TerminateWindow >
+let Action = < LaunchTerminal | TerminateWindow | Shell : Text >
 
 let Configuration =
     -- Simula can handle up to 5 default starting apps (parsed as shell commands).
@@ -26,6 +26,7 @@ let Configuration =
   , _keyBindings             = [ { _keyModifiers = [ Modifier.Meta ], _key = "KEY_BACKSPACE", _keyAction = Action.TerminateWindow }
                               , { _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.LaunchTerminal }
                               , { _keyModifiers = [ Modifier.Meta, Modifier.Shift ], _key = "KEY_BACKSPACE", _keyAction = Action.TerminateWindow }
+                              , { _keyModifiers = [ Modifier.Meta ], _key = "KEY_K", _keyAction = Action.Shell "firefox -new-window" }
                               ]
 
     , _keyRemappings         = [ -- Simula allows you to remap keys (`KEY_*`). For example, remapping `KEY_HYPER_L` to `KEY_ESCAPE`:
