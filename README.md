@@ -118,8 +118,8 @@ topic branch. The phases which are done come first, and then the ones which are 
 
    - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
      the defaults when there is none, and has only the fields which have an effect: the key bindings, the working
-     directory of the programs which `Shell` runs, the layers which follow the head, the size of the view and what the
-     keys which hold do. The unions it uses (`Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and
+     directory of the programs which `Shell` runs, the layers which follow the head, the size of the view, what the
+     keys which hold do, and the passthrough. The unions it uses (`Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and
      `Layer`) are defined by Simula, so the file does not write them.
    - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `head-yaw`, `head-pitch`,
      `head-walk`).
@@ -201,6 +201,7 @@ one of them is not read. `_keyBindings` is the only field the file must have. Th
 | `_workingDirectory` | `Optional Text` | Where the programs which Simula starts begin. Without it, or with `None Text`, the home directory |
 | `_followView` | `{ _height : Double, _width : Double }` | The view which those surfaces are put in, in degrees from its center; the view of a headset is smaller than its field of view. `_height` is the angle to its top and its bottom, where a bar anchored to an edge is put. `_width` is the same to its left and its right; a layer surface anchored to both sides (which asks for a width of 0) is as wide as that view. Both are between 1 and 80. Without it, `{ _height = 15.0, _width = 25.0 }` (both fields must be given) |
 | `_holdBehavior` | `HoldBehavior` | What the keys of `Action.Hold` and `Action.MoveWindow` do: `HoldBehavior.WhileHeld` holds while the key is down, and `HoldBehavior.Toggle` holds from one press of the key to the next. Without it, `WhileHeld` |
+| `_passthrough` | `Bool` | Experimental. Shows the room through the cameras of the headset, behind the windows, if the OpenXR runtime takes the alpha blend mode (the background of the view of the headset is made see-through). Without it, `False`, which leaves the room black. The lines of the log which start with `[PASSTHROUGH]` say whether the runtime took it |
 | `_followLayers` | `List Layer` | The layers of the layer shell (`Layer.Background`, `Bottom`, `Top`, `Overlay`) whose surfaces follow the head. Without it, `Bottom`, `Top` and `Overlay` |
 
 The file may leave `_workingDirectory` out. To set it, add it to the record:

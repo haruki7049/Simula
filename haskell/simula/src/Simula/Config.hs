@@ -118,7 +118,10 @@ data Configuration = Configuration
     -- | What the keys which hold a button of the pointer, or a window, do: they hold
     -- while they are down, or one press holds and the next lets go. Not in the
     -- original.
-    _holdBehavior :: HoldBehavior
+    _holdBehavior :: HoldBehavior,
+    -- | Whether the room is seen through the cameras of the headset, behind the windows.
+    -- Off by default. Not in the original.
+    _passthrough :: Bool
   }
   deriving (Eq, Generic, Show)
 
@@ -159,7 +162,8 @@ defaultConfiguration =
       _workingDirectory = Nothing,
       _followLayers = [Bottom, Top, Overlay],
       _followView = FollowView {_height = 15, _width = 25},
-      _holdBehavior = WhileHeld
+      _holdBehavior = WhileHeld,
+      _passthrough = False
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -224,6 +228,10 @@ renderConfiguration configuration =
         "-- holds while the key is down, and HoldBehavior.Toggle holds from one press to the next. It",
         "-- is not in the original.",
         "--",
+        "-- _passthrough shows the room through the cameras of the headset, behind the windows, if the",
+        "-- OpenXR runtime can (alpha blend mode). It is False by default, which leaves the room black.",
+        "-- It is experimental, and not in the original.",
+        "--",
         "-- _followView is the view which those surfaces are put in, in degrees from the center of",
         "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
         "-- put at that angle above the center. Make it smaller to bring the bars nearer to the",
@@ -259,13 +267,13 @@ generateConfiguration directory = do
 --
 -- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@, @_followView@ or @_holdBehavior@ is taken to have those of
+-- @_followLayers@, @_followView@, @_holdBehavior@ or @_passthrough@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ " }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"

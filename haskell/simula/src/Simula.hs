@@ -10,7 +10,7 @@ module Simula
   )
 where
 
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (isJust)
 import Godot.Class (ClassSpec (..), Lifecycle (AtReady), Ref, extensionClass, getState, putState, virtual)
@@ -26,15 +26,18 @@ import Godot.Classes.N
     node3DSetRotation,
     nodeAddChild,
     nodeGetTree,
+    nodeGetViewport,
     nodeHasNode,
     nodeSetName,
   )
 import Godot.Classes.S (newSubViewport, sceneTreeQuit, subViewportSetSize, subViewportSetUpdateMode)
-import Godot.Classes.V (viewportSetUseXr)
+import Godot.Classes.V (viewportSetTransparentBackground, viewportSetUseXr)
 import Godot.Classes.X
   ( newXRCamera3D,
     newXROrigin3D,
+    xrInterfaceGetEnvironmentBlendMode,
     xrInterfaceInitialize,
+    xrInterfaceSetEnvironmentBlendMode,
     xrServerFindInterface,
     xrServerSingleton,
   )
@@ -42,6 +45,7 @@ import Godot.Core (GodotM, Obj, ObjectTag, Vector2i (..), Vector3 (..))
 import Godot.Enums.D (DisplayServerVSyncMode (..))
 import Godot.Enums.N (NodeInternalMode (..))
 import Godot.Enums.S (SubViewportUpdateMode (..))
+import Godot.Enums.X (XRInterfaceEnvironmentBlendMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
@@ -122,6 +126,9 @@ ready root = do
       then do
         (settings, notes) <- liftIO loadSettings
         mapM_ (say . ("[CONFIG] " ++)) notes
+        when (_passthrough (settingsConfiguration settings)) $ case rig of
+          Just eyes | launch == WithVR -> enablePassthrough eyes
+          _ -> say "[PASSTHROUGH] _passthrough is on, but no headset runs; it has no effect"
         let shortcuts = [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings (settingsConfiguration settings)]
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
@@ -188,6 +195,25 @@ initVR = do
           engineSetMaxFps engine 0
           pure True
         else pure False
+
+-- | Shows the room through the cameras of the headset, behind what is drawn, if the OpenXR
+-- runtime takes the alpha blend mode: the background of the viewport of the headset is
+-- see-through, so that the runtime blends it with the room. The log says how it went.
+enablePassthrough :: XRCamera3D -> GodotM ()
+enablePassthrough eyes = do
+  server <- xrServerSingleton
+  found <- xrServerFindInterface server "OpenXR"
+  case found of
+    Nothing -> say "[PASSTHROUGH] There is no OpenXR interface; the room stays black"
+    Just interface -> do
+      accepted <- xrInterfaceSetEnvironmentBlendMode interface XRInterfaceEnvironmentBlendModeAlphaBlend
+      mode <- xrInterfaceGetEnvironmentBlendMode interface
+      if accepted
+        then do
+          viewport <- nodeGetViewport eyes
+          forM_ viewport (`viewportSetTransparentBackground` True)
+          say ("[PASSTHROUGH] The alpha blend mode is set (the mode is " ++ show mode ++ "); the background is see-through")
+        else say ("[PASSTHROUGH] The runtime does not take the alpha blend mode (the mode stays " ++ show mode ++ "); the room stays black")
 
 -- | The viewport which renders to the headset, with the origin and the camera.
 buildHeadset :: Self -> GodotM XRCamera3D

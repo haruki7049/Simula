@@ -161,6 +161,20 @@ spec = do
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap _holdBehavior found `shouldBe` Right Toggle
+    it "takes a file without the passthrough to have it off" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _passthrough found `shouldBe` Right False
+    it "reads the passthrough" $ do
+      text <- sample
+      let named = withField "_passthrough = True" text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _passthrough found `shouldBe` Right True
+    it "does not take a passthrough which is not a Bool" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_passthrough = \"yes\"" text)
+      found `shouldSatisfy` either (const True) (const False)
     it "does not take a behavior which does not exist" $ do
       text <- sample
       found <- parseConfiguration "." (withField "_holdBehavior = HoldBehavior.Sticky" text)
