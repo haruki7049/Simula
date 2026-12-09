@@ -12,6 +12,7 @@ module Simula.Config
     Configuration (..),
     Layer (..),
     followsLayer,
+    FollowView (..),
     KeyboardShortcut (..),
     defaultConfiguration,
 
@@ -76,6 +77,19 @@ followsLayer followed layer = toLayer layer `elem` followed
     toLayer Wlr.Top = Top
     toLayer Wlr.Overlay = Overlay
 
+-- | The view which the layer surfaces that follow the head are put in, in degrees
+-- from its center. It depends on the headset: the view of the eyes is smaller than
+-- the field of view it has.
+data FollowView = FollowView
+  { -- | The angle from the center of the view to its top, and to its bottom, which a
+    -- layer surface anchored to an edge goes to
+    _height :: Double,
+    -- | The same, from the center of the view to its left side and to its right side,
+    -- which is as wide as a layer surface anchored to both sides is
+    _width :: Double
+  }
+  deriving (Eq, Generic, Show)
+
 -- | A key with the modifiers which are held with it, and what it does. The
 -- modifiers and the action are Dhall unions, so that a name which does not exist
 -- is an error of types; the name of the key is text, as there are too many keys
@@ -95,25 +109,22 @@ data Configuration = Configuration
     -- | The layers of the layer shell whose surfaces follow the head. Not in the
     -- original.
     _followLayers :: [Layer],
-    -- | The angle in degrees from the center of the view to its top, and to its
-    -- bottom, which a layer surface anchored to an edge goes to. It depends on the
-    -- headset: the view of the eyes is not as tall as the field of view it has. Not in
-    -- the original.
-    _followViewAngle :: Double,
-    -- | The same, from the center of the view to its left side and to its right side,
-    -- which is as wide as a layer surface anchored to both sides is. Not in the
-    -- original.
-    _followViewWidthAngle :: Double
+    -- | The view which those layers are put in. Not in the original.
+    _followView :: FollowView
   }
   deriving (Eq, Generic, Show)
 
 instance FromDhall Layer
+
+instance FromDhall FollowView
 
 instance FromDhall KeyboardShortcut
 
 instance FromDhall Configuration
 
 instance ToDhall Layer
+
+instance ToDhall FollowView
 
 instance ToDhall KeyboardShortcut
 
@@ -130,8 +141,7 @@ defaultConfiguration =
         ],
       _workingDirectory = Nothing,
       _followLayers = [Bottom, Top, Overlay],
-      _followViewAngle = 15,
-      _followViewWidthAngle = 25
+      _followView = FollowView {_height = 15, _width = 25}
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -193,15 +203,13 @@ renderConfiguration configuration =
         "-- their anchors say in the view: a bar at the top stays at the top. It is not in the",
         "-- original. The surfaces of the other layers are put in front of you once, like a window.",
         "--",
-        "-- _followViewAngle is the angle in degrees from the center of your view to its top and",
-        "-- to its bottom: a bar anchored to the top is put at that angle above the center. Make it",
-        "-- smaller to bring the bars nearer to the middle, if the headset hides the edges of the",
-        "-- view. It is between 1 and 80. It is not in the original.",
-        "--",
-        "-- _followViewWidthAngle is the same from the center of your view to its left and to its",
-        "-- right. A bar which is anchored to both sides, which asks for a width of 0, is as wide as",
-        "-- that view: make it smaller if the ends of such a bar are hard to see. It is between 1",
-        "-- and 80. It is not in the original."
+        "-- _followView is the view which those surfaces are put in, in degrees from the center of",
+        "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
+        "-- put at that angle above the center. Make it smaller to bring the bars nearer to the",
+        "-- middle, if the headset hides the edges of the view. _width is the same to its left and to",
+        "-- its right. A bar which is anchored to both sides, which asks for a width of 0, is as wide",
+        "-- as that view: make it smaller if the ends of such a bar are hard to see. Both are",
+        "-- between 1 and 80. It is not in the original."
       ]
 
 -- | Makes the configuration file in the directory, with the defaults, and the directory
@@ -226,12 +234,12 @@ generateConfiguration directory = do
 -- | The text of a configuration file with the fields which the file may leave out.
 -- The fields of the file take the place of these, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@, @_followViewAngle@ or @_followViewWidthAngle@ is taken to have those of
+-- @_followLayers@ or @_followView@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
-    [ Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followViewAngle = " ++ show (_followViewAngle defaultConfiguration) ++ ", _followViewWidthAngle = " ++ show (_followViewWidthAngle defaultConfiguration) ++ " }\n  // ("),
+    [ Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " } }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"

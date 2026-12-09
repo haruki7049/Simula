@@ -134,30 +134,30 @@ spec = do
     it "takes a file without the angle of the view to have the default" $ do
       text <- sample
       found <- parseConfiguration "." text
-      fmap _followViewAngle found `shouldBe` Right 15
+      fmap (_height . _followView) found `shouldBe` Right 15
     it "reads the angle of the view" $ do
       text <- sample
-      let named = withField ("_followViewAngle = 22.5") text
+      let named = withField ("_followView = { _height = 22.5, _width = 25.0 }") text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
-      fmap _followViewAngle found `shouldBe` Right 22.5
+      fmap (_height . _followView) found `shouldBe` Right 22.5
     it "takes a file without the angle of the width of the view to have the default" $ do
       text <- sample
       found <- parseConfiguration "." text
-      fmap _followViewWidthAngle found `shouldBe` Right 25
+      fmap (_width . _followView) found `shouldBe` Right 25
     it "reads the angle of the width of the view" $ do
       text <- sample
-      let named = withField ("_followViewWidthAngle = 20.0") text
+      let named = withField ("_followView = { _height = 15.0, _width = 20.0 }") text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
-      fmap _followViewWidthAngle found `shouldBe` Right 20
+      fmap (_width . _followView) found `shouldBe` Right 20
     it "reads a file which ends with a comment and no line break" $ do
       text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")
       fmap (length . _keyBindings) found `shouldBe` Right 4
     it "does not take a field of the wrong type" $ do
       text <- sample
-      found <- parseConfiguration "." (withField "_followViewAngle = \"wide\"" text)
+      found <- parseConfiguration "." (withField "_followView = { _height = \"wide\", _width = 25.0 }" text)
       found `shouldSatisfy` either (const True) (const False)
     it "does not take a file which is not Dhall" $
       parse "this is { not dhall" >>= (`shouldSatisfy` either (const True) (const False))
@@ -173,8 +173,8 @@ spec = do
       withTempDirectory $ \directory -> do
         text <- sample
         Text.writeFile (directory </> "angle.dhall") (Text.pack "22.5")
-        found <- parseConfiguration directory (withField "_followViewAngle = ./angle.dhall" text)
-        fmap _followViewAngle found `shouldBe` Right 22.5
+        found <- parseConfiguration directory (withField "_followView = { _height = ./angle.dhall, _width = 25.0 }" text)
+        fmap (_height . _followView) found `shouldBe` Right 22.5
 
   describe "followsLayer" $ do
     it "follows the layers which are named" $

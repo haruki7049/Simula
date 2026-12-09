@@ -58,7 +58,7 @@ Each phase is developed on its own topic branch.
      screen in the room to put them at the edge of, so a layer surface is shown like a window, as large as the client
      asks for (a direction it asks 0 for is as large as the output, 1920x1080). The surfaces of the layers which
      `_followLayers` of the configuration names (`Bottom`, `Top` and `Overlay` by default) follow the head, a little behind
-     it, like the visor of a helmet, and go where their anchors say in a view which is `_followViewWidthAngle` wide and `_followViewAngle` high (a surface anchored to both sides, which asks for a width of 0, is as wide as the view): a bar anchored to the
+     it, like the visor of a helmet, and go where their anchors say in a view which is `_followView._width` wide and `_followView._height` high (a surface anchored to both sides, which asks for a width of 0, is as wide as the view): a bar anchored to the
      top is at the top of the view, one anchored to the bottom at the bottom. The surfaces of the other layers are put in
      front of the player once, like a window. The margins and the exclusive
      zones have no effect. A layer surface which wants the keyboard gets the focus, which goes back to the window which
@@ -131,8 +131,7 @@ one of them is not read. `_keyBindings` is the only field the file must have. Th
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `_workingDirectory` | `Optional Text` | Where the programs which Simula starts begin. Without it, or with `None Text`, the home directory |
-| `_followViewAngle` | `Double` | The angle in degrees from the center of the view to its top and its bottom, where a bar anchored to an edge is put; the view of a headset is smaller than its field of view. Without it, 15 (between 1 and 80) |
-| `_followViewWidthAngle` | `Double` | The same, from the center of the view to its left and its right; a layer surface anchored to both sides (which asks for a width of 0) is as wide as that view. Without it, 25 (between 1 and 80) |
+| `_followView` | `{ _height : Double, _width : Double }` | The view which those surfaces are put in, in degrees from its center; the view of a headset is smaller than its field of view. `_height` is the angle to its top and its bottom, where a bar anchored to an edge is put. `_width` is the same to its left and its right; a layer surface anchored to both sides (which asks for a width of 0) is as wide as that view. Both are between 1 and 80. Without it, `{ _height = 15.0, _width = 25.0 }` (both fields must be given) |
 | `_followLayers` | `List Layer` | The layers of the layer shell (`Layer.Background`, `Bottom`, `Top`, `Overlay`) whose surfaces follow the head. Without it, `Bottom`, `Top` and `Overlay` |
 
 The file may leave `_workingDirectory` out. To set it, add it to the record:

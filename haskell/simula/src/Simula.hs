@@ -46,7 +46,7 @@ import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
 import Simula.DebugHead (Motion, parseMotion, poseAt)
-import Simula.Config (Configuration (..), KeyboardShortcut (..), Settings (..), followsLayer, loadSettings)
+import Simula.Config (Configuration (..), FollowView (..), KeyboardShortcut (..), Settings (..), followsLayer, loadSettings)
 import Simula.Keybinding (bindingsFrom)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
 import Simula.Wayland (Server, processServer, serverInput, startServer, stopServer)
@@ -122,7 +122,8 @@ ready root = do
         let shortcuts = [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings (settingsConfiguration settings)]
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_followViewAngle (settingsConfiguration settings))) (realToFrac (_followViewWidthAngle (settingsConfiguration settings)))
+        let view = _followView (settingsConfiguration settings)
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view))
       else pure Nothing
   debug <- liftIO (lookupEnv "SIMULA_DEBUG_HEAD")
   motion <- case debug of
