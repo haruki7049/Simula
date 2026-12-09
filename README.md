@@ -136,7 +136,7 @@ In the order they are to be made.
    - [x] Clicks and scrolling as actions of `_keyBindings`: the left, the middle and the right button, and the wheel.
      `Hold` holds a button down, while its key is down or from one press to the next (`_holdBehavior`).
    - [x] Moving and scaling the windows as actions of `_keyBindings`, in place of the gestures of the mouse.
-   - [ ] Verify by hand on a headset that the pointer, the clicks and the moving and scaling of the windows work.
+   - [x] Verify by hand on a headset that the pointer, the clicks and the moving and scaling of the windows work.
 
 1. **Clipboard**
 
