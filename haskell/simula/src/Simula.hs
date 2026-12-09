@@ -22,6 +22,8 @@ import Godot.Classes.E (engineSetMaxFps, engineSingleton)
 import Godot.Classes.N
   ( node3DGetGlobalTransform,
     node3DSetGlobalTransform,
+    node3DSetPosition,
+    node3DSetRotation,
     nodeAddChild,
     nodeGetTree,
     nodeHasNode,
@@ -36,13 +38,14 @@ import Godot.Classes.X
     xrServerFindInterface,
     xrServerSingleton,
   )
-import Godot.Core (GodotM, Obj, ObjectTag, Vector2i (..))
+import Godot.Core (GodotM, Obj, ObjectTag, Vector2i (..), Vector3 (..))
 import Godot.Enums.D (DisplayServerVSyncMode (..))
 import Godot.Enums.N (NodeInternalMode (..))
 import Godot.Enums.S (SubViewportUpdateMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
+import Simula.DebugHead (Motion, parseMotion, poseAt)
 import Simula.Config (Configuration (..), KeyboardShortcut (..), Settings (..), followsLayer, loadSettings)
 import Simula.Keybinding (bindingsFrom)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
@@ -57,7 +60,12 @@ data Rig = Rig
     headset :: Maybe XRCamera3D,
     -- | The Wayland compositor, until the node leaves the tree. Absent when there is
     -- no Vulkan renderer to show the windows with, as in a run without a window.
-    compositor :: Maybe Server
+    compositor :: Maybe Server,
+    -- | How the camera of the desktop moves by itself, for debugging; only without
+    -- a headset
+    debugMotion :: Maybe Motion,
+    -- | Seconds since the node was ready
+    elapsed :: Double
   }
 
 type Self = Obj (ObjectTag (NodeTag (Node3DTag ())))
@@ -116,7 +124,15 @@ ready root = do
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings)))
       else pure Nothing
-  let built = Rig camera rig server
+  debug <- liftIO (lookupEnv "SIMULA_DEBUG_HEAD")
+  motion <- case debug of
+    Nothing -> pure Nothing
+    Just name -> case parseMotion name of
+      Just found
+        | isJust rig -> say "[DEBUG] SIMULA_DEBUG_HEAD is ignored while a headset runs" >> pure Nothing
+        | otherwise -> say ("[DEBUG] The head moves by itself: " ++ name) >> pure (Just found)
+      Nothing -> say ("[DEBUG] SIMULA_DEBUG_HEAD is " ++ show name ++ "; it is yaw, pitch or walk") >> pure Nothing
+  let built = Rig camera rig server motion 0
   case launch of
     Smoke -> smoke built root
     _ -> pure built
@@ -128,6 +144,13 @@ process ref delta = do
   forM_ (headset rig) $ \eyes -> do
     transform <- node3DGetGlobalTransform eyes
     node3DSetGlobalTransform (pancake rig) transform
+  -- A head which moves by itself, to watch what follows it without a headset
+  forM_ (debugMotion rig) $ \motion -> do
+    let seconds = elapsed rig + delta
+        (Vector3 x y z, yaw, pitch) = poseAt motion seconds
+    node3DSetPosition (pancake rig) (Vector3 x y z)
+    node3DSetRotation (pancake rig) (Vector3 pitch yaw 0)
+    putState ref rig {elapsed = seconds}
   forM_ (compositor rig) (processServer delta)
 
 -- | Hands the mouse and the keyboard to the compositor.
