@@ -56,10 +56,11 @@ Each phase is developed on its own topic branch.
      drawn in front of it all the same, and a popup is not moved to keep it inside of the screen.
    - [x] The layer shell (`wlr-layer-shell`), which launchers such as `fuzzel`, bars and notifications need. There is no
      screen in the room to put them at the edge of, so a layer surface is shown like a window, as large as the client
-     asks for (a direction it asks 0 for is as large as the output, 1920x1080). The surfaces of the `top` and `overlay`
-     layers follow the head, a little behind it, like the visor of a helmet, and go where their anchors say in a view as
-     large as the output: a bar anchored to the top is at the top of the view, one anchored to the bottom at the bottom.
-     The surfaces of the other two layers are put in front of the player once, like a window. The margins and the exclusive
+     asks for (a direction it asks 0 for is as large as the output, 1920x1080). The surfaces of the layers which
+     `_followLayers` of the configuration names (`Bottom`, `Top` and `Overlay` by default) follow the head, a little behind
+     it, like the visor of a helmet, and go where their anchors say in a view as large as the output: a bar anchored to the
+     top is at the top of the view, one anchored to the bottom at the bottom. The surfaces of the other layers are put in
+     front of the player once, like a window. The margins and the exclusive
      zones have no effect. A layer surface which wants the keyboard gets the focus, which goes back to the window which
      had it before when the surface goes (the binding of `TerminateWindow` closes it).
    - Not in this phase: `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
@@ -127,6 +128,7 @@ instead of the two texts of the original. And one field is new:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `_workingDirectory` | `Optional Text` | Where the programs which Simula starts begin. Without it, or with `None Text`, the home directory |
+| `_followLayers` | `List Layer` | The layers of the layer shell (`Layer.Background`, `Bottom`, `Top`, `Overlay`) whose surfaces follow the head. Without it, `Bottom`, `Top` and `Overlay` |
 
 The file may leave `_workingDirectory` out. To set it, add it to the record:
 
@@ -140,7 +142,7 @@ are told of in the log, and the home directory is used. A file which cannot be r
 defaults are used in the place of the file: Simula starts anyway. What the configuration comes to is in the lines of the log which start with
 `[CONFIG]`.
 
-Every field is read and checked, but only `_workingDirectory` and `_keyBindings` have an effect so far. Of
+Every field is read and checked, but only `_workingDirectory`, `_keyBindings` and `_followLayers` have an effect so far. Of
 `_keyBindings`, the actions `TerminateWindow` and `Shell` are done, and they are the only ones which can be
 named; a key which does not exist is told of in the log. An action or a modifier
 which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its

@@ -7,12 +7,14 @@
 -- @_workingDirectory@, which says where the programs which Simula starts begin. The
 -- file may leave it out; it is then taken to be @None Text@.
 --
--- Every field of the schema is read and checked, but only @_workingDirectory@ and
--- @_keyBindings@ have an effect for now: the rest is for features which are not
+-- Every field of the schema is read and checked, but only @_workingDirectory@,
+-- @_keyBindings@ and @_followLayers@ have an effect for now: the rest is for features which are not
 -- made yet.
 module Simula.Config
   ( -- * The schema
     Configuration (..),
+    Layer (..),
+    followsLayer,
     StartingApps (..),
     KeyboardShortcut (..),
     KeyboardRemapping (..),
@@ -46,6 +48,7 @@ where
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, SomeException, displayException, onException, try)
 import Data.Char (isAlpha)
+import Data.List (intercalate)
 import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -54,6 +57,7 @@ import Dhall (Encoder, FromDhall, InputSettings, ToDhall, auto, declared, defaul
 import Dhall.Core qualified
 import GHC.Generics (Generic)
 import Simula.Keybinding (Action (..), Modifier (..))
+import Wlroots.LayerShell qualified as Wlr
 import Lens.Family (set)
 import Numeric.Natural (Natural)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getHomeDirectory, removeFile, renameFile)
@@ -62,6 +66,21 @@ import System.FilePath (isAbsolute, takeDirectory, (</>))
 import System.IO (hClose, hSetEncoding, openTempFile, utf8)
 
 -- The schema ------------------------------------------------------------------
+
+-- | A layer of the layer shell, from the farthest to the nearest. In the
+-- configuration it is a Dhall union, so that a name which does not exist is an error
+-- of types.
+data Layer = Background | Bottom | Top | Overlay
+  deriving (Eq, Show, Generic)
+
+-- | Whether a surface in the layer follows the head, given the layers which do.
+followsLayer :: [Layer] -> Wlr.Layer -> Bool
+followsLayer followed layer = toLayer layer `elem` followed
+  where
+    toLayer Wlr.Background = Background
+    toLayer Wlr.Bottom = Bottom
+    toLayer Wlr.Top = Top
+    toLayer Wlr.Overlay = Overlay
 
 -- | Where the starting apps go. Each is a shell command, or a special command.
 data StartingApps = StartingApps
@@ -102,9 +121,14 @@ data Configuration = Configuration
     _environmentDefault :: String,
     _scenes :: [String],
     -- | Where the programs which Simula starts begin. Not in the original.
-    _workingDirectory :: Maybe String
+    _workingDirectory :: Maybe String,
+    -- | The layers of the layer shell whose surfaces follow the head. Not in the
+    -- original.
+    _followLayers :: [Layer]
   }
   deriving (Eq, Generic, Show)
+
+instance FromDhall Layer
 
 instance FromDhall StartingApps
 
@@ -113,6 +137,8 @@ instance FromDhall KeyboardShortcut
 instance FromDhall KeyboardRemapping
 
 instance FromDhall Configuration
+
+instance ToDhall Layer
 
 instance ToDhall StartingApps
 
@@ -140,7 +166,8 @@ defaultConfiguration =
       _keyRemappings = [],
       _environmentDefault = "AllSkyFree_Sky_EpicBlueSunset_Equirect.png",
       _scenes = [],
-      _workingDirectory = Nothing
+      _workingDirectory = Nothing,
+      _followLayers = [Bottom, Top, Overlay]
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -171,11 +198,12 @@ renderConfiguration configuration =
     -- and not the whole union with its name after it.
     named :: (Encoder a) -> String -> Text -> Text
     named encoder name = Text.replace (Dhall.Core.pretty (declared encoder)) (Text.pack name)
-    body = named (inject :: Encoder Action) "Action" (named (inject :: Encoder Modifier) "Modifier" (Dhall.Core.pretty (embed inject configuration)))
+    body = named (inject :: Encoder Layer) "Layer" (named (inject :: Encoder Action) "Action" (named (inject :: Encoder Modifier) "Modifier" (Dhall.Core.pretty (embed inject configuration))))
     typeDefinitions =
       Text.unlines
         [ Text.pack "let Modifier = " <> Dhall.Core.pretty (declared (inject :: Encoder Modifier)),
           Text.pack "let Action = " <> Dhall.Core.pretty (declared (inject :: Encoder Action)),
+          Text.pack "let Layer = " <> Dhall.Core.pretty (declared (inject :: Encoder Layer)),
           Text.pack "in"
         ]
     header =
@@ -184,7 +212,7 @@ renderConfiguration configuration =
         "--",
         "-- The fields are those of the original Simula (https://github.com/SimulaVR/Simula), but a key",
         "-- binding is made differently (see below). Every field is read and checked, but only",
-        "-- _workingDirectory and _keyBindings have an effect so far.",
+        "-- _workingDirectory, _keyBindings and _followLayers have an effect so far.",
         "--",
         "-- A key binding is the modifiers which are held, the name of the key and an action. The",
         "-- modifiers and the actions are the alternatives of the unions Modifier and Action below,",
@@ -194,7 +222,12 @@ renderConfiguration configuration =
         "--",
         "-- _workingDirectory is where the programs which Simula starts begin. It is not in the",
         "-- original. `None Text` is the home directory; `Some \"~/work\"` is a directory in it. A path",
-        "-- is absolute, or starts with ~ for the home directory."
+        "-- is absolute, or starts with ~ for the home directory.",
+        "--",
+        "-- _followLayers are the layers of the layer shell (Background, Bottom, Top, Overlay) whose",
+        "-- surfaces follow the head, like the visor of a helmet, a little behind it, and go where",
+        "-- their anchors say in the view: a bar at the top stays at the top. It is not in the",
+        "-- original. The surfaces of the other layers are put in front of you once, like a window."
       ]
 
 -- | Makes the configuration file in the directory, with the defaults, and the directory
@@ -218,15 +251,22 @@ generateConfiguration directory = do
 
 -- | The text of a configuration file with the fields which the file may leave out.
 -- The fields of the file take the place of these, so a file which has no
--- @_workingDirectory@ is taken to have @None Text@.
+-- @_workingDirectory@ is taken to have @None Text@, and one which has no
+-- @_followLayers@ is taken to have the layers of 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
-    [ Text.pack "{ _workingDirectory = None Text }\n  // (",
+    [ Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"
     ]
+
+-- | The default of @_followLayers@, as Dhall.
+followLayersText :: String
+followLayersText = "[" ++ intercalate ", " [union ++ "." ++ show layer | layer <- _followLayers defaultConfiguration] ++ "]"
+  where
+    union = Text.unpack (Dhall.Core.pretty (declared (inject :: Encoder Layer)))
 
 -- | The text without the codes which color it in a terminal. Dhall puts them into
 -- its messages, which are read in a log, not on a terminal.

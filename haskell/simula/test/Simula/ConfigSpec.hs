@@ -6,6 +6,7 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Simula.Config
 import Simula.Keybinding (Action (..), Modifier (..))
+import Wlroots.LayerShell qualified as Wlr
 import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.IO.Unsafe (unsafePerformIO)
@@ -110,6 +111,26 @@ spec = do
       withDirectory `shouldNotBe` text
       found <- parseConfiguration "." withDirectory
       fmap _workingDirectory found `shouldBe` Right (Just "/srv/work")
+    it "takes a file without the layers which follow the head to have the defaults" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _followLayers found `shouldBe` Right [Bottom, Top, Overlay]
+    it "reads the layers which follow the head" $ do
+      text <- sample
+      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followLayers = [ < Background | Bottom | Top | Overlay >.Top ]") text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _followLayers found `shouldBe` Right [Top]
+    it "reads no layers, so that nothing follows the head" $ do
+      text <- sample
+      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followLayers = [] : List < Background | Bottom | Top | Overlay >") text
+      found <- parseConfiguration "." named
+      fmap _followLayers found `shouldBe` Right []
+    it "does not take a layer which does not exist" $ do
+      text <- sample
+      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]") text
+      found <- parseConfiguration "." named
+      found `shouldSatisfy` either (const True) (const False)
     it "reads a file which ends with a comment and no line break" $ do
       text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")
@@ -131,6 +152,12 @@ spec = do
         let imported = Text.replace (Text.pack "_backend = \"OpenXR\"") (Text.pack "_backend = ./backend.dhall") text
         found <- parseConfiguration directory imported
         fmap _backend found `shouldBe` Right "OpenXR"
+
+  describe "followsLayer" $ do
+    it "follows the layers which are named" $
+      map (followsLayer [Bottom, Top]) [Wlr.Background, Wlr.Bottom, Wlr.Top, Wlr.Overlay] `shouldBe` [False, True, True, False]
+    it "follows nothing when no layer is named" $
+      map (followsLayer []) [Wlr.Background, Wlr.Bottom, Wlr.Top, Wlr.Overlay] `shouldBe` replicate 4 False
 
   describe "withoutColors" $ do
     it "takes out the codes of colors" $
@@ -160,10 +187,12 @@ spec = do
       let text = Text.unpack (renderConfiguration defaultConfiguration)
       text `shouldSatisfy` isIn "let Action = < TerminateWindow | Shell : Text >"
       text `shouldSatisfy` isIn "Action.TerminateWindow"
+      text `shouldSatisfy` isIn "let Layer = < Background | Bottom | Top | Overlay >"
+      text `shouldSatisfy` isIn "Layer.Bottom"
 
   describe "withDefaults" $
     it "puts the fields which a file may leave out before the file" $
-      withDefaults (Text.pack "{ a = 1 }") `shouldSatisfy` Text.isPrefixOf (Text.pack "{ _workingDirectory = None Text }")
+      withDefaults (Text.pack "{ a = 1 }") `shouldSatisfy` Text.isPrefixOf (Text.pack "{ _workingDirectory = None Text, _followLayers = ")
 
   describe "loadSettingsFrom" $ do
     it "makes the file with the defaults when there is none, and uses it" $

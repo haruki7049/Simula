@@ -229,6 +229,8 @@ data Server = Server
     workingDirectory :: FilePath,
     -- | What the keys of the compositor do while the mouse is captured
     bindings :: [Binding],
+    -- | Whether the surfaces of a layer of the layer shell follow the head
+    followsLayer :: Layer -> Bool,
     state :: IORef State
   }
 
@@ -341,17 +343,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -385,7 +387,7 @@ start object cameraNode capture directory keyBindings presenterValue = do
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
   stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture initialKeyState)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -611,7 +613,7 @@ onMap w identifier = withWindow w identifier $ \window -> do
         node3DSetVisible node False
         nodeAddChild (shownNode under) node False NodeInternalModeDisabled
       Nothing -> do
-        follows <- followsHead window
+        follows <- followsHead w window
         if follows
           then do
             -- Straight ahead, where it is kept by 'followHeads'
@@ -621,6 +623,14 @@ onMap w identifier = withWindow w identifier $ \window -> do
             nodeAddChild (parent w) node False NodeInternalModeDisabled
           else placeInFront w node
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
+    -- Which layer a layer surface is in decides whether it follows the head
+    case windowKind window of
+      KindLayer layer -> do
+        name <- layerSurfaceNamespace layer
+        inLayer <- layerSurfaceLayer layer
+        edges <- layerSurfaceAnchors layer
+        say ("[WAYLAND] Window " ++ show identifier ++ " is a surface of " ++ fromMaybe "(no name)" name ++ " in the " ++ show inLayer ++ " layer, anchored to " ++ show edges)
+      _ -> pure ()
     -- A popup or a subsurface does not take the keyboard from its window, and a
     -- layer surface only if it wants it
     when (isNothing below) $ do
@@ -659,7 +669,7 @@ headTarget w = do
 followHeads :: Double -> Server -> GodotM ()
 followHeads delta w = do
   ws <- windows <$> readState w
-  following <- filterM followsHead ws
+  following <- filterM (followsHead w) ws
   unless (null following) $ do
     (Vector3 tx ty tz, targetYaw) <- headTarget w
     let step = approach followRate (realToFrac delta)
@@ -686,11 +696,11 @@ followHeads delta w = do
           modifyWindow w (windowId window) (\x -> x {windowSettled = True})
 
 -- | Whether a window follows the head of the player, like the visor of a helmet,
--- though a little behind it: the layer surfaces of the top and the overlay layers do, and the rest stays
--- where it was put.
-followsHead :: Window -> GodotM Bool
-followsHead window = case windowKind window of
-  KindLayer layer -> (`elem` [Top, Overlay]) <$> layerSurfaceLayer layer
+-- though a little behind it: the layer surfaces of the layers which the
+-- configuration names do, and the rest stays where it was put.
+followsHead :: Server -> Window -> GodotM Bool
+followsHead w window = case windowKind window of
+  KindLayer layer -> followsLayer w <$> layerSurfaceLayer layer
   _ -> pure False
 
 -- | Puts a popup or a subsurface where its client says it is, on the quad of the
