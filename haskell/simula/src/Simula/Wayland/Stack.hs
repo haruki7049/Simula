@@ -15,10 +15,6 @@ module Simula.Wayland.Stack
     rootOf,
     layerOf,
     uvScale,
-    Hotkey (..),
-    hotkeyOf,
-    KeyRoute (..),
-    keyRoute,
     ButtonEvent (..),
     buttonEvent,
     CopyReport (..),
@@ -34,7 +30,6 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (chr)
 import Data.Maybe (isNothing)
 import Data.Word (Word32)
-import Godot.Enums.K (Key (..))
 import Godot.Enums.M (MouseButton (..))
 import Simula.Wayland.Keymap (evdevButton)
 import Wlroots.Buffer (Dmabuf (..), Plane (..))
@@ -155,43 +150,6 @@ uvScale :: Int -> Int -> Float
 uvScale width allocated = fromIntegral width / fromIntegral (max 1 allocated)
 
 -- The keys and the buttons ---------------------------------------------------------
-
--- | What the keys of the compositor itself do.
-data Hotkey
-  = StartTerminal
-  | CloseFocused
-  | ToggleCapture
-  deriving (Eq, Show)
-
-hotkeyOf :: Key -> Maybe Hotkey
-hotkeyOf code = case code of
-  KeyF1 -> Just StartTerminal
-  KeyF2 -> Just CloseFocused
-  KeyF3 -> Just ToggleCapture
-  _ -> Nothing
-
--- | What becomes of a key of the engine.
-data KeyRoute
-  = -- | The compositor does what the key says
-    RunHotkey Hotkey
-  | -- | A key of the compositor, but not a press: no one is to hear of it
-    SwallowHotkey
-  | -- | The focused client hears of it
-    ToClient
-  | -- | A repeat of a key of a client: the client repeats keys by itself
-    Ignore
-  deriving (Eq, Show)
-
--- | Where a key goes, given the key, whether it was pressed and whether it is a
--- repeat.
-keyRoute :: Key -> Bool -> Bool -> KeyRoute
-keyRoute code pressed echo = case hotkeyOf code of
-  Just hotkey
-    | pressed && not echo -> RunHotkey hotkey
-    | otherwise -> SwallowHotkey
-  Nothing
-    | echo -> Ignore
-    | otherwise -> ToClient
 
 -- | What a button of the mouse does to the window which has the pointer.
 data ButtonEvent

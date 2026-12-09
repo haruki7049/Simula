@@ -43,7 +43,8 @@ import Godot.Enums.S (SubViewportUpdateMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
-import Simula.Config (Settings (..), loadSettings)
+import Simula.Config (Configuration (..), KeyboardShortcut (..), Settings (..), loadSettings)
+import Simula.Keybinding (bindingsFrom)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
 import Simula.Wayland (Server, processServer, serverInput, startServer, stopServer)
 import System.Environment (lookupEnv)
@@ -110,7 +111,10 @@ ready root = do
       then do
         (settings, notes) <- liftIO loadSettings
         mapM_ (say . ("[CONFIG] " ++)) notes
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings)
+        let shortcuts = [(_keyCombination k, _keyAction k) | k <- _keyBindings (settingsConfiguration settings)]
+            (keyBindings, keyNotes) = bindingsFrom shortcuts
+        mapM_ (say . ("[CONFIG] " ++)) keyNotes
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings
       else pure Nothing
   let built = Rig camera rig server
   case launch of

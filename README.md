@@ -58,17 +58,23 @@ Each phase is developed on its own topic branch.
      screen in the room to put them at the edge of, so a layer surface is shown like a window, in front of the player,
      as large as the client asks for (a direction it asks 0 for is as large as the output, 1920x1080). The four layers
      are alike, and the anchors, margins and exclusive zones have no effect. A layer surface which wants the keyboard
-     gets the focus, which goes back to the window which had it before when the surface goes (F2 closes it).
+     gets the focus, which goes back to the window which had it before when the surface goes (the binding of `terminateWindow` closes it).
    - Not in this phase: `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
-   Keys of the compositor, on the physical keyboard of the PC; no client hears of them:
+   Keys of the compositor, on the physical keyboard of the PC; no client hears of them. The bindings are those of
+   `_keyBindings` of the configuration, which are the ones of the original by default, and they work only while the mouse
+   is captured, so that the keys of a window of the desktop are left alone. Only these actions are done so far; the
+   other actions of a binding do nothing yet:
 
-   | Key | Does |
-   | --- | --- |
-   | `F1` | Starts a terminal on the compositor (`SIMULA_TERMINAL`, `foot` if it is not set) |
-   | `F2` | Asks the client of the window with the focus to close it |
-   | `F3` | Captures the mouse, or gives it back (captured by default while the headset is worn) |
+   | Action | Key by default | Does |
+   | --- | --- | --- |
+   | `launchTerminal` | `Super` + `/` | Starts a terminal on the compositor (`SIMULA_TERMINAL`, `foot` if it is not set) |
+   | `terminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
+
+   The key which captures the mouse, or gives it back, is the same for everyone and is not in the configuration: `Super` +
+   `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).
+   The modifier keys themselves still go to the focused client, and a binding must have exactly the modifiers it names.
 
    A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DMABUF=copy`
    makes every DMA-BUF be copied through the CPU, to find out whether the import of the GPU is at fault.
@@ -77,9 +83,9 @@ Each phase is developed on its own topic branch.
 
    - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
      the defaults when there is none, and has the schema of the original with one more field, `_workingDirectory`, which
-     is the directory the terminal of `F1` begins in.
+     is the directory the terminal begins in.
    - [ ] The other fields of the configuration, which are read and checked but have no effect yet: the starting apps,
-     the key bindings and remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
+     the key bindings of the actions other than the two above, the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
      the environments.
    - [ ] The launcher, moving and scaling the windows, workspaces, X11 clients (`xwayland-satellite`), the view of the
      webcam of the headset, screenshots and recording, and the rest of the original features. The scope is decided
@@ -128,5 +134,6 @@ are told of in the log, and the home directory is used. A file which cannot be r
 defaults are used in the place of the file: Simula starts anyway. What the configuration comes to is in the lines of the log which start with
 `[CONFIG]`.
 
-Every field is read and checked, but only `_workingDirectory` has an effect so far (it is the directory of the terminal
-which `F1` starts); the rest is for features which are not made yet.
+Every field is read and checked, but only `_workingDirectory` and `_keyBindings` have an effect so far. Of
+`_keyBindings`, the actions `launchTerminal` and `terminateWindow` are done, and a binding for another action is left
+out without a word (a command of the shell is not run yet); a key which does not exist is told of in the log. The rest of the fields is for features which are not made yet.

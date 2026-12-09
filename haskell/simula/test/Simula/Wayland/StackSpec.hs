@@ -93,24 +93,6 @@ spec = do
     it "does not divide by zero" $
       uvScale 10 0 `shouldBe` 10
 
-  describe "hotkeyOf" $ do
-    it "knows the keys of the compositor" $
-      map hotkeyOf [KeyF1, KeyF2, KeyF3] `shouldBe` [Just StartTerminal, Just CloseFocused, Just ToggleCapture]
-    it "leaves the other keys to the clients" $
-      map hotkeyOf [KeyA, KeyN, KeyDelete, KeyEscape, KeyF4] `shouldBe` replicate 5 Nothing
-
-  describe "keyRoute" $ do
-    it "runs a key of the compositor when it is pressed" $
-      keyRoute KeyF1 True False `shouldBe` RunHotkey StartTerminal
-    it "swallows the release and the repeat of a key of the compositor" $ do
-      keyRoute KeyF1 False False `shouldBe` SwallowHotkey
-      keyRoute KeyF1 True True `shouldBe` SwallowHotkey
-    it "gives the other keys to the client, pressed or released" $ do
-      keyRoute KeyN True False `shouldBe` ToClient
-      keyRoute KeyN False False `shouldBe` ToClient
-    it "does not repeat the keys of a client, as the client repeats them" $
-      keyRoute KeyN True True `shouldBe` Ignore
-
   describe "buttonEvent" $ do
     it "presses and releases the buttons of the pointer" $ do
       buttonEvent MouseButtonLeft True `shouldBe` Just (PressButton 0x110 True)

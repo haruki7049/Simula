@@ -93,6 +93,7 @@ import Godot.Enums.R (RenderingDeviceDriverResource (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
+import Simula.Keybinding (Action (..), Binding, KeyRoute (..), KeyState, initialKeyState, routeKey)
 import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Present
 import Simula.Wayland.Stack
@@ -198,7 +199,9 @@ data State = State
     cursor :: (Float, Float),
     -- | Whether the mouse is captured, so that it can be used with the window of the
     -- game out of sight
-    captured :: Bool
+    captured :: Bool,
+    -- | The modifiers which are held, and the keys of the compositor which are down
+    keyState :: KeyState
   }
 
 -- | The compositor of one node.
@@ -222,6 +225,8 @@ data Server = Server
     socketName :: Maybe String,
     -- | The directory which the programs which are started begin in
     workingDirectory :: FilePath,
+    -- | What the keys of the compositor do while the mouse is captured
+    bindings :: [Binding],
     state :: IORef State
   }
 
@@ -334,17 +339,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> GodotM (Maybe Server)
-startServer object cameraNode capture directory = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> Presenter -> GodotM Server
-start object cameraNode capture directory presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -377,8 +382,8 @@ start object cameraNode capture directory presenterValue = do
   ball <- newMarker
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
-  stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory stateRef
+  stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture initialKeyState)
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -386,7 +391,7 @@ start object cameraNode capture directory presenterValue = do
   modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener})
   setMouseMode capture
   say $ case socket of
-    Just name -> "[WAYLAND] Listening on " ++ name ++ ". F1 starts a terminal; or run a client with WAYLAND_DISPLAY=" ++ name
+    Just name -> "[WAYLAND] Listening on " ++ name ++ ". Run a client with WAYLAND_DISPLAY=" ++ name
     Nothing -> "[WAYLAND] Could not open a Wayland socket (is XDG_RUNTIME_DIR set?)"
   pure created
 
@@ -1013,9 +1018,12 @@ serverInput event w = do
       code <- inputEventKeyGetPhysicalKeycode key
       pressed <- inputEventIsPressed key
       echo <- inputEventIsEcho key
-      case keyRoute code pressed echo of
-        RunHotkey hotkey -> runHotkey hotkey w >> pure True
-        SwallowHotkey -> pure True
+      current <- readState w
+      let (route, keyState') = routeKey (bindings w) (captured current) code pressed echo (keyState current)
+      modifyState w (\s -> s {keyState = keyState'})
+      case route of
+        RunAction action -> runAction action w >> pure True
+        Swallow -> pure True
         Ignore -> pure True
         ToClient -> keyPressed w time code pressed >> pure True
     _ -> pure False
@@ -1024,10 +1032,10 @@ serverInput event w = do
   pure consumed
 
 -- | Does what a key of the compositor itself says. No client hears of these keys.
-runHotkey :: Hotkey -> Server -> GodotM ()
-runHotkey hotkey = case hotkey of
-  StartTerminal -> launchTerminal
-  CloseFocused -> closeFocused
+runAction :: Action -> Server -> GodotM ()
+runAction action = case action of
+  LaunchTerminal -> launchTerminal
+  TerminateWindow -> closeFocused
   ToggleCapture -> toggleCapture
 
 -- | The pointer has moved to the position, in the coordinates of the game window.

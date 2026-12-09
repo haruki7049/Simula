@@ -1,6 +1,7 @@
 -- | Turns the keys of Godot into the key codes of Linux, which Wayland uses.
 module Simula.Wayland.Keymap
   ( evdevKey,
+    mappedKeys,
     evdevButton,
   )
 where
@@ -14,6 +15,10 @@ import Godot.Enums.M (MouseButton (..))
 -- of Godot.
 evdevKey :: Key -> Maybe Word32
 evdevKey key = Map.lookup key keys
+
+-- | The keys which have a Linux code: the keys which a client can be given.
+mappedKeys :: [Key]
+mappedKeys = Map.keys keys
 
 keys :: Map.Map Key Word32
 keys =

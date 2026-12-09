@@ -28,6 +28,7 @@ library
   exposed-modules:
     Simula
     Simula.Config
+    Simula.Keybinding
     Simula.Launch
     Simula.Wayland
     Simula.Wayland.Damage
@@ -64,6 +65,7 @@ test-suite simula-test
   main-is:            Spec.hs
   other-modules:
     Simula.ConfigSpec
+    Simula.KeybindingSpec
     Simula.LaunchSpec
     Simula.Wayland.DamageSpec
     Simula.Wayland.GraveyardSpec
@@ -74,6 +76,7 @@ test-suite simula-test
   build-tool-depends: hspec-discover:hspec-discover
   build-depends:
     , base
+    , containers
     , directory
     , filepath
     , gdext

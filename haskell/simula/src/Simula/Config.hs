@@ -7,8 +7,9 @@
 -- says where the programs which Simula starts begin. The file may leave it out; it
 -- is then taken to be @None Text@.
 --
--- Every field of the schema is read and checked, but only @_workingDirectory@ has
--- an effect for now: the rest is for features which are not made yet.
+-- Every field of the schema is read and checked, but only @_workingDirectory@ and
+-- @_keyBindings@ have an effect for now (and of the bindings, only those for the
+-- actions which are made): the rest is for features which are not made yet.
 module Simula.Config
   ( -- * The schema
     Configuration (..),
@@ -116,7 +117,8 @@ instance ToDhall KeyboardRemapping
 instance ToDhall Configuration
 
 -- | What Simula uses without a configuration file: the defaults of the original,
--- except for the backend, as only OpenXR is left.
+-- except for the backend, as only OpenXR is left, and for @toggleGrabMode@, which
+-- is left out as the key which captures the mouse is fixed (see "Simula.Keybinding").
 defaultConfiguration :: Configuration
 defaultConfiguration =
   Configuration
@@ -127,7 +129,6 @@ defaultConfiguration =
       _mouseSensitivityScaler = 1.0,
       _keyBindings =
         [ KeyboardShortcut ["KEY_MASK_META", "KEY_BACKSPACE"] "terminateWindow",
-          KeyboardShortcut ["KEY_MASK_META", "KEY_ESCAPE"] "toggleGrabMode",
           KeyboardShortcut ["KEY_MASK_META", "KEY_SLASH"] "launchTerminal",
           KeyboardShortcut ["KEY_MASK_META", "KEY_APOSTROPHE"] "moveCursor",
           KeyboardShortcut ["KEY_MASK_META", "KEY_ENTER"] "clickLeft",
@@ -195,7 +196,7 @@ renderConfiguration configuration =
         "--",
         "-- The schema is that of the original Simula (https://github.com/SimulaVR/Simula): the same",
         "-- fields, of the same types, in the same places. Every field is read and checked, but only",
-        "-- _workingDirectory has an effect so far.",
+        "-- _workingDirectory and _keyBindings have an effect so far.",
         "--",
         "-- _workingDirectory is where the programs which Simula starts begin. It is not in the",
         "-- original. `None Text` is the home directory; `Some \"~/work\"` is a directory in it. A path",
