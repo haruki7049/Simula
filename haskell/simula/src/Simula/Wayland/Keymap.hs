@@ -83,6 +83,9 @@ keys =
       (KeyBackslash, 43),
       (KeyBracketright, 27),
       (KeyQuoteleft, 41),
+      -- Godot reports the grave key as @KeySection@ on some systems (Wayland, US
+      -- layout), while its keycode is @KeyQuoteleft@
+      (KeySection, 41),
       (KeyEscape, 1),
       (KeyTab, 15),
       (KeyBackspace, 14),

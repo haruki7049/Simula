@@ -28,6 +28,9 @@ spec = do
       evdevKey KeyEnter `shouldBe` Just 28
       evdevKey KeyEscape `shouldBe` Just 1
       evdevKey KeySpace `shouldBe` Just 57
+    it "maps the grave key, which Godot may report as KeyQuoteleft or as KeySection" $ do
+      evdevKey KeyQuoteleft `shouldBe` Just 41
+      evdevKey KeySection `shouldBe` Just 41
     it "knows nothing about a key it does not list" $
       evdevKey KeyMenu `shouldBe` Nothing
     it "gives every key its own code" $ do
