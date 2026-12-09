@@ -55,10 +55,13 @@ Each phase is developed on its own topic branch.
      gives the keyboard focus to the window they are on. A subsurface which its client puts below its parent is
      drawn in front of it all the same, and a popup is not moved to keep it inside of the screen.
    - [x] The layer shell (`wlr-layer-shell`), which launchers such as `fuzzel`, bars and notifications need. There is no
-     screen in the room to put them at the edge of, so a layer surface is shown like a window, in front of the player,
-     as large as the client asks for (a direction it asks 0 for is as large as the output, 1920x1080). The four layers
-     are alike, and the anchors, margins and exclusive zones have no effect. A layer surface which wants the keyboard
-     gets the focus, which goes back to the window which had it before when the surface goes (the binding of `terminateWindow` closes it).
+     screen in the room to put them at the edge of, so a layer surface is shown like a window, as large as the client
+     asks for (a direction it asks 0 for is as large as the output, 1920x1080). The surfaces of the `top` and `overlay`
+     layers follow the head, a little behind it, like the visor of a helmet, and go where their anchors say in a view as
+     large as the output: a bar anchored to the top is at the top of the view, one anchored to the bottom at the bottom.
+     The surfaces of the other two layers are put in front of the player once, like a window. The margins and the exclusive
+     zones have no effect. A layer surface which wants the keyboard gets the focus, which goes back to the window which
+     had it before when the surface goes (the binding of `TerminateWindow` closes it).
    - Not in this phase: `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 

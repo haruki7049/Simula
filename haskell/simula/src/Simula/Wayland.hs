@@ -167,13 +167,16 @@ data Window = Window
     windowDirty :: Bool,
     -- | How many copies of pixels in a row have failed, for the log
     windowCopyFailures :: Int,
+    -- | Whether a window which follows the head has been put in its place yet. It
+    -- is put there at once the first time, and then moves toward it.
+    windowSettled :: Bool,
     windowListeners :: [Listener]
   }
 
 -- | A window which has not been shown yet.
 newWindow :: WindowId -> Kind -> Maybe WindowId -> Ptr Surface -> [Listener] -> Window
 newWindow identifier kind parentId surface =
-  Window identifier kind parentId surface Nothing Nothing Nothing Nothing [] False 0 False 0
+  Window identifier kind parentId surface Nothing Nothing Nothing Nothing [] False 0 False 0 False
 
 -- | What changes while the compositor runs.
 data State = State
@@ -649,8 +652,10 @@ headTarget w = do
   Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
   pure (placeAhead origin (forwardOf rowX rowY rowZ) spawnDistance)
 
--- | Moves the windows which follow the head toward where the head looks now, a
--- part of the way each frame, so that the shake of the head does not reach them.
+-- | Moves the windows which follow the head toward their places in the view, a part
+-- of the way each frame, so that the shake of the head does not reach them. A layer
+-- surface goes where its anchors say (the top of the view for a bar at the top). A
+-- window which has not been put in its place yet is put there at once.
 followHeads :: Double -> Server -> GodotM ()
 followHeads delta w = do
   ws <- windows <$> readState w
@@ -659,11 +664,26 @@ followHeads delta w = do
     (Vector3 tx ty tz, targetYaw) <- headTarget w
     let step = approach followRate (realToFrac delta)
         stepAngle = approachAngle followRate (realToFrac delta)
-    forM_ following $ \window -> forM_ (windowShown window) $ \shown -> do
-      Vector3 x y z <- node3DGetPosition (shownNode shown)
-      Vector3 _ yaw _ <- node3DGetRotation (shownNode shown)
-      node3DSetPosition (shownNode shown) (Vector3 (step x tx) (step y ty) (step z tz))
-      node3DSetRotation (shownNode shown) (Vector3 0 (stepAngle yaw targetYaw) 0)
+        -- To the right of a window which faces the player
+        (rightX, rightZ) = (cos targetYaw, negate (sin targetYaw))
+    forM_ following $ \window -> forM_ ((,) <$> windowShown window <*> windowView window) $ \(shown, view) -> do
+      edges <- case windowKind window of
+        KindLayer layer -> layerSurfaceAnchors layer
+        _ -> pure []
+      let (offsetX, offsetY) = layerOffset (outputWidth, outputHeight) (viewSize view) edges
+          (right, up) = (offsetX / pixelsPerMeter, offsetY / pixelsPerMeter)
+          (goalX, goalY, goalZ) = (tx + rightX * right, ty + up, tz + rightZ * right)
+          node = shownNode shown
+      if windowSettled window
+        then do
+          Vector3 x y z <- node3DGetPosition node
+          Vector3 _ yaw _ <- node3DGetRotation node
+          node3DSetPosition node (Vector3 (step x goalX) (step y goalY) (step z goalZ))
+          node3DSetRotation node (Vector3 0 (stepAngle yaw targetYaw) 0)
+        else do
+          node3DSetPosition node (Vector3 goalX goalY goalZ)
+          node3DSetRotation node (Vector3 0 targetYaw 0)
+          modifyWindow w (windowId window) (\x -> x {windowSettled = True})
 
 -- | Whether a window follows the head of the player, like the visor of a helmet,
 -- though a little behind it: the layer surfaces of the top and the overlay layers do, and the rest stays

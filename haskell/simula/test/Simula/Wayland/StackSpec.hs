@@ -5,6 +5,7 @@ import Godot.Enums.M (MouseButton (..))
 import Simula.Wayland.Stack
 import Test.Hspec
 import Wlroots.Buffer (Dmabuf (..), Plane (..))
+import Wlroots.LayerShell (Edge (..))
 
 spec :: Spec
 spec = do
@@ -45,6 +46,21 @@ spec = do
     it "fills the output in a direction which the client leaves to it" $ do
       layerSize (1920, 1080) (0, 30) `shouldBe` (1920, 30)
       layerSize (1920, 1080) (200, 0) `shouldBe` (200, 1080)
+
+  describe "layerOffset" $ do
+    it "puts a bar anchored to the top at the top of the view" $
+      layerOffset (1920, 1080) (1920, 30) [EdgeTop, EdgeLeft, EdgeRight] `shouldBe` (0, 525)
+    it "puts a bar anchored to the bottom at the bottom of the view" $
+      layerOffset (1920, 1080) (1920, 30) [EdgeBottom, EdgeLeft, EdgeRight] `shouldBe` (0, -525)
+    it "puts a surface anchored to a side at that side" $ do
+      layerOffset (1920, 1080) (200, 1080) [EdgeLeft, EdgeTop, EdgeBottom] `shouldBe` (-860, 0)
+      layerOffset (1920, 1080) (200, 1080) [EdgeRight] `shouldBe` (860, 0)
+    it "puts a surface in a corner when it is anchored to two edges which meet" $
+      layerOffset (1920, 1080) (400, 100) [EdgeTop, EdgeRight] `shouldBe` (760, 490)
+    it "keeps a surface without anchors in the middle" $
+      layerOffset (1920, 1080) (382, 322) [] `shouldBe` (0, 0)
+    it "keeps a surface which is anchored to both edges of a direction in the middle of it" $
+      layerOffset (1920, 1080) (500, 300) [EdgeLeft, EdgeRight] `shouldBe` (0, 0)
 
   describe "layerOf" $ do
     it "is 0 for a window which sits on nothing" $

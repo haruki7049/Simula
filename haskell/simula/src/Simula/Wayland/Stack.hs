@@ -12,6 +12,7 @@ module Simula.Wayland.Stack
     nextFocus,
     focusAfter,
     layerSize,
+    layerOffset,
     rootOf,
     layerOf,
     uvScale,
@@ -33,6 +34,7 @@ import Data.Word (Word32)
 import Godot.Enums.M (MouseButton (..))
 import Simula.Wayland.Keymap (evdevButton)
 import Wlroots.Buffer (Dmabuf (..), Plane (..))
+import Wlroots.LayerShell (Edge (..))
 
 -- | What the pointer does, given the window it was over and the one it is over.
 data PointerStep
@@ -100,6 +102,22 @@ moveCursor :: (Float, Float) -> (Float, Float) -> (Float, Float) -> (Float, Floa
 moveCursor (width, height) (x, y) (dx, dy) = (clamp width (x + dx), clamp height (y + dy))
   where
     clamp limit value = max 0 (min limit value)
+
+-- | Where a layer surface goes in the view, as the offset of its center from the
+-- center of the view, in pixels: to the right and upward. The view is as large as
+-- the output. A surface which is anchored to one edge of a direction, and not to the
+-- opposite one, touches that edge; one which is anchored to both or to neither
+-- stays in the middle of that direction.
+layerOffset :: (Int, Int) -> (Int, Int) -> [Edge] -> (Float, Float)
+layerOffset (outputWidth, outputHeight) (width, height) edges = (along EdgeLeft EdgeRight spareWidth, along EdgeBottom EdgeTop spareHeight)
+  where
+    spareWidth = fromIntegral (outputWidth - width) / 2
+    spareHeight = fromIntegral (outputHeight - height) / 2
+    -- The offset toward the second edge is positive
+    along low high spare = case (low `elem` edges, high `elem` edges) of
+      (True, False) -> negate spare
+      (False, True) -> spare
+      _ -> 0
 
 -- | The window which gets the keyboard focus when the window goes, given the windows
 -- which have had it, the latest first, and each window with whether it can have it
