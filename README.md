@@ -13,10 +13,16 @@ original implementation targets Godot 3 (GDNative) with `SimulaVR/godot-haskell`
 - The directory layout of the original is not kept.
 - The Wayland compositor is provided by `haskell/hswlroots`, which is developed separately.
 - Verify on a real device (WiVRn and Meta Quest 3), and also keep smoke tests.
+- The headset is operated with the keyboard of the PC alone: the direction of the head works as the mouse. The
+  controllers and hand tracking are not used.
+- OpenXR runtimes other than WiVRn are supported as well.
 
 ### Roadmap
 
-Each phase is developed on its own topic branch.
+The first aim is that the maintainer can use Simula in a headset by themselves. Each phase is developed on its own
+topic branch. The phases which are done come first, and then the ones which are not.
+
+#### Done
 
 1. **Foundation**
 
@@ -26,12 +32,6 @@ Each phase is developed on its own topic branch.
    - [x] The game is built and exported with Nix (`nix build`), and the exported game runs.
      (Original: `Simula.hs`, `VR.hs`, `PancakeCamera.hs`)
 
-1. **VR input** (postponed: the windows are called from the keyboard of the PC for now)
-
-   - [ ] Controller tracking, pointer, grab and telekinesis.
-   - [ ] Hand tracking.
-     (Original: `SimulaController.hs`, `Input.hs`, `Input/*`, `Pointer.hs`)
-
 1. **Window surface**
 
    - [x] A surface that shows a window: a quad in front of the player, which shows the content of the window. It started
@@ -40,6 +40,7 @@ Each phase is developed on its own topic branch.
    - Not in this phase: the damage regions and the Wayland surfaces of `CanvasSurface`, and `CanvasAR` (the camera
      passthrough).
      (Original: `CanvasBase.hs`, `CanvasSurface.hs`, `CanvasAR.hs`)
+
 
 1. **Wayland integration**
 
@@ -69,8 +70,7 @@ Each phase is developed on its own topic branch.
      (`keyboard-shortcuts-inhibit`; the game has to be a Wayland client), and `HYPRLAND_INSTANCE_SIGNATURE` is taken out
      of the environment of the programs which Simula starts, so that a bar does not show the workspaces of the Hyprland
      which Simula runs under.
-   - [ ] Verify by hand on a headset that the windows can be moved and scaled with the mouse (see Other features).
-   - Not in this phase: `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
+   - Not in this phase: `xwayland-satellite` for X11 clients, and the clipboard (see Not done).
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
    Keys of the compositor, on the physical keyboard of the PC; no client hears of them. The bindings are those of
@@ -113,22 +113,55 @@ Each phase is developed on its own topic branch.
      directory of the programs which `Shell` runs, the layers which follow the head, the size of the view and the
      modifiers for moving and scaling the windows. The unions it uses (`Modifier`, `Action` and `Layer`) are defined by
      Simula, so the file does not write them.
-   - [ ] The fields of the original which are not in the schema until their features are made: the starting apps,
-     the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
-     the environments.
    - [x] Moving and scaling the windows with the mouse of the PC: the left button carries a window around the player and
      the wheel scales it, while the modifiers of `_windowModifiers` are held. With the controllers of a headset it waits
      for VR input.
    - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `head-yaw`, `head-pitch`,
      `head-walk`).
-   - [ ] The launcher, workspaces, X11 clients (`xwayland-satellite`), the view of the
-     webcam of the headset, screenshots and recording, and the rest of the original features. The scope is decided
-     later.
 
-1. **Debug HUDs**
+#### Not done
 
-   - [ ] Monado HUD, profile HUD, memory HUD and damaged regions. Whether they are needed (many assume Monado) is
-     decided later.
+In the order they are to be made.
+
+1. **Head pointer and keyboard operation** (in place of the VR input of the original: the controllers and hand tracking
+   are not used)
+
+   - [ ] The pointer is the ray which goes straight ahead from the head, in place of the mouse of the PC; the ball shows
+     where it ends.
+   - [ ] Clicks and scrolling as actions of `_keyBindings`: the left, the middle and the right button, and the wheel.
+   - [ ] Moving and scaling the windows as actions of `_keyBindings`, in place of the gestures of the mouse.
+   - [ ] Verify by hand on a headset that the windows can be moved and scaled (the mouse of the PC does it now).
+
+1. **Clipboard**
+
+   - [ ] Copying and pasting between clients, and between a client and the PC.
+
+1. **Resolution and scale**
+
+   - [ ] HiDPI: the clients are told the scale of the output, so that what they draw is sharp in the headset.
+   - [ ] The default resolution and scale of a window (`_defaultWindowResolution` and `_defaultWindowScale`). Now the client
+     chooses the size of its window (0 by 0), and the output is fixed at 1920x1080.
+
+1. **Daily use**
+
+   - [ ] The starting apps, the remappings, the environments and the sensitivity of the mouse, which are the fields of the
+     original that are not in the schema until their features are made.
+   - [ ] The launcher and the workspaces: a list of the windows, and the focus moved with the keys.
+
+1. **Other runtimes and clients**
+
+   - [ ] Verify on OpenXR runtimes other than WiVRn, such as Monado.
+   - [ ] Verify with the clients which are used every day (a browser, a terminal and an editor), and add them to
+     `just smoke-gpu`.
+
+1. **Later** (not needed by the aim above; the scope is decided later)
+
+   - [ ] Controller tracking, pointer, grab and telekinesis, and hand tracking.
+     (Original: `SimulaController.hs`, `Input.hs`, `Input/*`, `Pointer.hs`)
+   - [ ] X11 clients (`xwayland-satellite`).
+   - [ ] The view of the webcam of the headset, screenshots and recording, and the rest of the original features.
+   - [ ] Debug HUDs: Monado HUD, profile HUD, memory HUD and damaged regions. Whether they are needed (many assume Monado)
+     is decided later.
      (Original: `Debug/*`)
 
 ### Testing
