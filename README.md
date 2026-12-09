@@ -92,9 +92,11 @@ Each phase is developed on its own topic branch.
    and the left button, by default). That works only if the game is a Wayland client: start it with
    `--display-driver wayland`, as Godot starts on X11 (XWayland) otherwise, and the log says which it is.
 
-   A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DEBUG_KEYS=1`
+   A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DEBUG`
+   turns on what is for debugging: a list of names which are separated by commas, like `SIMULA_DEBUG=keys,head-yaw`. `keys`
    tells in the log of every key which the engine hands over, to find out what a keyboard or an input method makes of the
-   keys. `SIMULA_DMABUF=copy`
+   keys. `head-yaw`, `head-pitch` and `head-walk` move the camera of the window by itself (not while a headset runs), to
+   watch what follows the head. `SIMULA_DMABUF=copy`
    makes every DMA-BUF be copied through the CPU, to find out whether the import of the GPU is at fault.
 
 1. **Other features**

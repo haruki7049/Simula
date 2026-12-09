@@ -45,7 +45,8 @@ import Godot.Enums.S (SubViewportUpdateMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
-import Simula.DebugHead (Motion, parseMotion, poseAt)
+import Simula.Debug (Debug (..), parseDebug)
+import Simula.DebugHead (Motion, poseAt)
 import Simula.Config (Configuration (..), FollowView (..), KeyboardShortcut (..), Settings (..), followsLayer, loadSettings)
 import Simula.Keybinding (bindingsFrom)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
@@ -114,6 +115,8 @@ ready root = do
   nodeSetName camera "PancakeCamera"
   addChild root camera
   camera3DMakeCurrent camera
+  (debug, debugNotes) <- liftIO (parseDebug <$> lookupEnv "SIMULA_DEBUG")
+  mapM_ (say . ("[DEBUG] " ++)) debugNotes
   -- The player wears the headset, and cannot see the mouse: capture it
   server <-
     if startsCompositor launch
@@ -124,16 +127,13 @@ ready root = do
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         let view = _followView (settingsConfiguration settings)
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (Set.fromList (_windowModifiers (settingsConfiguration settings)))
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (Set.fromList (_windowModifiers (settingsConfiguration settings))) (debugKeys debug)
       else pure Nothing
-  debug <- liftIO (lookupEnv "SIMULA_DEBUG_HEAD")
-  motion <- case debug of
+  motion <- case debugHead debug of
     Nothing -> pure Nothing
-    Just name -> case parseMotion name of
-      Just found
-        | isJust rig -> say "[DEBUG] SIMULA_DEBUG_HEAD is ignored while a headset runs" >> pure Nothing
-        | otherwise -> say ("[DEBUG] The head moves by itself: " ++ name) >> pure (Just found)
-      Nothing -> say ("[DEBUG] SIMULA_DEBUG_HEAD is " ++ show name ++ "; it is yaw, pitch or walk") >> pure Nothing
+    Just found
+      | isJust rig -> say "[DEBUG] head-* in SIMULA_DEBUG is ignored while a headset runs" >> pure Nothing
+      | otherwise -> say ("[DEBUG] The head moves by itself: " ++ show found) >> pure (Just found)
   let built = Rig camera rig server motion 0
   case launch of
     Smoke -> smoke built root

@@ -1,5 +1,5 @@
 -- | A head which moves by itself, for watching what follows the head without a
--- headset: with @SIMULA_DEBUG_HEAD@ set, the camera of the desktop window moves in
+-- headset: with @head-yaw@, @head-pitch@ or @head-walk@ in @SIMULA_DEBUG@ (see "Simula.Debug"), the camera of the desktop window moves in
 -- a fixed way. It is only for debugging, and does nothing while a headset runs.
 module Simula.DebugHead
   ( Motion (..),
@@ -21,7 +21,7 @@ data Motion
     Walk
   deriving (Eq, Show)
 
--- | The motion which a value of @SIMULA_DEBUG_HEAD@ names.
+-- | The motion which a name names: @yaw@, @pitch@ or @walk@.
 parseMotion :: String -> Maybe Motion
 parseMotion name = case name of
   "yaw" -> Just Yaw

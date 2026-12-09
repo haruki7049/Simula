@@ -28,6 +28,7 @@ library
   exposed-modules:
     Simula
     Simula.Config
+    Simula.Debug
     Simula.DebugHead
     Simula.Keybinding
     Simula.Launch
@@ -67,6 +68,7 @@ test-suite simula-test
   other-modules:
     Simula.ConfigSpec
     Simula.DebugHeadSpec
+    Simula.DebugSpec
     Simula.KeybindingSpec
     Simula.LaunchSpec
     Simula.Wayland.DamageSpec

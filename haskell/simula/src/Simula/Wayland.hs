@@ -261,7 +261,7 @@ data Server = Server
     -- is captured: the inhibitor, and the surface of the window of the game. Absent
     -- when the game does not run on Wayland, or the compositor cannot do it.
     shortcuts :: Maybe (Ptr Shortcuts, Ptr ()),
-    -- | Whether the log tells of every key which the engine hands over (SIMULA_DEBUG_KEYS),
+    -- | Whether the log tells of every key which the engine hands over (keys in SIMULA_DEBUG),
     -- to find out what a keyboard or an input method makes of the keys
     debugKeys :: Bool,
     state :: IORef State
@@ -376,17 +376,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> Set Modifier -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle modifiers = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> Set Modifier -> Bool -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle modifiers debugging = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle modifiers presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle modifiers debugging presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> Set Modifier -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle modifiers presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> Set Modifier -> Bool -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle modifiers debugging presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -420,8 +420,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
   held <- keepShortcutsAway
-  debugging <- liftIO (isJust <$> lookupEnv "SIMULA_DEBUG_KEYS")
-  when debugging $ say "[DEBUG] SIMULA_DEBUG_KEYS is set: every key is told of in the log"
+  when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
   stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture initialKeyState Nothing)
   let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle modifiers held debugging stateRef
   signal <- xdgShellNewToplevel shell
