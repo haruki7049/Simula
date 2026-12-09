@@ -7,7 +7,9 @@
 -- wlroots includes @xdg-shell-protocol.h@ and @wlr-layer-shell-unstable-v1-protocol.h@
 -- from its own headers and expects the user to provide them. This generates them with
 -- @wayland-scanner@ from the XML of @wayland-protocols@ and @wlr-protocols@, before the
--- library is built.
+-- library is built. It also makes the client side of @keyboard-shortcuts-inhibit@,
+-- which the library speaks to the compositor it runs under (see
+-- "Wlroots.ShortcutsInhibit").
 --
 -- The output goes to the library's autogen directory under @dist-newstyle@, which
 -- Cabal already puts on the C include path.
@@ -49,7 +51,7 @@ setupHooks =
 type ScanInput =
   ( FilePath, -- wayland-scanner
     String, -- version of wayland-scanner
-    [(FilePath, FilePath)], -- the XML of each protocol, and the header made of it
+    [(FilePath, String, FilePath)], -- the XML of each protocol, the mode of wayland-scanner, and the file made of it
     FilePath, -- output directory
     FilePath, -- build directory of the component
     [FilePath] -- C sources of the component
@@ -57,7 +59,12 @@ type ScanInput =
 
 -- | The generated headers.
 headerFiles :: [FilePath]
-headerFiles = ["xdg-shell-protocol.h", "wlr-layer-shell-unstable-v1-protocol.h"]
+headerFiles =
+  [ "xdg-shell-protocol.h",
+    "wlr-layer-shell-unstable-v1-protocol.h",
+    "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h",
+    "keyboard-shortcuts-inhibit-unstable-v1-protocol.c"
+  ]
 
 -- | The generated Haskell module. Cabal runs a pre-build rule only if one of its
 -- outputs is demanded, and a header alone is not: this autogen module is.
@@ -90,7 +97,7 @@ protocolRules PreBuildComponentInputs {localBuildInfo = lbi, targetInfo = target
       -- contents. A wayland-scanner, wayland-protocols or wlr-protocols at another
       -- path is not noticed by this, as the old files do not change: after switching
       -- to one, remove the build directory of this package (or run `cabal clean`).
-      addRuleMonitors (monitorFileHashed scanner : map (monitorFileHashed . fst) xmls)
+      addRuleMonitors (monitorFileHashed scanner : [monitorFileHashed xml | (xml, _, _) <- xmls])
       registerRule_ "protocols" $
         staticRule
           (mkCommand (static Dict) (static generate) input)
@@ -106,18 +113,20 @@ findScanner =
 -- | The XML of the protocols, in the data directories of @wayland-protocols@
 -- (@xdg_shell@) and @wlr-protocols@ (the layer shell), which @pkg-config@ knows, each
 -- with the header which is made of it.
-findXmls :: IO [(FilePath, FilePath)]
+findXmls :: IO [(FilePath, String, FilePath)]
 findXmls =
   sequence
-    [ find "wayland-protocols" ("stable" FP.</> "xdg-shell" FP.</> "xdg-shell.xml") "xdg-shell-protocol.h",
-      find "wlr-protocols" ("unstable" FP.</> "wlr-layer-shell-unstable-v1.xml") "wlr-layer-shell-unstable-v1-protocol.h"
+    [ find "wayland-protocols" ("stable" FP.</> "xdg-shell" FP.</> "xdg-shell.xml") "server-header" "xdg-shell-protocol.h",
+      find "wlr-protocols" ("unstable" FP.</> "wlr-layer-shell-unstable-v1.xml") "server-header" "wlr-layer-shell-unstable-v1-protocol.h",
+      find "wayland-protocols" ("unstable" FP.</> "keyboard-shortcuts-inhibit" FP.</> "keyboard-shortcuts-inhibit-unstable-v1.xml") "client-header" "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h",
+      find "wayland-protocols" ("unstable" FP.</> "keyboard-shortcuts-inhibit" FP.</> "keyboard-shortcuts-inhibit-unstable-v1.xml") "private-code" "keyboard-shortcuts-inhibit-unstable-v1-protocol.c"
     ]
   where
-    find package relative header = do
+    find package relative mode header = do
       dir <- takeWhile (/= '\n') <$> readProcess "pkg-config" ["--variable=pkgdatadir", package] ""
       let xml = normalise (dir FP.</> relative)
       found <- doesFileExist xml
-      if found then pure (xml, header) else fail (relative ++ " not found: " ++ xml)
+      if found then pure (xml, mode, header) else fail (relative ++ " not found: " ++ xml)
 
 generate :: ScanInput -> IO ()
 generate (scanner, version, xmls, outDir, buildDir, cSourcePaths) = do
@@ -127,7 +136,7 @@ generate (scanner, version, xmls, outDir, buildDir, cSourcePaths) = do
   -- includes, so drop the objects to have them compiled against the new header.
   removeObjects buildDir cSourcePaths
   createDirectoryIfMissing True (takeDirectory (outDir FP.</> versionModule))
-  mapM_ (\(xml, header) -> readProcess scanner ["server-header", xml, outDir FP.</> header] "") xmls
+  mapM_ (\(xml, mode, header) -> readProcess scanner [mode, xml, outDir FP.</> header] "") xmls
   writeFile (outDir FP.</> versionModule) $
     unlines
       [ "module Wlroots.Generated (waylandScannerVersion) where",

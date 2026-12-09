@@ -84,6 +84,8 @@ import Godot.Classes.S
 import Godot.Classes.T (newTexture2DRD, texture2DRDSetTextureRdRid)
 import Godot.Classes.V (viewportGetVisibleRect)
 import Godot.Core (Basis (..), GodotM, MonadIO (..), Obj, ObjectTag, RID (..), Rect2 (..), Transform3D (..), Vector2 (..), Vector3 (..))
+import Godot.Classes.D (displayServerGetName, displayServerSingleton, displayServerWindowGetNativeHandle)
+import Godot.Enums.D (DisplayServerHandleType (..))
 import Godot.Enums.I (InputMouseMode (..))
 import Godot.Enums.K (Key (..))
 import Godot.Enums.M (MouseButton)
@@ -108,6 +110,7 @@ import Wlroots.Compositor
 import Wlroots.LayerShell
 import Wlroots.Output
 import Wlroots.Seat
+import Wlroots.ShortcutsInhibit
 import Wlroots.Wayland
 import Wlroots.XdgShell
 
@@ -236,6 +239,10 @@ data Server = Server
     viewAngle :: Float,
     -- | The angle in degrees from the center of the view to its left side and its right side
     viewWidthAngle :: Float,
+    -- | What keeps the compositor under the game from taking the keys while the mouse
+    -- is captured: the inhibitor, and the surface of the window of the game. Absent
+    -- when the game does not run on Wayland, or the compositor cannot do it.
+    shortcuts :: Maybe (Ptr Shortcuts, Ptr ()),
     state :: IORef State
   }
 
@@ -391,14 +398,16 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   ball <- newMarker
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
+  held <- keepShortcutsAway
   stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture initialKeyState)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle held stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
   layerListener <- listen layerSignal (newLayerSurface created)
   modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener})
   setMouseMode capture
+  when capture $ holdShortcuts created True
   say $ case socket of
     Just name -> "[WAYLAND] Listening on " ++ name ++ ". Run a client with WAYLAND_DISPLAY=" ++ name
     Nothing -> "[WAYLAND] Could not open a Wayland socket (is XDG_RUNTIME_DIR set?)"
@@ -429,6 +438,38 @@ newMarker = do
   nodeSetName ball "MouseMarker"
   pure ball
 
+-- | Looks for what is needed to keep the compositor which the game runs under from
+-- taking the keys and the buttons for its own shortcuts (the Super key of Hyprland,
+-- say), which the keyboard and the mouse are used with here.
+keepShortcutsAway :: GodotM (Maybe (Ptr Shortcuts, Ptr ()))
+keepShortcutsAway = do
+  server <- displayServerSingleton
+  name <- displayServerGetName server
+  if name /= "Wayland"
+    then say ("[WAYLAND] The game runs on " ++ name ++ ", not Wayland (--display-driver wayland), so the shortcuts of the compositor under it are not kept away") >> pure Nothing
+    else do
+      displayHandle <- displayServerWindowGetNativeHandle server DisplayServerHandleTypeDisplayHandle 0
+      surfaceHandle <- displayServerWindowGetNativeHandle server DisplayServerHandleTypeWindowHandle 0
+      let display' = intPtrToPtr (fromIntegral displayHandle)
+          surface = intPtrToPtr (fromIntegral surfaceHandle)
+      if display' == nullPtr || surface == nullPtr
+        then say "[WAYLAND] The window of the game gave no Wayland display; the shortcuts of its compositor are not kept away" >> pure Nothing
+        else do
+          found <- shortcutsNew display'
+          if found == nullPtr
+            then say "[WAYLAND] The compositor under the game has no keyboard-shortcuts-inhibit; its shortcuts are not kept away" >> pure Nothing
+            else say "[WAYLAND] The compositor under the game can be kept from taking its shortcuts while the mouse is captured" >> pure (Just (found, surface))
+
+-- | While the mouse is captured, the compositor under the game leaves its shortcuts
+-- alone; it has them back when the mouse is released.
+holdShortcuts :: Server -> Bool -> GodotM ()
+holdShortcuts w capture = forM_ (shortcuts w) $ \(inhibitor, surface) ->
+  if capture
+    then do
+      inForce <- shortcutsInhibit inhibitor surface
+      say ("[WAYLAND] The compositor under the game is asked to leave its shortcuts alone; " ++ (if inForce then "it does" else "it will once the window has the focus"))
+    else shortcutsRelease inhibitor >> say "[WAYLAND] The compositor under the game has its shortcuts back"
+
 setMouseMode :: Bool -> GodotM ()
 setMouseMode capture = do
   input <- inputSingleton
@@ -447,6 +488,7 @@ stopServer w = do
   -- The images and the locks on the buffers go once the GPU is done with them,
   -- while the buffers still have their clients
   drainGraveyard (presenter w)
+  holdShortcuts w False
   keyboardDestroy (keyboard w)
   backendDestroy (backend w)
   displayDestroyClients (display w)
@@ -1167,4 +1209,5 @@ toggleCapture w = do
   now <- not . captured <$> readState w
   modifyState w (\s -> s {captured = now})
   setMouseMode now
+  holdShortcuts w now
   say ("[WAYLAND] The mouse is " ++ (if now then "captured" else "released"))

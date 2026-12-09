@@ -81,6 +81,11 @@ Each phase is developed on its own topic branch.
    `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).
    The modifier keys themselves still go to the focused client, and a binding must have exactly the modifiers it names.
 
+   While the mouse is captured, the compositor which the game runs under is asked to leave its own shortcuts alone
+   (`keyboard-shortcuts-inhibit`), so that `Super` with the mouse is not taken by it (Hyprland moves a window with `Super`
+   and the left button, by default). That works only if the game is a Wayland client: start it with
+   `--display-driver wayland`, as Godot starts on X11 (XWayland) otherwise, and the log says which it is.
+
    A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DMABUF=copy`
    makes every DMA-BUF be copied through the CPU, to find out whether the import of the GPU is at fault.
 
