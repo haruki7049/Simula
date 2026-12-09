@@ -87,9 +87,9 @@ Each phase is developed on its own topic branch.
 1. **Other features**
 
    - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
-     the defaults when there is none, and has the fields of the original, with key bindings made differently and one more field, `_workingDirectory`, which
-     is the directory the programs which `Shell` runs begin in.
-   - [ ] The other fields of the configuration, which are read and checked but have no effect yet: the starting apps,
+     the defaults when there is none, and has only the fields which have an effect: the key bindings, and the working
+     directory of the programs which `Shell` runs, the layers which follow the head and the size of the view.
+   - [ ] The fields of the original which are not in the schema until their features are made: the starting apps,
      the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
      the environments.
    - [ ] The launcher, moving and scaling the windows, workspaces, X11 clients (`xwayland-satellite`), the view of the
@@ -120,10 +120,13 @@ Simula reads `config.dhall` from `$XDG_CONFIG_HOME/Simula`, which is `~/.config/
 set (or is not an absolute path). When there is no file, Simula makes it with the defaults, and the directory if need be,
 and reads it. It never writes a file which is there. The file is readable by its owner only.
 
-The fields are those of the original Simula, with two differences, so a `config.dhall` of the original is not read as
-it is; see `haskell/simula/test/data/sample-config.dhall` for a file which is read. The key bindings are made of Dhall
-unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.Shell "foot" }`
-instead of the two texts of the original. And one field is new:
+The fields are those of the original Simula which have an effect, with some differences, so a `config.dhall` of the
+original is not read as it is; see `haskell/simula/test/data/sample-config.dhall` for a file which is read. The key
+bindings are made of Dhall unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.Shell "foot" }`
+instead of the two texts of the original. The fields of the original for features which are not made yet (`_backend`,
+`_startingApps`, `_defaultWindowResolution`, `_defaultWindowScale`, `_mouseSensitivityScaler`, `_keyRemappings`,
+`_environmentDefault` and `_scenes`) are not in the schema; a field is added with its feature, and a file which still has
+one of them is not read. `_keyBindings` is the only field the file must have. The others are new:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -135,7 +138,7 @@ instead of the two texts of the original. And one field is new:
 The file may leave `_workingDirectory` out. To set it, add it to the record:
 
 ```dhall
-  , _scenes = [] : List Text
+  , _keyBindings = [ ... ]
   , _workingDirectory = Some "~/work"
 ```
 
@@ -144,8 +147,8 @@ are told of in the log, and the home directory is used. A file which cannot be r
 defaults are used in the place of the file: Simula starts anyway. What the configuration comes to is in the lines of the log which start with
 `[CONFIG]`.
 
-Every field is read and checked, but only `_workingDirectory`, `_keyBindings`, `_followLayers`, `_followViewAngle` and `_followViewWidthAngle` have an effect so far. Of
+Every field has an effect. Of
 `_keyBindings`, the actions `TerminateWindow` and `Shell` are done, and they are the only ones which can be
 named; a key which does not exist is told of in the log. An action or a modifier
 which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its
-place, as with any file which cannot be read. The rest of the fields is for features which are not made yet.
+place, as with any file which cannot be read. 

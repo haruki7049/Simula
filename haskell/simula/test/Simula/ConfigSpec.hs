@@ -36,9 +36,14 @@ withHome contents action = withTempDirectory $ \home -> do
 parse :: String -> IO (Either String Configuration)
 parse = parseConfiguration "." . Text.pack
 
--- | A configuration file with every field.
+-- | A configuration file with the key bindings only.
 sample :: IO Text.Text
 sample = Text.readFile "test/data/sample-config.dhall"
+
+-- | The text of a configuration file with one more field, as it is written in
+-- Dhall: @_workingDirectory = None Text@.
+withField :: String -> Text.Text -> Text.Text
+withField field text = Text.replace (Text.pack "\n  }\n") (Text.pack ("\n  , " ++ field ++ "\n  }\n")) text
 
 spec :: Spec
 spec = do
@@ -79,11 +84,6 @@ spec = do
       case found of
         Left reason -> expectationFailure reason
         Right configuration -> do
-          _backend configuration `shouldBe` "OpenXR"
-          _startingApps configuration `shouldBe` StartingApps (Just "launchTerminal") Nothing Nothing Nothing Nothing
-          _defaultWindowResolution configuration `shouldBe` Just (900, 900)
-          _defaultWindowScale configuration `shouldBe` 1.0
-          _scenes configuration `shouldBe` []
           _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_SLASH" (Shell "foot"))
           _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_K" (Shell "firefox -new-window"))
           length (_keyBindings configuration) `shouldBe` 4
@@ -107,7 +107,7 @@ spec = do
       fmap _workingDirectory found `shouldBe` Right Nothing
     it "reads the working directory" $ do
       text <- sample
-      let withDirectory = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"/srv/work\"") text
+      let withDirectory = withField ("_workingDirectory = Some \"/srv/work\"") text
       withDirectory `shouldNotBe` text
       found <- parseConfiguration "." withDirectory
       fmap _workingDirectory found `shouldBe` Right (Just "/srv/work")
@@ -117,18 +117,18 @@ spec = do
       fmap _followLayers found `shouldBe` Right [Bottom, Top, Overlay]
     it "reads the layers which follow the head" $ do
       text <- sample
-      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followLayers = [ < Background | Bottom | Top | Overlay >.Top ]") text
+      let named = withField ("_followLayers = [ < Background | Bottom | Top | Overlay >.Top ]") text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap _followLayers found `shouldBe` Right [Top]
     it "reads no layers, so that nothing follows the head" $ do
       text <- sample
-      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followLayers = [] : List < Background | Bottom | Top | Overlay >") text
+      let named = withField ("_followLayers = [] : List < Background | Bottom | Top | Overlay >") text
       found <- parseConfiguration "." named
       fmap _followLayers found `shouldBe` Right []
     it "does not take a layer which does not exist" $ do
       text <- sample
-      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]") text
+      let named = withField ("_followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]") text
       found <- parseConfiguration "." named
       found `shouldSatisfy` either (const True) (const False)
     it "takes a file without the angle of the view to have the default" $ do
@@ -137,7 +137,7 @@ spec = do
       fmap _followViewAngle found `shouldBe` Right 15
     it "reads the angle of the view" $ do
       text <- sample
-      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followViewAngle = 22.5") text
+      let named = withField ("_followViewAngle = 22.5") text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap _followViewAngle found `shouldBe` Right 22.5
@@ -147,31 +147,34 @@ spec = do
       fmap _followViewWidthAngle found `shouldBe` Right 25
     it "reads the angle of the width of the view" $ do
       text <- sample
-      let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _followViewWidthAngle = 20.0") text
+      let named = withField ("_followViewWidthAngle = 20.0") text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap _followViewWidthAngle found `shouldBe` Right 20
     it "reads a file which ends with a comment and no line break" $ do
       text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")
-      fmap _backend found `shouldBe` Right "OpenXR"
+      fmap (length . _keyBindings) found `shouldBe` Right 4
     it "does not take a field of the wrong type" $ do
       text <- sample
-      found <- parseConfiguration "." (Text.replace (Text.pack "_backend = \"OpenXR\"") (Text.pack "_backend = 5") text)
+      found <- parseConfiguration "." (withField "_followViewAngle = \"wide\"" text)
       found `shouldSatisfy` either (const True) (const False)
     it "does not take a file which is not Dhall" $
       parse "this is { not dhall" >>= (`shouldSatisfy` either (const True) (const False))
-    it "does not take a file which has left out a field" $ do
+    it "does not take a file which has left out the key bindings" $ do
       text <- sample
-      found <- parseConfiguration "." (Text.replace (Text.pack ", _scenes = [] : List Text") Text.empty text)
+      found <- parseConfiguration "." (Text.replace (Text.pack "_keyBindings") (Text.pack "_keyBinding") text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "does not take the fields of the original which Simula has no use for" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_backend = \"OpenXR\"" text)
       found `shouldSatisfy` either (const True) (const False)
     it "reads an import which is relative to the directory of the file" $
       withTempDirectory $ \directory -> do
         text <- sample
-        Text.writeFile (directory </> "backend.dhall") (Text.pack "\"OpenXR\"")
-        let imported = Text.replace (Text.pack "_backend = \"OpenXR\"") (Text.pack "_backend = ./backend.dhall") text
-        found <- parseConfiguration directory imported
-        fmap _backend found `shouldBe` Right "OpenXR"
+        Text.writeFile (directory </> "angle.dhall") (Text.pack "22.5")
+        found <- parseConfiguration directory (withField "_followViewAngle = ./angle.dhall" text)
+        fmap _followViewAngle found `shouldBe` Right 22.5
 
   describe "followsLayer" $ do
     it "follows the layers which are named" $
@@ -264,7 +267,7 @@ spec = do
     it "reads the file, and starts in the directory it names" $
       withTempDirectory $ \work -> withHome Nothing $ \home -> do
         text <- sample
-        let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack (", _scenes = [] : List Text\n  , _workingDirectory = Some \"" ++ work ++ "\"")) text
+        let named = withField ("_workingDirectory = Some \"" ++ work ++ "\"") text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` work
@@ -274,14 +277,14 @@ spec = do
       withHome Nothing $ \home -> do
         createDirectoryIfMissing True (home </> "work")
         text <- sample
-        let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"~/work\"") text
+        let named = withField ("_workingDirectory = Some \"~/work\"") text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, _) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` home </> "work"
     it "starts in the home directory, and says so, when the directory is not there" $
       withHome Nothing $ \home -> do
         text <- sample
-        let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"/nonexistent-simula-directory\"") text
+        let named = withField ("_workingDirectory = Some \"/nonexistent-simula-directory\"") text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` home
@@ -289,7 +292,7 @@ spec = do
     it "starts in the home directory, and says so, when the path is not absolute" $
       withHome Nothing $ \home -> do
         text <- sample
-        let named = Text.replace (Text.pack ", _scenes = [] : List Text") (Text.pack ", _scenes = [] : List Text\n  , _workingDirectory = Some \"work\"") text
+        let named = withField ("_workingDirectory = Some \"work\"") text
         Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") named
         (found, notes) <- loadSettingsFrom Nothing home
         settingsWorkingDirectory found `shouldBe` home

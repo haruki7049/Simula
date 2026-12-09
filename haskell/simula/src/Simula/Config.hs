@@ -1,23 +1,18 @@
 -- | The configuration file @config.dhall@, which lives in @$XDG_CONFIG_HOME/Simula@,
 -- or @~/.config/Simula@ if that is not set.
 --
--- The schema comes from the original Simula (@SimulaVR/Simula@), with changes, so
--- that a configuration file of the original is not read as it is: the key bindings
--- are made of Dhall unions (see 'KeyboardShortcut'). There is one more field,
--- @_workingDirectory@, which says where the programs which Simula starts begin. The
--- file may leave it out; it is then taken to be @None Text@.
---
--- Every field of the schema is read and checked, but only @_workingDirectory@,
--- @_keyBindings@, @_followLayers@, @_followViewAngle@ and @_followViewWidthAngle@ have an effect for now: the rest is for features which are not
--- made yet.
+-- The schema has only the fields which have an effect. It started from the one of
+-- the original Simula (@SimulaVR/Simula@), but a configuration file of the original is
+-- not read as it is: the key bindings are made of Dhall unions (see
+-- 'KeyboardShortcut'), and the fields of features which are not made yet are not
+-- there. A field is added with its feature. Only @_keyBindings@ is needed; the file
+-- may leave out the others, which then have their defaults.
 module Simula.Config
   ( -- * The schema
     Configuration (..),
     Layer (..),
     followsLayer,
-    StartingApps (..),
     KeyboardShortcut (..),
-    KeyboardRemapping (..),
     defaultConfiguration,
 
     -- * Where it is
@@ -59,7 +54,6 @@ import GHC.Generics (Generic)
 import Simula.Keybinding (Action (..), Modifier (..))
 import Wlroots.LayerShell qualified as Wlr
 import Lens.Family (set)
-import Numeric.Natural (Natural)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getHomeDirectory, removeFile, renameFile)
 import System.Environment (lookupEnv)
 import System.FilePath (isAbsolute, takeDirectory, (</>))
@@ -82,16 +76,6 @@ followsLayer followed layer = toLayer layer `elem` followed
     toLayer Wlr.Top = Top
     toLayer Wlr.Overlay = Overlay
 
--- | Where the starting apps go. Each is a shell command, or a special command.
-data StartingApps = StartingApps
-  { _center :: Maybe String,
-    _right :: Maybe String,
-    _bottom :: Maybe String,
-    _left :: Maybe String,
-    _top :: Maybe String
-  }
-  deriving (Eq, Generic, Show)
-
 -- | A key with the modifiers which are held with it, and what it does. The
 -- modifiers and the action are Dhall unions, so that a name which does not exist
 -- is an error of types; the name of the key is text, as there are too many keys
@@ -103,23 +87,9 @@ data KeyboardShortcut = KeyboardShortcut
   }
   deriving (Eq, Generic, Show)
 
-data KeyboardRemapping = KeyboardRemapping
-  { _keyOriginal :: String,
-    _keyMappedTo :: String
-  }
-  deriving (Eq, Generic, Show)
-
--- | The fields are those of the original, in its order, and then one more.
+-- | What the configuration file says.
 data Configuration = Configuration
-  { _backend :: String,
-    _startingApps :: StartingApps,
-    _defaultWindowResolution :: Maybe (Natural, Natural),
-    _defaultWindowScale :: Double,
-    _mouseSensitivityScaler :: Double,
-    _keyBindings :: [KeyboardShortcut],
-    _keyRemappings :: [KeyboardRemapping],
-    _environmentDefault :: String,
-    _scenes :: [String],
+  { _keyBindings :: [KeyboardShortcut],
     -- | Where the programs which Simula starts begin. Not in the original.
     _workingDirectory :: Maybe String,
     -- | The layers of the layer shell whose surfaces follow the head. Not in the
@@ -139,42 +109,25 @@ data Configuration = Configuration
 
 instance FromDhall Layer
 
-instance FromDhall StartingApps
-
 instance FromDhall KeyboardShortcut
-
-instance FromDhall KeyboardRemapping
 
 instance FromDhall Configuration
 
 instance ToDhall Layer
 
-instance ToDhall StartingApps
-
 instance ToDhall KeyboardShortcut
-
-instance ToDhall KeyboardRemapping
 
 instance ToDhall Configuration
 
--- | What Simula uses without a configuration file: the defaults of the original,
--- except for the backend, as only OpenXR is left, and for the key bindings, which
--- are only those of the actions which are done (see "Simula.Keybinding").
+-- | What Simula uses without a configuration file. The key bindings are only those
+-- of the actions which are done (see "Simula.Keybinding").
 defaultConfiguration :: Configuration
 defaultConfiguration =
   Configuration
-    { _backend = "OpenXR",
-      _startingApps = StartingApps Nothing Nothing Nothing Nothing Nothing,
-      _defaultWindowResolution = Just (900, 900),
-      _defaultWindowScale = 1.0,
-      _mouseSensitivityScaler = 1.0,
-      _keyBindings =
+    { _keyBindings =
         [ KeyboardShortcut [Meta] "KEY_BACKSPACE" TerminateWindow,
           KeyboardShortcut [Meta] "KEY_SLASH" (Shell "foot")
         ],
-      _keyRemappings = [],
-      _environmentDefault = "AllSkyFree_Sky_EpicBlueSunset_Equirect.png",
-      _scenes = [],
       _workingDirectory = Nothing,
       _followLayers = [Bottom, Top, Overlay],
       _followViewAngle = 15,
@@ -221,9 +174,9 @@ renderConfiguration configuration =
       [ "-- The configuration of Simula. Simula made this file with the defaults, as there was none.",
         "-- Change it as you like: Simula does not write it again.",
         "--",
-        "-- The fields are those of the original Simula (https://github.com/SimulaVR/Simula), but a key",
-        "-- binding is made differently (see below). Every field is read and checked, but only",
-        "-- _workingDirectory, _keyBindings, _followLayers, _followViewAngle and _followViewWidthAngle have an effect so far.",
+        "-- The fields are some of those of the original Simula (https://github.com/SimulaVR/Simula),",
+        "-- and a key binding is made differently (see below). The fields of the features which are",
+        "-- not made yet are not here.",
         "--",
         "-- A key binding is the modifiers which are held, the name of the key and an action. The",
         "-- modifiers and the actions are the alternatives of the unions Modifier and Action below,",
