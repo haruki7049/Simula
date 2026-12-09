@@ -1,7 +1,6 @@
 module Simula.Wayland.StackSpec (spec) where
 
-import Godot.Enums.K (Key (..))
-import Godot.Enums.M (MouseButton (..))
+import Simula.Keybinding (Button (..), Direction (..))
 import Simula.Wayland.Stack
 import Test.Hspec
 import Wlroots.Buffer (Dmabuf (..), Plane (..))
@@ -13,9 +12,13 @@ spec = do
     map (uncurry pointerStep) [(Nothing, Just 'a'), (Just 'a', Just 'a'), (Just 'a', Just 'b'), (Just 'a', Nothing), (Nothing, Nothing)]
       `shouldBe` [Entered, Moved, Entered, Left', Stayed]
 
-  it "knows the buttons of the wheel" $ do
-    wheel MouseButtonWheelUp `shouldBe` Just (Scroll True (-15) (-1))
-    wheel MouseButtonLeft `shouldBe` Nothing
+  describe "scrollOf" $ do
+    it "scrolls up and down along the vertical axis, by a step of 15 units" $ do
+      scrollOf DirectionUp `shouldBe` WheelStep True (-15) (-1)
+      scrollOf DirectionDown `shouldBe` WheelStep True 15 1
+    it "scrolls sideways along the horizontal axis" $ do
+      scrollOf DirectionLeft `shouldBe` WheelStep False (-15) (-1)
+      scrollOf DirectionRight `shouldBe` WheelStep False 15 1
 
   it "waits after a slow copy only" $
     map cooldownAfter [1, 4, 9, 40] `shouldBe` [0, 0, 2, 9]
@@ -84,13 +87,6 @@ spec = do
     it "goes a little way ahead when the ray hits nothing" $
       markerReach Nothing 1.5 `shouldBe` 1.5
 
-  describe "moveCursor" $ do
-    it "moves the cursor by the amount" $
-      moveCursor (1280, 720) (100, 200) (10, -20) `shouldBe` (110, 180)
-    it "keeps the cursor inside of the window" $ do
-      moveCursor (1280, 720) (1270, 10) (50, -50) `shouldBe` (1280, 0)
-      moveCursor (1280, 720) (5, 715) (-50, 50) `shouldBe` (0, 720)
-
   describe "nextFocus" $ do
     it "gives the focus to the newest window which is left" $
       nextFocus 3 [(1, True), (2, True), (3, True :: Bool)] `shouldBe` Just (2 :: Int)
@@ -109,19 +105,9 @@ spec = do
     it "does not divide by zero" $
       uvScale 10 0 `shouldBe` 10
 
-  describe "buttonEvent" $ do
-    it "presses and releases the buttons of the pointer" $ do
-      buttonEvent MouseButtonLeft True `shouldBe` Just (PressButton 0x110 True)
-      buttonEvent MouseButtonLeft False `shouldBe` Just (PressButton 0x110 False)
-      buttonEvent MouseButtonRight True `shouldBe` Just (PressButton 0x111 True)
-      buttonEvent MouseButtonMiddle False `shouldBe` Just (PressButton 0x112 False)
-    it "scrolls once, with the press of the wheel" $ do
-      buttonEvent MouseButtonWheelDown True `shouldBe` Just (ScrollStep (Scroll True 15 1))
-      buttonEvent MouseButtonWheelDown False `shouldBe` Nothing
-    it "scrolls sideways with the wheel to the sides" $
-      buttonEvent MouseButtonWheelLeft True `shouldBe` Just (ScrollStep (Scroll False (-15) (-1)))
-    it "ignores the buttons which do nothing" $
-      buttonEvent MouseButtonXbutton1 True `shouldBe` Nothing
+  describe "buttonCode" $
+    it "gives the codes of Linux for the buttons of the pointer" $
+      map buttonCode [ButtonLeft, ButtonRight, ButtonMiddle] `shouldBe` [0x110, 0x111, 0x112]
 
   describe "noteCopy" $ do
     it "says nothing about copies which work" $

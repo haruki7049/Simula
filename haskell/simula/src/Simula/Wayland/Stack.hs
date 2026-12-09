@@ -3,12 +3,11 @@
 module Simula.Wayland.Stack
   ( PointerStep (..),
     pointerStep,
-    Scroll (..),
-    wheel,
+    WheelStep (..),
+    scrollOf,
     cooldownAfter,
     nearest,
     markerReach,
-    moveCursor,
     nextFocus,
     focusAfter,
     layerSize,
@@ -16,8 +15,7 @@ module Simula.Wayland.Stack
     rootOf,
     layerOf,
     uvScale,
-    ButtonEvent (..),
-    buttonEvent,
+    buttonCode,
     CopyReport (..),
     reportEvery,
     noteCopy,
@@ -31,8 +29,7 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (chr)
 import Data.Maybe (isNothing)
 import Data.Word (Word32)
-import Godot.Enums.M (MouseButton (..))
-import Simula.Wayland.Keymap (evdevButton)
+import Simula.Keybinding (Button (..), Direction (..))
 import Wlroots.Buffer (Dmabuf (..), Plane (..))
 import Wlroots.LayerShell (Edge (..))
 
@@ -54,23 +51,21 @@ pointerStep before now = case now of
     | otherwise -> Left'
 
 -- | A step of the wheel.
-data Scroll = Scroll
-  { scrollVertical :: Bool,
+data WheelStep = WheelStep
+  { wheelVertical :: Bool,
     -- | One step is 15 units
-    scrollValue :: Double,
-    scrollSteps :: Int
+    wheelValue :: Double,
+    wheelSteps :: Int
   }
   deriving (Eq, Show)
 
--- | The step which a mouse button of the engine stands for: the wheel up, down,
--- left and right.
-wheel :: MouseButton -> Maybe Scroll
-wheel button = case button of
-  MouseButtonWheelUp -> Just (Scroll True (-15) (-1))
-  MouseButtonWheelDown -> Just (Scroll True 15 1)
-  MouseButtonWheelLeft -> Just (Scroll False (-15) (-1))
-  MouseButtonWheelRight -> Just (Scroll False 15 1)
-  _ -> Nothing
+-- | The step of the wheel which a direction stands for.
+scrollOf :: Direction -> WheelStep
+scrollOf direction = case direction of
+  DirectionUp -> WheelStep True (-15) (-1)
+  DirectionDown -> WheelStep True 15 1
+  DirectionLeft -> WheelStep False (-15) (-1)
+  DirectionRight -> WheelStep False 15 1
 
 -- | The frames to wait after a copy which took the milliseconds, so that it
 -- costs a quarter of a frame at most.
@@ -95,13 +90,6 @@ nearest (first : rest) = Just (foldl closer first rest)
 -- is not hidden in it; without a window, a little way ahead.
 markerReach :: Maybe Float -> Float -> Float
 markerReach hit ahead = maybe ahead (subtract 0.003) hit
-
--- | Where the mouse is after it has moved by the amount, kept inside of the game
--- window of the given size.
-moveCursor :: (Float, Float) -> (Float, Float) -> (Float, Float) -> (Float, Float)
-moveCursor (width, height) (x, y) (dx, dy) = (clamp width (x + dx), clamp height (y + dy))
-  where
-    clamp limit value = max 0 (min limit value)
 
 -- | Where a layer surface goes in the view, as the offset of its center from the
 -- center of the view, in pixels: to the right and upward. The view is as large as
@@ -169,20 +157,11 @@ uvScale width allocated = fromIntegral width / fromIntegral (max 1 allocated)
 
 -- The keys and the buttons ---------------------------------------------------------
 
--- | What a button of the mouse does to the window which has the pointer.
-data ButtonEvent
-  = -- | A step of the wheel, which counts when it is pressed
-    ScrollStep Scroll
-  | -- | A button of the pointer, as the code of Linux, and whether it is pressed
-    PressButton Word32 Bool
-  deriving (Eq, Show)
-
--- | What the button does, if it does anything, given whether it is pressed. A
--- wheel turns once, with the press; its release says nothing.
-buttonEvent :: MouseButton -> Bool -> Maybe ButtonEvent
-buttonEvent button pressed = case wheel button of
-  Just step -> if pressed then Just (ScrollStep step) else Nothing
-  Nothing -> PressButton <$> evdevButton button <*> pure pressed
+-- | The code of Linux (@BTN_*@) of a button of the pointer.
+buttonCode :: Button -> Word32
+buttonCode ButtonLeft = 0x110
+buttonCode ButtonRight = 0x111
+buttonCode ButtonMiddle = 0x112
 
 -- The log of the copies ----------------------------------------------------------
 

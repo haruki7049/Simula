@@ -13,7 +13,6 @@ where
 import Control.Monad (forM_)
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (isJust)
-import Data.Set qualified as Set
 import Godot.Class (ClassSpec (..), Lifecycle (AtReady), Ref, extensionClass, getState, putState, virtual)
 import Godot.ClassTags (node3DClass)
 import Godot.ClassTypes (Camera3D, InputEvent, Node3DTag, NodeTag, XRCamera3D, asNode3D)
@@ -127,7 +126,7 @@ ready root = do
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         let view = _followView (settingsConfiguration settings)
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (Set.fromList (_windowModifiers (settingsConfiguration settings))) (debugKeys debug)
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (debugKeys debug)
       else pure Nothing
   motion <- case debugHead debug of
     Nothing -> pure Nothing

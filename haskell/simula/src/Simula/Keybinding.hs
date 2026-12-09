@@ -3,11 +3,16 @@
 -- The bindings come from the configuration: each is a combination of keys and the
 -- name of an action. They work only while the mouse is captured, so that a player
 -- who has the headset on and cannot see the keyboard can use them, and a window of
--- the desktop keeps its keys otherwise. The key which captures the mouse is the
+-- the desktop keeps its keys otherwise. The pointer is the head, so the clicks, the
+-- scrolling and the moving and scaling of the windows are actions too. The key which captures the mouse is the
 -- exception: it is the same for everyone, and it works always, as there would be no
 -- way back to the keys otherwise.
 module Simula.Keybinding
   ( Modifier (..),
+    Button (..),
+    Direction (..),
+    Scale (..),
+    HoldBehavior (..),
     Action (..),
     Command (..),
     Binding (..),
@@ -26,7 +31,9 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
-import Dhall (FromDhall, ToDhall)
+import Data.Text qualified as Text
+import Dhall (FromDhall (..), ToDhall (..), genericAutoWith, genericToDhallWith)
+import Dhall qualified
 import GHC.Generics (Generic)
 import Godot.Enums.K (Key (..))
 import Simula.Wayland.Keymap (mappedKeys)
@@ -41,12 +48,72 @@ instance FromDhall Modifier
 
 instance ToDhall Modifier
 
+-- | A button of the pointer. In the configuration it is a Dhall union (@Button.Left@),
+-- whose names are those of the constructors without @Button@.
+data Button = ButtonLeft | ButtonMiddle | ButtonRight
+  deriving (Eq, Ord, Show, Generic)
+
+-- | A direction of the wheel. In the configuration it is a Dhall union
+-- (@Direction.Up@), like 'Button'.
+data Direction = DirectionUp | DirectionDown | DirectionLeft | DirectionRight
+  deriving (Eq, Show, Generic)
+
+-- | Whether a window becomes larger or smaller. In the configuration it is a Dhall
+-- union (@Scale.Larger@).
+data Scale = Larger | Smaller
+  deriving (Eq, Show, Generic)
+
+-- | What a key which holds a button of the pointer, or holds a window to move it,
+-- does. In the configuration it is a Dhall union (@HoldBehavior.WhileHeld@).
+data HoldBehavior
+  = -- | The button is down while the key is down
+    WhileHeld
+  | -- | One press of the key puts the button down, and the next one lets it go
+    Toggle
+  deriving (Eq, Show, Generic)
+
+-- | The names of the alternatives of a union of the configuration are those of the
+-- constructors without the prefix, which keeps them from being those of 'Either'.
+withoutPrefix :: Int -> Dhall.InterpretOptions
+withoutPrefix count = Dhall.defaultInterpretOptions {Dhall.constructorModifier = Text.drop count}
+
+instance FromDhall Button where
+  autoWith _ = genericAutoWith (withoutPrefix 6)
+
+instance ToDhall Button where
+  injectWith _ = genericToDhallWith (withoutPrefix 6)
+
+instance FromDhall Direction where
+  autoWith _ = genericAutoWith (withoutPrefix 9)
+
+instance ToDhall Direction where
+  injectWith _ = genericToDhallWith (withoutPrefix 9)
+
+instance FromDhall Scale
+
+instance ToDhall Scale
+
+instance FromDhall HoldBehavior
+
+instance ToDhall HoldBehavior
+
 -- | What a binding of the configuration can do. Every action here is done; one
 -- which is not done yet is not here, so that the configuration cannot name it.
 data Action
   = TerminateWindow
   | -- | Runs a command of the shell
     Shell String
+  | -- | Presses the button of the pointer and lets it go
+    Click Button
+  | -- | Holds the button of the pointer down (see 'HoldBehavior')
+    Hold Button
+  | -- | Turns the wheel of the pointer by a step
+    Scroll Direction
+  | -- | Holds the window under the pointer, which goes where the head points (see
+    -- 'HoldBehavior')
+    MoveWindow
+  | -- | Makes the window under the pointer larger or smaller by a tenth
+    ScaleWindow Scale
   deriving (Eq, Show, Generic)
 
 instance FromDhall Action
@@ -97,12 +164,12 @@ bindingsFrom shortcuts = (concat found, concat notes)
 -- pressed and are not released yet.
 data KeyState = KeyState
   { held :: Set Modifier,
-    taken :: Set Key
+    taken :: Map Key Command
   }
   deriving (Eq, Show)
 
 initialKeyState :: KeyState
-initialKeyState = KeyState Set.empty Set.empty
+initialKeyState = KeyState Set.empty Map.empty
 
 -- | What becomes of a key of the engine.
 data KeyRoute
@@ -110,6 +177,9 @@ data KeyRoute
     RunCommand Command
   | -- | A key of the compositor, but not a press: no one is to hear of it
     Swallow
+  | -- | A key of the compositor which ran is released: the command is told, as a
+    -- button which is held lets go with it
+    Released Command
   | -- | The focused client hears of it
     ToClient
   | -- | A repeat of a key of a client: the client repeats keys by itself
@@ -137,11 +207,14 @@ routeKey bindings isCaptured key pressed echo state = case modifierOf key of
     let held' = if pressed then Set.insert modifier (held state) else Set.delete modifier (held state)
      in (if echo then Ignore else ToClient, state {held = held'})
   Nothing
-    | Set.member key (taken state) && not (pressed && not echo) ->
-        (Swallow, if pressed then state else state {taken = Set.delete key (taken state)})
+    | Just command <- Map.lookup key (taken state),
+      not (pressed && not echo) ->
+        if pressed
+          then (Swallow, state)
+          else (Released command, state {taken = Map.delete key (taken state)})
     | pressed && not echo,
       Just binding <- matching ->
-        (RunCommand (bindingCommand binding), state {taken = Set.insert key (taken state)})
+        (RunCommand (bindingCommand binding), state {taken = Map.insert key (bindingCommand binding) (taken state)})
     | echo -> (Ignore, state)
     | otherwise -> (ToClient, state)
   where

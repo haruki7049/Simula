@@ -55,7 +55,7 @@ import Godot.ClassTypes
 import Godot.Classes.C (camera3DProjectRayNormal, camera3DProjectRayOrigin)
 import Godot.Classes.D (displayServerGetName, displayServerSingleton, displayServerWindowGetNativeHandle)
 import Godot.Classes.G (geometryInstance3DSetMaterialOverride)
-import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputEventMouseButtonGetButtonIndex, inputEventMouseGetPosition, inputEventMouseMotionGetRelative, inputSetMouseMode, inputSingleton)
+import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputSetMouseMode, inputSingleton)
 import Godot.Classes.M (materialSetRenderPriority, meshInstance3DSetMesh, newMeshInstance3D)
 import Godot.Classes.N
   ( newNode3D,
@@ -92,13 +92,12 @@ import Godot.Core (Basis (..), GodotM, MonadIO (..), Obj, ObjectTag, RID (..), R
 import Godot.Enums.D (DisplayServerHandleType (..))
 import Godot.Enums.I (InputMouseMode (..))
 import Godot.Enums.K (Key (..))
-import Godot.Enums.M (MouseButton (..))
 import Godot.Enums.N (NodeInternalMode (..))
 import Godot.Enums.R (RenderingDeviceDriverResource (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
-import Simula.Keybinding (Action (..), Binding, Command (..), KeyRoute (..), KeyState, Modifier, heldModifiers, initialKeyState, routeKey)
+import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
 import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Present
@@ -181,10 +180,10 @@ data Window = Window
     windowListeners :: [Listener]
   }
 
--- | A window which the mouse holds, to move it.
+-- | A window which the pointer holds, to move it.
 data Grab = Grab
   { grabWindow :: WindowId,
-    -- | How far from the camera, along the ray of the mouse, the point which is held is
+    -- | How far from the camera, along the ray of the pointer, the point which is held is
     grabDistance :: Float,
     -- | Where the center of the window is, seen from that point: to its right, and
     -- upward, in meters
@@ -214,16 +213,18 @@ data State = State
     -- | Whether the GPU of Godot has taken the DMA-BUFs so far. When it has not,
     -- they are copied through the CPU.
     importWorks :: Bool,
-    -- | Where the mouse is, in pixels of the game window. With the mouse captured
-    -- this is moved by the motion of the mouse, as the real position stays put.
-    cursor :: (Float, Float),
     -- | Whether the mouse is captured, so that it can be used with the window of the
     -- game out of sight
     captured :: Bool,
     -- | The modifiers which are held, and the keys of the compositor which are down
     keyState :: KeyState,
-    -- | The window which the mouse holds, while the button is down
-    grab :: Maybe Grab
+    -- | The window which the pointer holds, to move it
+    grab :: Maybe Grab,
+    -- | The buttons of the pointer which are down
+    heldButtons :: Set Button,
+    -- | Where in the window under it the pointer was when the client heard of it last,
+    -- in pixels, so that a client is told of a move and not of every frame
+    pointerAt :: (Double, Double)
   }
 
 -- | The compositor of one node.
@@ -255,8 +256,8 @@ data Server = Server
     viewAngle :: Float,
     -- | The angle in degrees from the center of the view to its left side and its right side
     viewWidthAngle :: Float,
-    -- | The modifiers which are held to move a window with the mouse and to scale it
-    windowModifiers :: Set Modifier,
+    -- | What the keys which hold a button of the pointer, or a window, do
+    holdBehavior :: HoldBehavior,
     -- | What keeps the compositor under the game from taking the keys while the mouse
     -- is captured: the inhibitor, and the surface of the window of the game. Absent
     -- when the game does not run on Wayland, or the compositor cannot do it.
@@ -376,17 +377,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> Set Modifier -> Bool -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle modifiers debugging = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Bool -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle holding debugging = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle modifiers debugging presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding debugging presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> Set Modifier -> Bool -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle modifiers debugging presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Bool -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle holding debugging presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -421,8 +422,8 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   node3DSetVisible ball False
   held <- keepShortcutsAway
   when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
-  stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf (960, 540) capture initialKeyState Nothing)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle modifiers held debugging stateRef
+  stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0))
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle holding held debugging stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -533,6 +534,8 @@ processServer delta w = do
   placed <- windows <$> readState w
   forM_ placed (placeOnParent w)
   followHeads delta w
+  -- The pointer is the head, which moves without any event of the engine
+  updatePointer w
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
   advanceFrame (presenter w)
@@ -1091,33 +1094,13 @@ gameSize w = do
       pure (width, height)
 
 -- | Hands an event of the engine to the compositor. Returns True if it was meant
--- for the compositor, so that nothing else is to use it.
+-- for the compositor, so that nothing else is to use it. Only the keys are: the
+-- pointer is the head, and the mouse of the PC is not used.
 serverInput :: InputEvent -> Server -> GodotM Bool
 serverInput event w = do
   kind <- inputEventKind event
   time <- clock <$> readState w
   consumed <- case kind of
-    InputEventKindInputEventMouseMotion motion -> do
-      isCaptured <- captured <$> readState w
-      position <-
-        if isCaptured
-          then do
-            Vector2 dx dy <- inputEventMouseMotionGetRelative motion
-            (width, height) <- gameSize w
-            modifyState w (\s -> s {cursor = moveCursor (width, height) (cursor s) (dx, dy)})
-            cursor <$> readState w
-          else do
-            Vector2 x y <- inputEventMouseGetPosition motion
-            modifyState w (\s -> s {cursor = (x, y)})
-            pure (x, y)
-      pointerMoved w time position
-      pure True
-    InputEventKindInputEventMouseButton button -> do
-      index <- inputEventMouseButtonGetButtonIndex button
-      pressed <- inputEventIsPressed button
-      position <- cursor <$> readState w
-      pointerButton w time position index pressed
-      pure True
     InputEventKindInputEventKey key -> do
       code <- inputEventKeyGetPhysicalKeycode key
       pressed <- inputEventIsPressed key
@@ -1132,6 +1115,7 @@ serverInput event w = do
       modifyState w (\s -> s {keyState = keyState'})
       case route of
         RunCommand command -> runCommand command w >> pure True
+        Released command -> releaseCommand command w >> pure True
         Swallow -> pure True
         Ignore -> pure True
         ToClient -> keyPressed w time code pressed >> pure True
@@ -1145,17 +1129,39 @@ runCommand :: Command -> Server -> GodotM ()
 runCommand command w = case command of
   Do TerminateWindow -> closeFocused w
   Do (Shell line) -> runShell w line
+  Do (Click button) -> clickButton w button
+  Do (Hold button) -> holdButton w button
+  Do (Scroll direction) -> scrollPointer w direction
+  Do MoveWindow -> moveWindow w
+  Do (ScaleWindow scale) -> void (scaleHovered w (case scale of Larger -> 1; Smaller -> -1))
   ToggleCapture -> toggleCapture w
 
--- | The pointer has moved to the position, in the coordinates of the game window.
-pointerMoved :: Server -> Word32 -> (Float, Float) -> GodotM ()
-pointerMoved w time position = do
-  holding <- grab <$> readState w
-  case holding of
-    Just held -> rayOf w position >>= carryWindow w held
-    Nothing -> pointerOver w time position
+-- | What a key of the compositor does when it is released, after it has run. A key
+-- which holds lets go with it, unless one press holds and the next lets go.
+releaseCommand :: Command -> Server -> GodotM ()
+releaseCommand command w = case command of
+  Do (Hold button) | holdBehavior w == WhileHeld -> releaseButton w button
+  Do MoveWindow | holdBehavior w == WhileHeld -> dropGrab w
+  _ -> pure ()
 
--- | The window which the mouse holds goes where the mouse points, turned to face the
+-- | The ray of the pointer: straight ahead from the camera, which takes the point of
+-- view of the head.
+headRay :: Server -> GodotM (Vector3, Vector3)
+headRay w = do
+  (width, height) <- gameSize w
+  rayOf w (width / 2, height / 2)
+
+-- | Moves the pointer to where the head points now, and the window which is held with
+-- it. It is done in every frame, as the head moves without an event of the engine.
+updatePointer :: Server -> GodotM ()
+updatePointer w = do
+  current <- readState w
+  ray <- headRay w
+  case grab current of
+    Just held -> carryWindow w held ray
+    Nothing -> pointerOver w (clock current) ray
+
+-- | The window which the pointer holds goes where the head points, turned to face the
 -- player, at the distance it was held at.
 carryWindow :: Server -> Grab -> (Vector3, Vector3) -> GodotM ()
 carryWindow w held (origin, direction) = do
@@ -1167,11 +1173,11 @@ carryWindow w held (origin, direction) = do
   node3DSetVisible (marker w) True
   node3DSetGlobalPosition (marker w) point
 
--- | The pointer is over what the ray of the mouse hits: the ball goes there, and the
--- client under it is told.
-pointerOver :: Server -> Word32 -> (Float, Float) -> GodotM ()
-pointerOver w time position = do
-  ray@(origin, Vector3 dx dy dz) <- rayOf w position
+-- | The pointer is over what the ray hits: the ball goes there, the client under it is
+-- told, and the window which the pointer enters has the keyboard focus. When the pointer
+-- leaves every window, the focus stays where it is.
+pointerOver :: Server -> Word32 -> (Vector3, Vector3) -> GodotM ()
+pointerOver w time ray@(origin, Vector3 dx dy dz) = do
   found <- windowAt w ray
   -- The ball is where the ray ends: at the window, or a little way ahead
   let reach = markerReach (fmap (\(_, distance, _, _) -> distance) found) spawnDistance
@@ -1183,44 +1189,93 @@ pointerOver w time position = do
   modifyState w (\s -> s {hovered = now})
   case (pointerStep before now, found) of
     (Entered, Just (window, _, x, y)) -> do
+      focusUnder w window
       pointerNotifyEnter (seat w) (windowSurface window) x y
       pointerNotifyFrame (seat w)
+      modifyState w (\s -> s {pointerAt = (x, y)})
     (Moved, Just (_, _, x, y)) -> do
-      pointerNotifyMotion (seat w) time x y
-      pointerNotifyFrame (seat w)
+      moved <- (/= (x, y)) . pointerAt <$> readState w
+      when moved $ do
+        pointerNotifyMotion (seat w) time x y
+        pointerNotifyFrame (seat w)
+        modifyState w (\s -> s {pointerAt = (x, y)})
     (Left', _) -> pointerClearFocus (seat w)
     _ -> pure ()
 
-pointerButton :: Server -> Word32 -> (Float, Float) -> MouseButton -> Bool -> GodotM ()
-pointerButton w time position index pressed = do
-  pointerMoved w time position
-  handled <- windowGesture w position index pressed
-  unless handled $ deliverButton w time position index pressed
+-- | Gives the keyboard focus to the window which the surface is on, if that takes it: a
+-- popup or a subsurface does not, as the window under it does.
+focusUnder :: Server -> Window -> GodotM ()
+focusUnder w window = do
+  everyone <- windows <$> readState w
+  let root = rootOf [(windowId x, windowParent x) | x <- everyone] (windowId window)
+  forM_ (findWindow root everyone) $ \rootWindow -> do
+    wants <- wantsFocus rootWindow
+    when wants $ focusWindow w root
 
--- | Moves a window with the left button, and scales it with the wheel, while the
--- modifiers of the configuration are held. Returns True if the compositor took the
--- button, so that no client hears of it. A window which is held takes every button
--- until the left one is let go.
-windowGesture :: Server -> (Float, Float) -> MouseButton -> Bool -> GodotM Bool
-windowGesture w position index pressed = do
+-- Buttons, the wheel, and the windows ----------------------------------------------
+
+-- | Tells the window under the pointer that a button is pressed, or let go of. A press
+-- gives the window the focus too, as the pointer may have been put there by a window
+-- which does not take it.
+sendButton :: Server -> Button -> Bool -> GodotM ()
+sendButton w button pressed = do
   current <- readState w
-  let armed = captured current && not (Set.null (windowModifiers w)) && heldModifiers (keyState current) == windowModifiers w
-  case grab current of
-    Just _ -> do
-      when (index == MouseButtonLeft && not pressed) $ modifyState w (\s -> s {grab = Nothing})
-      pure True
-    Nothing
-      | not armed || not pressed -> pure False
-      | index == MouseButtonLeft -> startGrab w position
-      | index == MouseButtonWheelUp -> scaleHovered w 1
-      | index == MouseButtonWheelDown -> scaleHovered w (-1)
-      | otherwise -> pure False
+  forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
+    when pressed $ focusUnder w window
+    pointerNotifyButton (seat w) (clock current) (buttonCode button) pressed
+    pointerNotifyFrame (seat w)
 
--- | Takes hold of the window of a client which is under the mouse. A popup, a layer
+-- | Presses the button and lets it go.
+clickButton :: Server -> Button -> GodotM ()
+clickButton w button = sendButton w button True >> sendButton w button False
+
+pressButton :: Server -> Button -> GodotM ()
+pressButton w button = do
+  modifyState w (\s -> s {heldButtons = Set.insert button (heldButtons s)})
+  sendButton w button True
+
+releaseButton :: Server -> Button -> GodotM ()
+releaseButton w button = do
+  modifyState w (\s -> s {heldButtons = Set.delete button (heldButtons s)})
+  sendButton w button False
+
+-- | The key of 'Hold' is pressed: the button goes down, or, if one press holds and the
+-- next lets go, it goes up when it is down.
+holdButton :: Server -> Button -> GodotM ()
+holdButton w button = do
+  down <- Set.member button . heldButtons <$> readState w
+  case (holdBehavior w, down) of
+    (_, False) -> pressButton w button
+    (Toggle, True) -> releaseButton w button
+    (WhileHeld, True) -> pure ()
+
+-- | Turns the wheel of the pointer by a step.
+scrollPointer :: Server -> Direction -> GodotM ()
+scrollPointer w direction = do
+  current <- readState w
+  when (isJust (hovered current)) $ do
+    let WheelStep vertical value steps = scrollOf direction
+    pointerNotifyAxis (seat w) (clock current) vertical value steps
+    pointerNotifyFrame (seat w)
+
+-- | The key of 'MoveWindow' is pressed: the window under the pointer is held, or, if one
+-- press holds and the next lets go, the window which is held is let go of.
+moveWindow :: Server -> GodotM ()
+moveWindow w = do
+  holding <- grab <$> readState w
+  case (holdBehavior w, holding) of
+    (_, Nothing) -> void (startGrab w)
+    (Toggle, Just _) -> dropGrab w
+    (WhileHeld, Just _) -> pure ()
+
+dropGrab :: Server -> GodotM ()
+dropGrab w = modifyState w (\s -> s {grab = Nothing})
+
+-- | Takes hold of the window of a client which is under the pointer. A popup, a layer
 -- surface and a subsurface are not held: they are put by their clients.
-startGrab :: Server -> (Float, Float) -> GodotM Bool
-startGrab w position = do
-  ray <- rayOf w position
+startGrab :: Server -> GodotM Bool
+startGrab w = do
+  ray <- headRay w
   found <- windowAt w ray
   case found of
     Just (window, distance, x, y)
@@ -1233,8 +1288,8 @@ startGrab w position = do
           pure True
     _ -> pure False
 
--- | Makes the window under the mouse larger by the steps of the wheel, or smaller
--- for a negative number.
+-- | Makes the window under the pointer larger by the steps, or smaller for a negative
+-- number.
 scaleHovered :: Server -> Int -> GodotM Bool
 scaleHovered w steps = do
   current <- readState w
@@ -1247,29 +1302,6 @@ scaleHovered w steps = do
           node3DSetScale (shownNode shown) (Vector3 scaled scaled scaled)
           pure True
     _ -> pure False
-
--- | Tells the client under the mouse of a button, and gives a window the focus on a click.
-deliverButton :: Server -> Word32 -> (Float, Float) -> MouseButton -> Bool -> GodotM ()
-deliverButton w time position index pressed = do
-  found <- rayOf w position >>= windowAt w
-  -- A click gives the window the focus. A click on a popup or a subsurface goes to
-  -- the window they are on, as they do not take the keyboard.
-  when pressed $ forM_ found $ \(window, _, _, _) -> do
-    everyone <- windows <$> readState w
-    let root = rootOf [(windowId x, windowParent x) | x <- everyone] (windowId window)
-    forM_ (findWindow root everyone) $ \rootWindow -> do
-      wants <- wantsFocus rootWindow
-      when wants $ focusWindow w root
-  over <- hovered <$> readState w
-  when (isJust over) $
-    case buttonEvent index pressed of
-      Just (ScrollStep (Scroll vertical value steps)) -> do
-        pointerNotifyAxis (seat w) time vertical value steps
-        pointerNotifyFrame (seat w)
-      Just (PressButton code isPressed) -> do
-        pointerNotifyButton (seat w) time code isPressed
-        pointerNotifyFrame (seat w)
-      Nothing -> pure ()
 
 keyPressed :: Server -> Word32 -> Key -> Bool -> GodotM ()
 keyPressed w time code pressed = do

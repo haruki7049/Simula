@@ -2,14 +2,12 @@
 module Simula.Wayland.Keymap
   ( evdevKey,
     mappedKeys,
-    evdevButton,
   )
 where
 
 import Data.Map.Strict qualified as Map
 import Data.Word (Word32)
 import Godot.Enums.K (Key (..))
-import Godot.Enums.M (MouseButton (..))
 
 -- | The Linux code (@KEY_*@ of @linux/input-event-codes.h@) of a physical key
 -- of Godot.
@@ -107,10 +105,3 @@ keys =
       (KeyAlt, 56),
       (KeyCapslock, 58)
     ]
-
--- | The Linux code (@BTN_*@) of a mouse button of Godot: left, right and middle.
-evdevButton :: MouseButton -> Maybe Word32
-evdevButton MouseButtonLeft = Just 0x110
-evdevButton MouseButtonRight = Just 0x111
-evdevButton MouseButtonMiddle = Just 0x112
-evdevButton _ = Nothing

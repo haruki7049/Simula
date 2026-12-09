@@ -2,7 +2,21 @@
 
 let Modifier = < Meta | Shift | Alt | Ctrl >
 
-let Action = < TerminateWindow | Shell : Text >
+let Button = < Left | Middle | Right >
+
+let Direction = < Up | Down | Left | Right >
+
+let Scale = < Larger | Smaller >
+
+let Action =
+  < TerminateWindow
+  | Shell : Text
+  | Click : Button
+  | Hold : Button
+  | Scroll : Direction
+  | MoveWindow
+  | ScaleWindow : Scale
+  >
 
 let Configuration =
   { _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = "KEY_BACKSPACE", _keyAction = Action.TerminateWindow }

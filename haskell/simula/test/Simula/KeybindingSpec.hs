@@ -1,5 +1,6 @@
 module Simula.KeybindingSpec (spec) where
 
+import Data.Containers.ListUtils (nubOrd)
 import Data.Set qualified as Set
 import Godot.Enums.K (Key (..))
 import Simula.Config (Configuration (..), KeyboardShortcut (..), defaultConfiguration)
@@ -42,9 +43,19 @@ spec = do
       let (found, notes) = bindingsFrom [([Meta], "KEY_NOPE", Shell "foot")]
       found `shouldBe` []
       notes `shouldSatisfy` (\case [note] -> "KEY_NOPE" `elem` words note; _ -> False)
-    it "makes the two bindings of the defaults, and has nothing to say" $
-      bindingsFrom [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings defaultConfiguration]
-        `shouldBe` ([close, terminal], [])
+    it "makes all the bindings of the defaults, and has nothing to say" $ do
+      let (found, notes) = bindingsFrom [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings defaultConfiguration]
+      notes `shouldBe` []
+      length found `shouldBe` length (_keyBindings defaultConfiguration)
+      take 2 found `shouldBe` [close, terminal]
+    it "makes a binding of an action of the pointer" $
+      fst (bindingsFrom [([Meta], "KEY_ENTER", Click ButtonLeft), ([Meta, Shift], "KEY_ENTER", Click ButtonRight)])
+        `shouldBe` [ Binding (Set.fromList [Meta]) KeyEnter (Do (Click ButtonLeft)),
+                     Binding (Set.fromList [Meta, Shift]) KeyEnter (Do (Click ButtonRight))
+                   ]
+    it "gives no two bindings of the defaults the same keys" $ do
+      let keys = [(Set.fromList (_keyModifiers k), _key k) | k <- _keyBindings defaultConfiguration]
+      length (nubOrd keys) `shouldBe` length keys
 
   describe "routeKey" $ do
     it "runs a binding while the mouse is captured" $
@@ -61,23 +72,41 @@ spec = do
         `shouldBe` [ToClient, ToClient, ToClient]
     it "swallows the repeat and the release of a key which ran" $
       play True [(KeyMeta, True, False), (KeySlash, True, False), (KeySlash, True, True), (KeySlash, False, False)]
-        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), Swallow, Swallow]
+        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), Swallow, Released (Do (Shell "foot"))]
     it "does not swallow the key when it is pressed again" $
       play True [(KeyMeta, True, False), (KeySlash, True, False), (KeySlash, False, False), (KeySlash, True, False)]
-        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), Swallow, RunCommand (Do (Shell "foot"))]
+        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), Released (Do (Shell "foot")), RunCommand (Do (Shell "foot"))]
     it "swallows the release even if the modifier went first" $
       play True [(KeyMeta, True, False), (KeySlash, True, False), (KeyMeta, False, False), (KeySlash, False, False)]
-        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), ToClient, Swallow]
+        `shouldBe` [ToClient, RunCommand (Do (Shell "foot")), ToClient, Released (Do (Shell "foot"))]
     it "gives the other keys to the client, pressed or released" $
       play True [(KeyN, True, False), (KeyN, False, False)] `shouldBe` [ToClient, ToClient]
     it "does not repeat the keys of a client, as the client repeats them" $
       play True [(KeyN, True, True)] `shouldBe` [Ignore]
 
+  describe "a key which holds a button" $ do
+    let holder = Binding (Set.fromList [Meta]) KeySpace (Do (Hold ButtonLeft))
+        playHolding = go initialKeyState
+          where
+            go _ [] = []
+            go state ((key, pressed, echo) : rest) =
+              let (route, state') = routeKey [holder] True key pressed echo state
+               in route : go state' rest
+    it "runs when it is pressed, and says so when it is released, as the button lets go then" $
+      playHolding [(KeyMeta, True, False), (KeySpace, True, False), (KeySpace, False, False)]
+        `shouldBe` [ToClient, RunCommand (Do (Hold ButtonLeft)), Released (Do (Hold ButtonLeft))]
+    it "says nothing while it repeats" $
+      playHolding [(KeyMeta, True, False), (KeySpace, True, False), (KeySpace, True, True), (KeySpace, True, True)]
+        `shouldBe` [ToClient, RunCommand (Do (Hold ButtonLeft)), Swallow, Swallow]
+    it "says so when it is released after the modifier" $
+      playHolding [(KeyMeta, True, False), (KeySpace, True, False), (KeyMeta, False, False), (KeySpace, False, False)]
+        `shouldBe` [ToClient, RunCommand (Do (Hold ButtonLeft)), ToClient, Released (Do (Hold ButtonLeft))]
+
   describe "the key which captures the mouse" $ do
     let events = [(KeyMeta, True, False), (KeyAlt, True, False), (KeyF12, True, False), (KeyF12, False, False)]
     it "works while the mouse is captured" $
-      play True events `shouldBe` [ToClient, ToClient, RunCommand ToggleCapture, Swallow]
+      play True events `shouldBe` [ToClient, ToClient, RunCommand ToggleCapture, Released ToggleCapture]
     it "works while the mouse is not captured" $
-      play False events `shouldBe` [ToClient, ToClient, RunCommand ToggleCapture, Swallow]
+      play False events `shouldBe` [ToClient, ToClient, RunCommand ToggleCapture, Released ToggleCapture]
     it "is not the key which F1, F2 and F3 were" $
       play True [(KeyF1, True, False), (KeyF2, True, False), (KeyF3, True, False)] `shouldBe` replicate 3 ToClient

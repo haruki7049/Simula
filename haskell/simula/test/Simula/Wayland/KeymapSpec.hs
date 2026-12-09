@@ -4,8 +4,7 @@ import Data.List (nub)
 import Data.Maybe (mapMaybe)
 import Godot.Enumeration (fromRaw)
 import Godot.Enums.K (Key (..))
-import Godot.Enums.M (MouseButton (..))
-import Simula.Wayland.Keymap (evdevButton, evdevKey)
+import Simula.Wayland.Keymap (evdevKey)
 import Test.Hspec
 
 spec :: Spec
@@ -36,9 +35,3 @@ spec = do
     it "gives every key its own code" $ do
       let codes = mapMaybe (evdevKey . fromRaw) ([32 .. 96] ++ [4194305 .. 4194343])
       length (nub codes) `shouldBe` length codes
-
-  describe "evdevButton" $
-    it "maps left, right and middle, and nothing else" $ do
-      map evdevButton [MouseButtonLeft, MouseButtonRight, MouseButtonMiddle] `shouldBe` [Just 0x110, Just 0x111, Just 0x112]
-      -- The wheel is scrolled, not pressed
-      map evdevButton [MouseButtonNone, MouseButtonWheelUp, MouseButtonWheelDown, MouseButtonWheelLeft, MouseButtonWheelRight, MouseButtonXbutton1] `shouldBe` replicate 6 Nothing

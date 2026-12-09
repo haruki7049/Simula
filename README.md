@@ -46,13 +46,15 @@ topic branch. The phases which are done come first, and then the ones which are 
    - [x] The compositor (`Simula.Wayland`): the windows of Wayland clients are shown on quads in the room. The pixels of a
      client in shared memory are copied into Vulkan images on the GPU of Godot, and the DMA-BUFs of a client which draws
      with a GPU are imported as images, so that Godot samples them as `Texture2DRD`.
-   - [x] The mouse of the PC points at the windows with a ray from the camera, and a small ball in the room shows where
-     it ends. The keyboard of the PC goes to the window with the focus, which a click changes.
+   - [x] The pointer is the ray which goes straight ahead from the camera, which takes the point of view of the head, and a
+     small ball in the room shows where it ends. The keyboard of the PC goes to the window with the focus, which is the
+     window the pointer enters (the focus stays where it is when the pointer leaves every window). The mouse of the PC is not
+     used.
    - [x] Verify on a headset: that the windows are seen, and that the mouse and the keyboard work while the headset
      is worn.
    - [x] The popups (menus, tooltips) and the subsurfaces of a window, which are shown on quads of their own in front of
-     the quad of the window, where the client puts them. The mouse points at them as at a window, and a click on them
-     gives the keyboard focus to the window they are on. A subsurface which its client puts below its parent is
+     the quad of the window, where the client puts them. The pointer points at them as at a window, and the window they
+     are on has the keyboard focus. A subsurface which its client puts below its parent is
      drawn in front of it all the same, and a popup is not moved to keep it inside of the screen.
    - [x] The layer shell (`wlr-layer-shell`), which launchers such as `fuzzel`, bars and notifications need. There is no
      screen in the room to put them at the edge of, so a layer surface is shown like a window, as large as the client
@@ -82,12 +84,15 @@ topic branch. The phases which are done come first, and then the ones which are 
    | --- | --- | --- |
    | `TerminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
    | `Shell` | `Super` + `/` (`foot`, a terminal) | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory; `HYPRLAND_INSTANCE_SIGNATURE` is taken out of its environment, so that a bar does not show the workspaces of the Hyprland Simula runs under |
+   | `Click Button` | `Super` + `Enter` (`Button.Left`), with `Shift` (`Button.Right`) or `Ctrl` (`Button.Middle`) | Presses the button of the pointer, and lets it go at once |
+   | `Hold Button` | `Super` + `Space` (`Button.Left`) | Holds the button down, to drag or to select (see `_holdBehavior`) |
+   | `Scroll Direction` | `Super` + `PageUp` (`Direction.Up`), `PageDown` (`Direction.Down`) | Turns the wheel by a step; `Direction.Left` and `Direction.Right` scroll sideways |
+   | `MoveWindow` | `Super` + `M` | Holds the window under the pointer, which goes where the head points, turned to face you, at the same distance from you (see `_holdBehavior`) |
+   | `ScaleWindow Scale` | `Super` + `=` (`Scale.Larger`), `-` (`Scale.Smaller`) | Makes the window under the pointer a tenth larger or smaller, between a quarter and four times its size |
 
-   The windows of clients are moved and scaled with the mouse while the modifiers of `_windowModifiers` are held (`Super` by
-   default), and only while the mouse is captured: hold the left button over a window, and it goes where the mouse points,
-   turned to face you, at the same distance from you; turn the wheel over a window to make it larger or smaller (a tenth
-   for each step, between a quarter and four times its size). Only the size it is shown at changes, not the size the client
-   draws it at. Popups, subsurfaces and layer surfaces are not moved or scaled; an empty list turns both off.
+   Only the size a window is shown at changes when it is scaled, not the size the client draws it at. Popups, subsurfaces and
+   layer surfaces are not moved or scaled. The pointer is the head, so the mouse of the PC does nothing; without a headset,
+   the pointer follows the camera which `SIMULA_DEBUG=head-yaw` and its like move.
 
    The key which captures the mouse, or gives it back, is the same for everyone and is not in the configuration: `Super` +
    `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).
@@ -102,19 +107,16 @@ topic branch. The phases which are done come first, and then the ones which are 
    turns on what is for debugging: a list of names which are separated by commas, like `SIMULA_DEBUG=keys,head-yaw`. `keys`
    tells in the log of every key which the engine hands over, to find out what a keyboard or an input method makes of the
    keys. `head-yaw`, `head-pitch` and `head-walk` move the camera of the window by itself (not while a headset runs), to
-   watch what follows the head. `SIMULA_DMABUF=copy`
+   watch what follows the head, and to point with it. `SIMULA_DMABUF=copy`
    makes every DMA-BUF be copied through the CPU, to find out whether the import of the GPU is at fault.
 
 1. **Other features**
 
    - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
      the defaults when there is none, and has only the fields which have an effect: the key bindings, the working
-     directory of the programs which `Shell` runs, the layers which follow the head, the size of the view and the
-     modifiers for moving and scaling the windows. The unions it uses (`Modifier`, `Action` and `Layer`) are defined by
-     Simula, so the file does not write them.
-   - [x] Moving and scaling the windows with the mouse of the PC: the left button carries a window around the player and
-     the wheel scales it, while the modifiers of `_windowModifiers` are held. With the controllers of a headset it waits
-     for VR input.
+     directory of the programs which `Shell` runs, the layers which follow the head, the size of the view and what the
+     keys which hold do. The unions it uses (`Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and
+     `Layer`) are defined by Simula, so the file does not write them.
    - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `head-yaw`, `head-pitch`,
      `head-walk`).
 
@@ -125,11 +127,12 @@ In the order they are to be made.
 1. **Head pointer and keyboard operation** (in place of the VR input of the original: the controllers and hand tracking
    are not used)
 
-   - [ ] The pointer is the ray which goes straight ahead from the head, in place of the mouse of the PC; the ball shows
-     where it ends.
-   - [ ] Clicks and scrolling as actions of `_keyBindings`: the left, the middle and the right button, and the wheel.
-   - [ ] Moving and scaling the windows as actions of `_keyBindings`, in place of the gestures of the mouse.
-   - [ ] Verify by hand on a headset that the windows can be moved and scaled (the mouse of the PC does it now).
+   - [x] The pointer is the ray which goes straight ahead from the head, in place of the mouse of the PC; the ball shows
+     where it ends. The window it enters has the keyboard focus, as in i3wm.
+   - [x] Clicks and scrolling as actions of `_keyBindings`: the left, the middle and the right button, and the wheel.
+     `Hold` holds a button down, while its key is down or from one press to the next (`_holdBehavior`).
+   - [x] Moving and scaling the windows as actions of `_keyBindings`, in place of the gestures of the mouse.
+   - [ ] Verify by hand on a headset that the pointer, the clicks and the moving and scaling of the windows work.
 
 1. **Clipboard**
 
@@ -184,7 +187,7 @@ and reads it. It never writes a file which is there. The file is readable by its
 The fields are those of the original Simula which have an effect, with some differences, so a `config.dhall` of the
 original is not read as it is; see `haskell/simula/test/data/sample-config.dhall` for a file which is read. The key
 bindings are made of Dhall unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.Shell "foot" }`
-instead of the two texts of the original. Simula defines the unions `Modifier`, `Action` and `Layer` for the file, so the file does not write them (a file which defines its own keeps them). The fields of the original for features which are not made yet (`_backend`,
+instead of the two texts of the original. Simula defines the unions `Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and `Layer` for the file, so the file does not write them (a file which defines its own keeps them). The fields of the original for features which are not made yet (`_backend`,
 `_startingApps`, `_defaultWindowResolution`, `_defaultWindowScale`, `_mouseSensitivityScaler`, `_keyRemappings`,
 `_environmentDefault` and `_scenes`) are not in the schema; a field is added with its feature, and a file which still has
 one of them is not read. `_keyBindings` is the only field the file must have. The others are new:
@@ -193,7 +196,7 @@ one of them is not read. `_keyBindings` is the only field the file must have. Th
 | --- | --- | --- |
 | `_workingDirectory` | `Optional Text` | Where the programs which Simula starts begin. Without it, or with `None Text`, the home directory |
 | `_followView` | `{ _height : Double, _width : Double }` | The view which those surfaces are put in, in degrees from its center; the view of a headset is smaller than its field of view. `_height` is the angle to its top and its bottom, where a bar anchored to an edge is put. `_width` is the same to its left and its right; a layer surface anchored to both sides (which asks for a width of 0) is as wide as that view. Both are between 1 and 80. Without it, `{ _height = 15.0, _width = 25.0 }` (both fields must be given) |
-| `_windowModifiers` | `List Modifier` | The modifiers which are held to move a window (the left button) and to scale it (the wheel); see above. Without it, `Meta`. `[] : List Modifier` turns both off |
+| `_holdBehavior` | `HoldBehavior` | What the keys of `Action.Hold` and `Action.MoveWindow` do: `HoldBehavior.WhileHeld` holds while the key is down, and `HoldBehavior.Toggle` holds from one press of the key to the next. Without it, `WhileHeld` |
 | `_followLayers` | `List Layer` | The layers of the layer shell (`Layer.Background`, `Bottom`, `Top`, `Overlay`) whose surfaces follow the head. Without it, `Bottom`, `Top` and `Overlay` |
 
 The file may leave `_workingDirectory` out. To set it, add it to the record:
@@ -209,7 +212,7 @@ defaults are used in the place of the file: Simula starts anyway. What the confi
 `[CONFIG]`.
 
 Every field has an effect. Of
-`_keyBindings`, the actions `TerminateWindow` and `Shell` are done, and they are the only ones which can be
+`_keyBindings`, the actions `TerminateWindow`, `Shell`, `Click`, `Hold`, `Scroll`, `MoveWindow` and `ScaleWindow` are done, and they are the only ones which can be
 named; a key which does not exist is told of in the log. An action or a modifier
 which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its
 place, as with any file which cannot be read.

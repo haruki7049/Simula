@@ -44,16 +44,20 @@ where
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, SomeException, displayException, onException, try)
 import Data.Char (isAlpha)
+import Data.Functor.Identity (Identity (..))
 import Data.List (intercalate)
 import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
+import Data.Void (Void)
 import Dhall (Encoder, FromDhall, InputSettings, ToDhall, auto, declared, defaultInputSettings, embed, inject, inputWithSettings, rootDirectory)
+import Dhall.Core (Expr)
 import Dhall.Core qualified
+import Dhall.Src (Src)
 import GHC.Generics (Generic)
 import Lens.Family (set)
-import Simula.Keybinding (Action (..), Modifier (..))
+import Simula.Keybinding (Action (..), Button (..), Direction (..), HoldBehavior (..), Modifier (..), Scale (..))
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getHomeDirectory, removeFile, renameFile)
 import System.Environment (lookupEnv)
 import System.FilePath (isAbsolute, takeDirectory, (</>))
@@ -111,9 +115,10 @@ data Configuration = Configuration
     _followLayers :: [Layer],
     -- | The view which those layers are put in. Not in the original.
     _followView :: FollowView,
-    -- | The modifiers which are held to move a window with the mouse (the left
-    -- button) and to scale it (the wheel). None turns both off. Not in the original.
-    _windowModifiers :: [Modifier]
+    -- | What the keys which hold a button of the pointer, or a window, do: they hold
+    -- while they are down, or one press holds and the next lets go. Not in the
+    -- original.
+    _holdBehavior :: HoldBehavior
   }
   deriving (Eq, Generic, Show)
 
@@ -140,12 +145,21 @@ defaultConfiguration =
   Configuration
     { _keyBindings =
         [ KeyboardShortcut [Meta] "KEY_BACKSPACE" TerminateWindow,
-          KeyboardShortcut [Meta] "KEY_SLASH" (Shell "foot")
+          KeyboardShortcut [Meta] "KEY_SLASH" (Shell "foot"),
+          KeyboardShortcut [Meta] "KEY_ENTER" (Click ButtonLeft),
+          KeyboardShortcut [Meta, Shift] "KEY_ENTER" (Click ButtonRight),
+          KeyboardShortcut [Meta, Ctrl] "KEY_ENTER" (Click ButtonMiddle),
+          KeyboardShortcut [Meta] "KEY_SPACE" (Hold ButtonLeft),
+          KeyboardShortcut [Meta] "KEY_PAGEUP" (Scroll DirectionUp),
+          KeyboardShortcut [Meta] "KEY_PAGEDOWN" (Scroll DirectionDown),
+          KeyboardShortcut [Meta] "KEY_M" MoveWindow,
+          KeyboardShortcut [Meta] "KEY_EQUAL" (ScaleWindow Larger),
+          KeyboardShortcut [Meta] "KEY_MINUS" (ScaleWindow Smaller)
         ],
       _workingDirectory = Nothing,
       _followLayers = [Bottom, Top, Overlay],
       _followView = FollowView {_height = 15, _width = 25},
-      _windowModifiers = [Meta]
+      _holdBehavior = WhileHeld
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -174,9 +188,7 @@ renderConfiguration configuration =
   where
     -- The unions are named by 'withDefaults', so that a binding reads Action.TerminateWindow
     -- and not the whole union with its name after it.
-    named :: Encoder a -> String -> Text -> Text
-    named encoder name = Text.replace (Dhall.Core.pretty (declared encoder)) (Text.pack name)
-    body = named (inject :: Encoder Layer) "Layer" (named (inject :: Encoder Action) "Action" (named (inject :: Encoder Modifier) "Modifier" (Dhall.Core.pretty (embed inject configuration))))
+    body = Dhall.Core.pretty (foldl (\expr (name, found) -> nameType name found expr) (embed inject configuration) unions)
     header =
       [ "-- The configuration of Simula. Simula made this file with the defaults, as there was none.",
         "-- Change it as you like: Simula does not write it again.",
@@ -201,10 +213,16 @@ renderConfiguration configuration =
         "-- their anchors say in the view: a bar at the top stays at the top. It is not in the",
         "-- original. The surfaces of the other layers are put in front of you once, like a window.",
         "--",
-        "-- _windowModifiers are the modifiers which you hold to move a window with the mouse (hold",
-        "-- the left button, and the window goes where the mouse points, at the same distance from",
-        "-- you) and to scale it (turn the wheel). They work only while the mouse is captured, like the",
-        "-- key bindings. An empty list turns both off. It is not in the original.",
+        "-- The pointer is the ray which goes straight ahead from your head, and the window it points",
+        "-- at has the keyboard focus. Action.Click Button.Left (also Middle and Right) presses a button",
+        "-- and lets it go; Action.Hold Button.Left holds it down; Action.Scroll Direction.Up (also",
+        "-- Down, Left and Right) turns the wheel by a step; Action.MoveWindow holds the window under",
+        "-- the pointer, which goes where your head points, at the same distance from you;",
+        "-- Action.ScaleWindow Scale.Larger (or Smaller) scales it by a tenth.",
+        "--",
+        "-- _holdBehavior is what the keys of Action.Hold and Action.MoveWindow do: HoldBehavior.WhileHeld",
+        "-- holds while the key is down, and HoldBehavior.Toggle holds from one press to the next. It",
+        "-- is not in the original.",
         "--",
         "-- _followView is the view which those surfaces are put in, in degrees from the center of",
         "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
@@ -241,13 +259,13 @@ generateConfiguration directory = do
 --
 -- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@, @_followView@ or @_windowModifiers@ is taken to have those of
+-- @_followLayers@, @_followView@ or @_holdBehavior@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _windowModifiers = " ++ modifiersText ++ " }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"
@@ -258,15 +276,35 @@ withDefaults contents =
 typeDefinitions :: Text
 typeDefinitions =
   Text.unlines
-    [ Text.pack "let Modifier = " <> Dhall.Core.pretty (declared (inject :: Encoder Modifier)),
-      Text.pack "let Action = " <> Dhall.Core.pretty (declared (inject :: Encoder Action)),
-      Text.pack "let Layer = " <> Dhall.Core.pretty (declared (inject :: Encoder Layer)),
-      Text.pack "in"
-    ]
+    ([Text.pack ("let " ++ name ++ " = ") <> Dhall.Core.pretty found | (name, found) <- unions] ++ [Text.pack "in"])
 
--- | The default of @_windowModifiers@, as Dhall.
-modifiersText :: String
-modifiersText = "[" ++ intercalate ", " ["Modifier." ++ show modifier | modifier <- _windowModifiers defaultConfiguration] ++ "]"
+-- | The unions of the configuration with their names, in the order in which they are
+-- defined and named. The unions which an action holds come first, and the type of the
+-- action has their names, as the file has it.
+unions :: [(String, Expr Src Void)]
+unions =
+  inner
+    ++ [ ("Modifier", declared (inject :: Encoder Modifier)),
+         ("HoldBehavior", declared (inject :: Encoder HoldBehavior)),
+         ("Action", foldl (\expr (name, found) -> nameType name found expr) (declared (inject :: Encoder Action)) inner),
+         ("Layer", declared (inject :: Encoder Layer))
+       ]
+  where
+    inner =
+      [ ("Button", declared (inject :: Encoder Button)),
+        ("Direction", declared (inject :: Encoder Direction)),
+        ("Scale", declared (inject :: Encoder Scale))
+      ]
+
+-- | Puts the name in the place of the type wherever the type is in the expression, so
+-- that it reads @Action.Click@ and not the whole union with its name after it.
+nameType :: String -> Expr Src Void -> Expr Src Void -> Expr Src Void
+nameType name found = go
+  where
+    target = Dhall.Core.denote found :: Expr Void Void
+    go expr
+      | (Dhall.Core.denote expr :: Expr Void Void) == target = Dhall.Core.Var (Dhall.Core.V (Text.pack name) 0)
+      | otherwise = runIdentity (Dhall.Core.subExpressions (Identity . go) expr)
 
 -- | The default of @_followLayers@, as Dhall.
 followLayersText :: String

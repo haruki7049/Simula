@@ -5,7 +5,7 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Simula.Config
-import Simula.Keybinding (Action (..), Modifier (..))
+import Simula.Keybinding (Action (..), Button (..), Direction (..), HoldBehavior (..), Modifier (..), Scale (..))
 import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.IO.Unsafe (unsafePerformIO)
@@ -151,20 +151,26 @@ spec = do
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap (_width . _followView) found `shouldBe` Right 20
-    it "takes a file without the modifiers of the windows to have the default" $ do
+    it "takes a file without the behavior of the holding keys to have the default" $ do
       text <- sample
       found <- parseConfiguration "." text
-      fmap _windowModifiers found `shouldBe` Right [Meta]
-    it "reads the modifiers of the windows" $ do
+      fmap _holdBehavior found `shouldBe` Right WhileHeld
+    it "reads the behavior of the holding keys" $ do
       text <- sample
-      let named = withField "_windowModifiers = [ Modifier.Alt, Modifier.Shift ]" text
+      let named = withField "_holdBehavior = HoldBehavior.Toggle" text
       named `shouldNotBe` text
       found <- parseConfiguration "." named
-      fmap _windowModifiers found `shouldBe` Right [Alt, Shift]
-    it "reads no modifiers, which turns the gestures off" $ do
+      fmap _holdBehavior found `shouldBe` Right Toggle
+    it "does not take a behavior which does not exist" $ do
       text <- sample
-      found <- parseConfiguration "." (withField "_windowModifiers = [] : List Modifier" text)
-      fmap _windowModifiers found `shouldBe` Right []
+      found <- parseConfiguration "." (withField "_holdBehavior = HoldBehavior.Sticky" text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "reads the actions of the pointer, with the unions which the file does not write" $ do
+      found <- parse "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_ENTER\", _keyAction = Action.Click Button.Left }, { _keyModifiers = [] : List Modifier, _key = \"KEY_A\", _keyAction = Action.Scroll Direction.Right }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_EQUAL\", _keyAction = Action.ScaleWindow Scale.Larger }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_M\", _keyAction = Action.MoveWindow }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SPACE\", _keyAction = Action.Hold Button.Middle } ] }"
+      fmap (map _keyAction . _keyBindings) found `shouldBe` Right [Click ButtonLeft, Scroll DirectionRight, ScaleWindow Larger, MoveWindow, Hold ButtonMiddle]
+    it "does not take a button which does not exist" $ do
+      found <- parse "{ _keyBindings = [ { _keyModifiers = [] : List Modifier, _key = \"KEY_A\", _keyAction = Action.Click Button.Back } ] }"
+      found `shouldSatisfy` either (const True) (const False)
     it "reads a file which ends with a comment and no line break" $ do
       text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")
