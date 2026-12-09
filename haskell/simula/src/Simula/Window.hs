@@ -23,6 +23,8 @@ module Simula.Window
 
     -- * Moving and scaling
     scaledBy,
+    requestedSize,
+    displayScale,
     grabOffset,
     grabbedPose,
 
@@ -172,11 +174,29 @@ approachAngle rate delta current target = current + wrapped * (1 - exp (negate r
 
 -- Moving and scaling ------------------------------------------------------------
 
--- | The scale of a window after the wheel has turned the number of steps (positive
--- to enlarge): every step is a tenth larger, or smaller by as much. The scale is
--- held between a quarter and four times the size of the window.
+-- | The zoom of a window after the number of steps (positive to enlarge): every step
+-- is a tenth larger, or smaller by as much. The zoom is held between a quarter and
+-- four times the size of the window at the start.
 scaledBy :: Int -> Float -> Float
 scaledBy steps scale = max 0.25 (min 4 (scale * 1.1 ^^ steps))
+
+-- | The size in pixels to ask a client for, given the size of its window at the start
+-- and the zoom.
+requestedSize :: (Int, Int) -> Float -> (Int, Int)
+requestedSize (width, height) zoom = (scaled width, scaled height)
+  where
+    scaled pixels = max 1 (round (fromIntegral pixels * zoom))
+
+-- | The scale to show a window at, given the zoom, the size which the client was asked
+-- for and the size its window has now. A client which has done as it was asked has the
+-- size it was asked for, and the window is shown as it is: it has more pixels, and is
+-- larger in the room by as much. A client which has not is shown as much larger as it
+-- was asked to be, with the pixels it has. Without a zoom the window is shown as it
+-- is, whatever its size, as the client may resize it by itself.
+displayScale :: Float -> (Int, Int) -> (Int, Int) -> Float
+displayScale zoom (askedWidth, _) (width, _)
+  | abs (zoom - 1) < 1.0e-3 || width <= 0 = 1
+  | otherwise = fromIntegral askedWidth / fromIntegral width
 
 -- | Where the center of a window is, seen from the point of it which the mouse holds:
 -- how far to its right and how far upward, in meters. It is given the size of the

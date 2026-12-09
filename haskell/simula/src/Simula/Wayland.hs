@@ -177,6 +177,11 @@ data Window = Window
     -- | Whether a window which follows the head has been put in its place yet. It
     -- is put there at once the first time, and then moves toward it.
     windowSettled :: Bool,
+    -- | The size of the window of a client at the start, in pixels, which the zoom is
+    -- counted from. Not known until the client has said.
+    windowBase :: Maybe (Int, Int),
+    -- | How much larger than at the start the client is asked to draw its window
+    windowZoom :: Float,
     windowListeners :: [Listener]
   }
 
@@ -193,7 +198,7 @@ data Grab = Grab
 -- | A window which has not been shown yet.
 newWindow :: WindowId -> Kind -> Maybe WindowId -> Ptr Surface -> [Listener] -> Window
 newWindow identifier kind parentId surface =
-  Window identifier kind parentId surface Nothing Nothing Nothing Nothing [] False 0 False 0 False
+  Window identifier kind parentId surface Nothing Nothing Nothing Nothing [] False 0 False 0 False Nothing 1
 
 -- | What changes while the compositor runs.
 data State = State
@@ -534,6 +539,7 @@ processServer delta w = do
   placed <- windows <$> readState w
   forM_ placed (placeOnParent w)
   followHeads delta w
+  settleZoom w
   -- The pointer is the head, which moves without any event of the engine
   updatePointer w
   -- Frees what is due first, so that the clients hear of the buffers which are
@@ -1133,7 +1139,7 @@ runCommand command w = case command of
   Do (Hold button) -> holdButton w button
   Do (Scroll direction) -> scrollPointer w direction
   Do MoveWindow -> moveWindow w
-  Do (ScaleWindow scale) -> void (scaleHovered w (case scale of Larger -> 1; Smaller -> -1))
+  Do (ScaleWindow scale) -> zoomHovered w (case scale of Larger -> 1; Smaller -> -1)
   ToggleCapture -> toggleCapture w
 
 -- | What a key of the compositor does when it is released, after it has run. A key
@@ -1288,20 +1294,38 @@ startGrab w = do
           pure True
     _ -> pure False
 
--- | Makes the window under the pointer larger by the steps, or smaller for a negative
--- number.
-scaleHovered :: Server -> Int -> GodotM Bool
-scaleHovered w steps = do
+-- | Asks the client of the window under the pointer to draw it larger by the steps, or
+-- smaller for a negative number: a tenth for each, from the size it had at the start.
+-- How the window is shown follows from what the client does (see 'settleZoom').
+zoomHovered :: Server -> Int -> GodotM ()
+zoomHovered w steps = do
   current <- readState w
-  case hovered current >>= (`findWindow` windows current) of
-    Just window
-      | KindToplevel _ <- windowKind window,
-        Just shown <- windowShown window -> do
-          Vector3 scale _ _ <- node3DGetScale (shownNode shown)
-          let scaled = scaledBy steps scale
-          node3DSetScale (shownNode shown) (Vector3 scaled scaled scaled)
-          pure True
-    _ -> pure False
+  forM_ (hovered current >>= (`findWindow` windows current)) $ \window ->
+    case (windowKind window, windowBase window) of
+      (KindToplevel toplevel, Just base) -> do
+        let zoom = scaledBy steps (windowZoom window)
+            (width, height) = requestedSize base zoom
+        modifyWindow w (windowId window) (\x -> x {windowZoom = zoom})
+        toplevelSetSize toplevel width height
+      _ -> pure ()
+
+-- | Keeps what a window is shown at in step with what its client does. The size of its
+-- window at the start is noted when it is first known. After that the window is shown as
+-- much larger as the client was asked to make it, with the pixels it has (see
+-- 'displayScale'), so that a client which does not do as it is asked is larger all the same.
+settleZoom :: Server -> GodotM ()
+settleZoom w = do
+  everyone <- windows <$> readState w
+  forM_ everyone $ \window -> case windowKind window of
+    KindToplevel toplevel -> do
+      Box _ _ width height <- toplevelGeometry toplevel
+      case windowBase window of
+        Nothing -> when (width > 0 && height > 0) $ modifyWindow w (windowId window) (\x -> x {windowBase = Just (width, height)})
+        Just base -> forM_ (windowShown window) $ \shown -> do
+          let scale = displayScale (windowZoom window) (requestedSize base (windowZoom window)) (width, height)
+          Vector3 now _ _ <- node3DGetScale (shownNode shown)
+          when (abs (now - scale) > 1.0e-4) $ node3DSetScale (shownNode shown) (Vector3 scale scale scale)
+    _ -> pure ()
 
 keyPressed :: Server -> Word32 -> Key -> Bool -> GodotM ()
 keyPressed w time code pressed = do

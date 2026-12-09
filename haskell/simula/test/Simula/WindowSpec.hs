@@ -195,6 +195,31 @@ spec = do
       scaledBy (-100) 1 `shouldBe` 0.25
       scaledBy 100 1 `shouldBe` 4
 
+  describe "requestedSize" $ do
+    it "is the size at the start without a zoom" $
+      requestedSize (800, 600) 1 `shouldBe` (800, 600)
+    it "grows and shrinks both sides with the zoom, to whole pixels" $ do
+      requestedSize (800, 600) 1.5 `shouldBe` (1200, 900)
+      requestedSize (800, 600) 0.25 `shouldBe` (200, 150)
+      requestedSize (801, 601) 1.1 `shouldBe` (881, 661)
+    it "never asks for nothing" $
+      requestedSize (1, 1) 0.25 `shouldBe` (1, 1)
+
+  describe "displayScale" $ do
+    it "shows a window as it is when the client has done as it was asked" $
+      displayScale 2 (1600, 1200) (1600, 1200) `shouldSatisfy` near 1
+    it "shows a window as much larger as it was asked to be when the client has not" $ do
+      displayScale 2 (1600, 1200) (800, 600) `shouldSatisfy` near 2
+      displayScale 0.5 (400, 300) (800, 600) `shouldSatisfy` near 0.5
+    it "is in between when the client has done part of it, as one which keeps to whole cells does" $
+      displayScale 2 (1600, 1200) (1596, 1200) `shouldSatisfy` near (1600 / 1596)
+    it "leaves a window which is not zoomed as it is, whatever the client makes its size" $
+      displayScale 1 (800, 600) (1000, 700) `shouldBe` 1
+    it "treats a zoom which has come back to 1 by steps as none" $
+      displayScale (scaledBy (-3) (scaledBy 3 1)) (800, 600) (1000, 700) `shouldBe` 1
+    it "does not divide by zero" $
+      displayScale 2 (1600, 1200) (0, 0) `shouldBe` 1
+
   describe "grabOffset" $ do
     it "is nothing where the center is held" $
       grabOffset (1000, 600) (500, 300) 1 `shouldBe` (0, 0)
