@@ -63,6 +63,13 @@ Each phase is developed on its own topic branch.
      front of the player once, like a window. The margins and the exclusive
      zones have no effect. A layer surface which wants the keyboard gets the focus, which goes back to the window which
      had it before when the surface goes (the binding of `TerminateWindow` closes it).
+   - [x] The keys of the compositor, which are the bindings of `_keyBindings` of the configuration (see below), and the
+     key which captures the mouse.
+   - [x] While the mouse is captured, the compositor which the game runs under is kept from taking its own shortcuts
+     (`keyboard-shortcuts-inhibit`; the game has to be a Wayland client), and `HYPRLAND_INSTANCE_SIGNATURE` is taken out
+     of the environment of the programs which Simula starts, so that a bar does not show the workspaces of the Hyprland
+     which Simula runs under.
+   - [ ] Verify by hand on a headset that the windows can be moved and scaled with the mouse (see Other features).
    - Not in this phase: `xwayland-satellite` for X11 clients (phase 5), and the clipboard.
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
@@ -102,13 +109,18 @@ Each phase is developed on its own topic branch.
 1. **Other features**
 
    - [x] The configuration file `config.dhall` (see Configuration): it is read from `$XDG_CONFIG_HOME/Simula`, made with
-     the defaults when there is none, and has only the fields which have an effect: the key bindings, and the working
-     directory of the programs which `Shell` runs, the layers which follow the head and the size of the view.
+     the defaults when there is none, and has only the fields which have an effect: the key bindings, the working
+     directory of the programs which `Shell` runs, the layers which follow the head, the size of the view and the
+     modifiers for moving and scaling the windows. The unions it uses (`Modifier`, `Action` and `Layer`) are defined by
+     Simula, so the file does not write them.
    - [ ] The fields of the original which are not in the schema until their features are made: the starting apps,
      the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
      the environments.
-   - [x] Moving and scaling the windows with the mouse of the PC (see Wayland integration). With the controllers of a
-     headset it waits for VR input.
+   - [x] Moving and scaling the windows with the mouse of the PC: the left button carries a window around the player and
+     the wheel scales it, while the modifiers of `_windowModifiers` are held. With the controllers of a headset it waits
+     for VR input.
+   - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `head-yaw`, `head-pitch`,
+     `head-walk`).
    - [ ] The launcher, workspaces, X11 clients (`xwayland-satellite`), the view of the
      webcam of the headset, screenshots and recording, and the rest of the original features. The scope is decided
      later.
