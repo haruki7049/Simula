@@ -151,6 +151,20 @@ spec = do
       named `shouldNotBe` text
       found <- parseConfiguration "." named
       fmap (_width . _followView) found `shouldBe` Right 20
+    it "takes a file without the modifiers of the windows to have the default" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _windowModifiers found `shouldBe` Right [Meta]
+    it "reads the modifiers of the windows" $ do
+      text <- sample
+      let named = withField "_windowModifiers = [ Modifier.Alt, Modifier.Shift ]" text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _windowModifiers found `shouldBe` Right [Alt, Shift]
+    it "reads no modifiers, which turns the gestures off" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_windowModifiers = [] : List Modifier" text)
+      fmap _windowModifiers found `shouldBe` Right []
     it "reads a file which ends with a comment and no line break" $ do
       text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")

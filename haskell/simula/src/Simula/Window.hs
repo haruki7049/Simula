@@ -21,6 +21,11 @@ module Simula.Window
     approach,
     approachAngle,
 
+    -- * Moving and scaling
+    scaledBy,
+    grabOffset,
+    grabbedPose,
+
     -- * Surfaces on a window
     childCenter,
     layerDepth,
@@ -28,6 +33,8 @@ module Simula.Window
     -- * Pointing
     Frame (..),
     frameOfRows,
+    scaleOfFrame,
+    unscaled,
     rayHit,
   )
 where
@@ -163,6 +170,36 @@ approachAngle rate delta current target = current + wrapped * (1 - exp (negate r
     gap = target - current
     wrapped = gap - 2 * pi * fromIntegral (round (gap / (2 * pi)) :: Int)
 
+-- Moving and scaling ------------------------------------------------------------
+
+-- | The scale of a window after the wheel has turned the number of steps (positive
+-- to enlarge): every step is a tenth larger, or smaller by as much. The scale is
+-- held between a quarter and four times the size of the window.
+scaledBy :: Int -> Float -> Float
+scaledBy steps scale = max 0.25 (min 4 (scale * 1.1 ^^ steps))
+
+-- | Where the center of a window is, seen from the point of it which the mouse holds:
+-- how far to its right and how far upward, in meters. It is given the size of the
+-- window in pixels, the position of that point in pixels from the top left corner,
+-- and the scale of the window.
+grabOffset :: (Int, Int) -> (Double, Double) -> Float -> (Float, Float)
+grabOffset (width, height) (x, y) scale =
+  ( (fromIntegral width / 2 - realToFrac x) / pixelsPerMeter * scale,
+    (realToFrac y - fromIntegral height / 2) / pixelsPerMeter * scale
+  )
+
+-- | Where a window which is held goes, given the origin of the ray of the mouse, its
+-- direction, how far along it the window was held and the offset of its center from
+-- the point which is held (see 'grabOffset'). The window is turned to face the
+-- player, as a window which follows the head is (see 'facingHead'), so it is
+-- carried around the player at the same distance. The result is the position, the
+-- yaw and the pitch.
+grabbedPose :: Vector3 -> Vector3 -> Float -> (Float, Float) -> (Vector3, Float, Float)
+grabbedPose origin direction distance (right, up) = (Vector3 (hx + rx * right + ux * up) (hy + ry * right + uy * up) (hz + rz * right + uz * up), yaw, pitch)
+  where
+    (Vector3 hx hy hz, yaw, pitch) = facingHead origin direction distance
+    (Vector3 rx ry rz, Vector3 ux uy uz) = headAxes yaw pitch
+
 -- Surfaces on a window ----------------------------------------------------------
 
 -- | Where the center of a surface which sits on another one goes, in meters, in
@@ -200,6 +237,20 @@ data Frame = Frame
 frameOfRows :: Vector3 -> Vector3 -> Vector3 -> Vector3 -> Frame
 frameOfRows origin (Vector3 xx xy xz) (Vector3 yx yy yz) (Vector3 zx zy zz) =
   Frame origin (Vector3 xx yx zx) (Vector3 xy yy zy) (Vector3 xz yz zz)
+
+-- | How many times larger than its size the window is, which the length of its axes
+-- says.
+scaleOfFrame :: Frame -> Float
+scaleOfFrame frame = sqrt (dot (frameX frame) (frameX frame))
+
+-- | The same frame with axes of length one, so that 'rayHit' can measure it.
+unscaled :: Frame -> Frame
+unscaled frame
+  | scale < 1.0e-6 = frame
+  | otherwise = frame {frameX = divide (frameX frame), frameY = divide (frameY frame), frameZ = divide (frameZ frame)}
+  where
+    scale = scaleOfFrame frame
+    divide (Vector3 a b c) = Vector3 (a / scale) (b / scale) (c / scale)
 
 dot :: Vector3 -> Vector3 -> Float
 dot (Vector3 a b c) (Vector3 d e f) = a * d + b * e + c * f

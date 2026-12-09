@@ -110,7 +110,10 @@ data Configuration = Configuration
     -- original.
     _followLayers :: [Layer],
     -- | The view which those layers are put in. Not in the original.
-    _followView :: FollowView
+    _followView :: FollowView,
+    -- | The modifiers which are held to move a window with the mouse (the left
+    -- button) and to scale it (the wheel). None turns both off. Not in the original.
+    _windowModifiers :: [Modifier]
   }
   deriving (Eq, Generic, Show)
 
@@ -141,7 +144,8 @@ defaultConfiguration =
         ],
       _workingDirectory = Nothing,
       _followLayers = [Bottom, Top, Overlay],
-      _followView = FollowView {_height = 15, _width = 25}
+      _followView = FollowView {_height = 15, _width = 25},
+      _windowModifiers = [Meta]
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -197,6 +201,11 @@ renderConfiguration configuration =
         "-- their anchors say in the view: a bar at the top stays at the top. It is not in the",
         "-- original. The surfaces of the other layers are put in front of you once, like a window.",
         "--",
+        "-- _windowModifiers are the modifiers which you hold to move a window with the mouse (hold",
+        "-- the left button, and the window goes where the mouse points, at the same distance from",
+        "-- you) and to scale it (turn the wheel). They work only while the mouse is captured, like the",
+        "-- key bindings. An empty list turns both off. It is not in the original.",
+        "--",
         "-- _followView is the view which those surfaces are put in, in degrees from the center of",
         "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
         "-- put at that angle above the center. Make it smaller to bring the bars nearer to the",
@@ -232,13 +241,13 @@ generateConfiguration directory = do
 --
 -- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@ or @_followView@ is taken to have those of
+-- @_followLayers@, @_followView@ or @_windowModifiers@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " } }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _windowModifiers = " ++ modifiersText ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"
@@ -254,6 +263,10 @@ typeDefinitions =
       Text.pack "let Layer = " <> Dhall.Core.pretty (declared (inject :: Encoder Layer)),
       Text.pack "in"
     ]
+
+-- | The default of @_windowModifiers@, as Dhall.
+modifiersText :: String
+modifiersText = "[" ++ intercalate ", " ["Modifier." ++ show modifier | modifier <- _windowModifiers defaultConfiguration] ++ "]"
 
 -- | The default of @_followLayers@, as Dhall.
 followLayersText :: String

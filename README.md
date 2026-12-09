@@ -77,6 +77,12 @@ Each phase is developed on its own topic branch.
    | `TerminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
    | `Shell` | `Super` + `/` (`foot`, a terminal) | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory; `HYPRLAND_INSTANCE_SIGNATURE` is taken out of its environment, so that a bar does not show the workspaces of the Hyprland Simula runs under |
 
+   The windows of clients are moved and scaled with the mouse while the modifiers of `_windowModifiers` are held (`Super` by
+   default), and only while the mouse is captured: hold the left button over a window, and it goes where the mouse points,
+   turned to face you, at the same distance from you; turn the wheel over a window to make it larger or smaller (a tenth
+   for each step, between a quarter and four times its size). Only the size it is shown at changes, not the size the client
+   draws it at. Popups, subsurfaces and layer surfaces are not moved or scaled; an empty list turns both off.
+
    The key which captures the mouse, or gives it back, is the same for everyone and is not in the configuration: `Super` +
    `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).
    The modifier keys themselves still go to the focused client, and a binding must have exactly the modifiers it names.
@@ -86,7 +92,9 @@ Each phase is developed on its own topic branch.
    and the left button, by default). That works only if the game is a Wayland client: start it with
    `--display-driver wayland`, as Godot starts on X11 (XWayland) otherwise, and the log says which it is.
 
-   A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DMABUF=copy`
+   A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DEBUG_KEYS=1`
+   tells in the log of every key which the engine hands over, to find out what a keyboard or an input method makes of the
+   keys. `SIMULA_DMABUF=copy`
    makes every DMA-BUF be copied through the CPU, to find out whether the import of the GPU is at fault.
 
 1. **Other features**
@@ -97,7 +105,9 @@ Each phase is developed on its own topic branch.
    - [ ] The fields of the original which are not in the schema until their features are made: the starting apps,
      the remappings, the default resolution and scale of a window, the sensitivity of the mouse, and
      the environments.
-   - [ ] The launcher, moving and scaling the windows, workspaces, X11 clients (`xwayland-satellite`), the view of the
+   - [x] Moving and scaling the windows with the mouse of the PC (see Wayland integration). With the controllers of a
+     headset it waits for VR input.
+   - [ ] The launcher, workspaces, X11 clients (`xwayland-satellite`), the view of the
      webcam of the headset, screenshots and recording, and the rest of the original features. The scope is decided
      later.
 
@@ -137,6 +147,7 @@ one of them is not read. `_keyBindings` is the only field the file must have. Th
 | --- | --- | --- |
 | `_workingDirectory` | `Optional Text` | Where the programs which Simula starts begin. Without it, or with `None Text`, the home directory |
 | `_followView` | `{ _height : Double, _width : Double }` | The view which those surfaces are put in, in degrees from its center; the view of a headset is smaller than its field of view. `_height` is the angle to its top and its bottom, where a bar anchored to an edge is put. `_width` is the same to its left and its right; a layer surface anchored to both sides (which asks for a width of 0) is as wide as that view. Both are between 1 and 80. Without it, `{ _height = 15.0, _width = 25.0 }` (both fields must be given) |
+| `_windowModifiers` | `List Modifier` | The modifiers which are held to move a window (the left button) and to scale it (the wheel); see above. Without it, `Meta`. `[] : List Modifier` turns both off |
 | `_followLayers` | `List Layer` | The layers of the layer shell (`Layer.Background`, `Bottom`, `Top`, `Overlay`) whose surfaces follow the head. Without it, `Bottom`, `Top` and `Overlay` |
 
 The file may leave `_workingDirectory` out. To set it, add it to the record:

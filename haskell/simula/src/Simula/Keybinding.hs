@@ -15,6 +15,7 @@ module Simula.Keybinding
     captureBinding,
     KeyState,
     initialKeyState,
+    heldModifiers,
     KeyRoute (..),
     routeKey,
   )
@@ -114,6 +115,10 @@ data KeyRoute
   | -- | A repeat of a key of a client: the client repeats keys by itself
     Ignore
   deriving (Eq, Show)
+
+-- | The modifiers which are held.
+heldModifiers :: KeyState -> Set Modifier
+heldModifiers = held
 
 modifierOf :: Key -> Maybe Modifier
 modifierOf key = case key of

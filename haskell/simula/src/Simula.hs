@@ -50,6 +50,7 @@ import Simula.Config (Configuration (..), FollowView (..), KeyboardShortcut (..)
 import Simula.Keybinding (bindingsFrom)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
 import Simula.Wayland (Server, processServer, serverInput, startServer, stopServer)
+import Data.Set qualified as Set
 import System.Environment (lookupEnv)
 
 -- | What @_ready@ builds, and what changes while the game runs.
@@ -123,7 +124,7 @@ ready root = do
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         let view = _followView (settingsConfiguration settings)
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view))
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (Set.fromList (_windowModifiers (settingsConfiguration settings)))
       else pure Nothing
   debug <- liftIO (lookupEnv "SIMULA_DEBUG_HEAD")
   motion <- case debug of

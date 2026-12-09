@@ -184,3 +184,50 @@ spec = do
     it "is held between 1 and 80 degrees" $ do
       viewWidth 0 `shouldBe` viewWidth 1
       viewWidth 90 `shouldBe` viewWidth 80
+
+  describe "scaledBy" $ do
+    it "makes the window a tenth larger with a step of the wheel, or smaller" $ do
+      scaledBy 1 1 `shouldSatisfy` near 1.1
+      scaledBy (-1) 1 `shouldSatisfy` near (1 / 1.1)
+    it "turns back to where it began" $
+      scaledBy (-3) (scaledBy 3 1) `shouldSatisfy` near 1
+    it "is held between a quarter and four times the size" $ do
+      scaledBy (-100) 1 `shouldBe` 0.25
+      scaledBy 100 1 `shouldBe` 4
+
+  describe "grabOffset" $ do
+    it "is nothing where the center is held" $
+      grabOffset (1000, 600) (500, 300) 1 `shouldBe` (0, 0)
+    it "puts the center to the right of a point on the left, and above one at the bottom" $ do
+      -- 100 pixels to the left of the center and 50 pixels below it
+      let (right, up) = grabOffset (1000, 600) (400, 350) 1
+      right `shouldSatisfy` near 0.1
+      up `shouldSatisfy` near 0.05
+    it "grows with the scale" $ do
+      let (right, _) = grabOffset (1000, 600) (400, 300) 2
+      right `shouldSatisfy` near 0.2
+
+  describe "grabbedPose" $ do
+    it "puts the held point straight ahead, and faces the player, when the center is held" $ do
+      let (position, yaw, pitch) = grabbedPose (Vector3 0 1.6 0) (Vector3 0 0 (-1)) 1.5 (0, 0)
+      position `shouldSatisfy` nearPoint (Vector3 0 1.6 (-1.5))
+      yaw `shouldSatisfy` near 0
+      pitch `shouldSatisfy` near 0
+    it "keeps the center at its offset from the held point, as the player sees it" $ do
+      let (position, _, _) = grabbedPose (Vector3 0 1.6 0) (Vector3 0 0 (-1)) 1.5 (0.2, 0.1)
+      position `shouldSatisfy` nearPoint (Vector3 0.2 1.7 (-1.5))
+    it "turns with the direction of the ray" $ do
+      -- To the left of the player, which is where yaw is positive
+      let (_, yaw, _) = grabbedPose (Vector3 0 0 0) (Vector3 (-1) 0 0) 1.5 (0, 0)
+      yaw `shouldSatisfy` near (pi / 2)
+
+  describe "scaleOfFrame and unscaled" $ do
+    it "read the scale from the length of the axes" $
+      scaleOfFrame (Frame (Vector3 0 0 0) (Vector3 2 0 0) (Vector3 0 2 0) (Vector3 0 0 2)) `shouldSatisfy` near 2
+    it "give axes of length one" $
+      scaleOfFrame (unscaled (Frame (Vector3 0 0 0) (Vector3 2 0 0) (Vector3 0 2 0) (Vector3 0 0 2))) `shouldSatisfy` near 1
+    it "let a window which is twice as large be hit twice as far from its center" $ do
+      -- 1 m wide at a scale of 2 is 2 m wide: a ray 0.75 m from the center hits it
+      let frame = Frame (Vector3 0 0 (-2)) (Vector3 2 0 0) (Vector3 0 2 0) (Vector3 0 0 2)
+          hit = rayHit (unscaled frame) (1000, 1000) (pixelsPerMeter / scaleOfFrame frame) (Vector3 0.75 0 0) (Vector3 0 0 (-1))
+      fmap (\(_, x, _) -> x) hit `shouldBe` Just 875
