@@ -123,7 +123,7 @@ and reads it. It never writes a file which is there. The file is readable by its
 The fields are those of the original Simula which have an effect, with some differences, so a `config.dhall` of the
 original is not read as it is; see `haskell/simula/test/data/sample-config.dhall` for a file which is read. The key
 bindings are made of Dhall unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.Shell "foot" }`
-instead of the two texts of the original. The fields of the original for features which are not made yet (`_backend`,
+instead of the two texts of the original. Simula defines the unions `Modifier`, `Action` and `Layer` for the file, so the file does not write them (a file which defines its own keeps them). The fields of the original for features which are not made yet (`_backend`,
 `_startingApps`, `_defaultWindowResolution`, `_defaultWindowScale`, `_mouseSensitivityScaler`, `_keyRemappings`,
 `_environmentDefault` and `_scenes`) are not in the schema; a field is added with its feature, and a file which still has
 one of them is not read. `_keyBindings` is the only field the file must have. The others are new:

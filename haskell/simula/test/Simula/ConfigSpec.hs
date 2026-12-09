@@ -206,16 +206,19 @@ spec = do
       Right written <- parseConfiguration "." text
       found <- parseConfiguration "." (renderConfiguration written)
       found `shouldBe` Right written
-    it "names the unions once, at the top" $ do
+    it "names the unions, and leaves their definitions to Simula" $ do
       let text = Text.unpack (renderConfiguration defaultConfiguration)
-      text `shouldSatisfy` isIn "let Action = < TerminateWindow | Shell : Text >"
       text `shouldSatisfy` isIn "Action.TerminateWindow"
-      text `shouldSatisfy` isIn "let Layer = < Background | Bottom | Top | Overlay >"
       text `shouldSatisfy` isIn "Layer.Bottom"
+      text `shouldSatisfy` (not . isIn "let ")
 
-  describe "withDefaults" $
+  describe "withDefaults" $ do
+    it "defines the unions, so that a file need not" $ do
+      found <- parse "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_A\", _keyAction = Action.Shell \"foot\" } ], _followLayers = [ Layer.Top ] }"
+      fmap _keyBindings found `shouldBe` Right [KeyboardShortcut [Meta] "KEY_A" (Shell "foot")]
+      fmap _followLayers found `shouldBe` Right [Top]
     it "puts the fields which a file may leave out before the file" $
-      withDefaults (Text.pack "{ a = 1 }") `shouldSatisfy` Text.isPrefixOf (Text.pack "{ _workingDirectory = None Text, _followLayers = ")
+      withDefaults (Text.pack "{ a = 1 }") `shouldSatisfy` Text.isInfixOf (Text.pack "{ _workingDirectory = None Text, _followLayers = ")
 
   describe "loadSettingsFrom" $ do
     it "makes the file with the defaults when there is none, and uses it" $

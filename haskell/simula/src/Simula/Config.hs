@@ -166,20 +166,13 @@ configDirectory xdgConfigHome home = base </> "Simula"
 -- what the file is. The text is Dhall, which reads back as the same configuration.
 renderConfiguration :: Configuration -> Text
 renderConfiguration configuration =
-  Text.unlines (map Text.pack header) <> Text.pack "\n" <> typeDefinitions <> body <> Text.pack "\n"
+  Text.unlines (map Text.pack header) <> Text.pack "\n" <> body <> Text.pack "\n"
   where
-    -- The unions are named once at the top, so that a binding reads Action.TerminateWindow
+    -- The unions are named by 'withDefaults', so that a binding reads Action.TerminateWindow
     -- and not the whole union with its name after it.
     named :: (Encoder a) -> String -> Text -> Text
     named encoder name = Text.replace (Dhall.Core.pretty (declared encoder)) (Text.pack name)
     body = named (inject :: Encoder Layer) "Layer" (named (inject :: Encoder Action) "Action" (named (inject :: Encoder Modifier) "Modifier" (Dhall.Core.pretty (embed inject configuration))))
-    typeDefinitions =
-      Text.unlines
-        [ Text.pack "let Modifier = " <> Dhall.Core.pretty (declared (inject :: Encoder Modifier)),
-          Text.pack "let Action = " <> Dhall.Core.pretty (declared (inject :: Encoder Action)),
-          Text.pack "let Layer = " <> Dhall.Core.pretty (declared (inject :: Encoder Layer)),
-          Text.pack "in"
-        ]
     header =
       [ "-- The configuration of Simula. Simula made this file with the defaults, as there was none.",
         "-- Change it as you like: Simula does not write it again.",
@@ -189,8 +182,9 @@ renderConfiguration configuration =
         "-- not made yet are not here.",
         "--",
         "-- A key binding is the modifiers which are held, the name of the key and an action. The",
-        "-- modifiers and the actions are the alternatives of the unions Modifier and Action below,",
-        "-- so a name which does not exist is an error of types. Only the actions which are done",
+        "-- modifiers and the actions are the alternatives of the unions Modifier and Action, which",
+        "-- Simula defines for this file (as it does Layer), so you need not write them. A name",
+        "-- which does not exist is an error of types. Only the actions which are done",
         "-- can be named. Action.Shell runs a command of the shell: Action.Shell \"firefox\". The",
         "-- name of a key is KEY_ and the name of Godot: KEY_SLASH, KEY_F12.",
         "--",
@@ -231,18 +225,34 @@ generateConfiguration directory = do
 
 -- Reading it ------------------------------------------------------------------
 
--- | The text of a configuration file with the fields which the file may leave out.
--- The fields of the file take the place of these, so a file which has no
+-- | The text of a configuration file with the unions @Modifier@, @Action@ and
+-- @Layer@, which the file may use without defining them, and with the fields which
+-- the file may leave out. A file which defines a union of its own, as the files which
+-- Simula made before did, keeps its definition.
+--
+-- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
 -- @_followLayers@ or @_followView@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
-    [ Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " } }\n  // ("),
+    [ typeDefinitions,
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " } }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"
+    ]
+
+-- | The unions of the configuration, named, as the @let@ bindings which come before
+-- an expression.
+typeDefinitions :: Text
+typeDefinitions =
+  Text.unlines
+    [ Text.pack "let Modifier = " <> Dhall.Core.pretty (declared (inject :: Encoder Modifier)),
+      Text.pack "let Action = " <> Dhall.Core.pretty (declared (inject :: Encoder Action)),
+      Text.pack "let Layer = " <> Dhall.Core.pretty (declared (inject :: Encoder Layer)),
+      Text.pack "in"
     ]
 
 -- | The default of @_followLayers@, as Dhall.
