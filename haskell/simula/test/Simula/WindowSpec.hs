@@ -39,6 +39,16 @@ spec = do
     it "is at least a unit wide and high" $
       logicalSize 4 (2, 3) `shouldBe` (1, 1)
 
+  describe "outputPixels" $ do
+    it "is the size in units at a scale of 1" $
+      outputPixels 1 (1920, 1080) `shouldBe` (1920, 1080)
+    it "has as many times the pixels as the scale says, for the same units" $ do
+      outputPixels 2 (1920, 1080) `shouldBe` (3840, 2160)
+      -- What a client draws for those units at that scale is as large as at a scale of 1
+      logicalSize 2 (outputPixels 2 (1920, 1080)) `shouldBe` (1920, 1080)
+    it "takes a scale which is below 1 as 1" $
+      outputPixels 0 (1920, 1080) `shouldBe` (1920, 1080)
+
   describe "placeAhead" $ do
     it "puts the window in front of the camera at the height of its eyes" $ do
       let (Vector3 x y z, _) = placeAhead (Vector3 1 1.6 2) (Vector3 0 0 (-1)) 1.5

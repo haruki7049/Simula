@@ -323,17 +323,14 @@ windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (wind
 
 -- Life cycle ------------------------------------------------------------------
 
--- | The size in pixels of the output, which tells the clients how large the screen
--- is. Nothing is drawn on it.
+-- | The size in units of the output, which tells the clients how large the screen
+-- is. Nothing is drawn on it. Its size in pixels is that many more by the scale of
+-- the output (see 'outputPixels'), so that the units, which what is put in the room
+-- goes by, are the same whatever the scale is.
 outputWidth, outputHeight :: Int
 outputWidth = 1920
 outputHeight = 1080
 
--- | The scale of the output, which every client is told of: how many pixels it is to
--- draw for every unit of its windows. The same for all of the windows. 1 leaves
--- things as they were; what the scale is to be is not decided yet.
-simulaOutputScale :: Float
-simulaOutputScale = 1
 
 -- | The device of the GPU which Godot renders with. The images of the windows are
 -- made on it, so the renderer has to be one which uses it (Forward+ or Mobile).
@@ -398,17 +395,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Bool -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle holding debugging = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding debugging presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Bool -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle holding debugging presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -431,12 +428,14 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   -- screen is.
   backendPtr <- headlessBackendCreate displayPtr
   _ <- backendStart backendPtr
-  madeOutput <- outputCreate backendPtr displayPtr outputWidth outputHeight
+  let (pixelsWide, pixelsHigh) = outputPixels scale (outputWidth, outputHeight)
+  madeOutput <- outputCreate backendPtr displayPtr pixelsWide pixelsHigh
   when (isNothing madeOutput) $
     say "[WAYLAND] Could not make an output; clients which need one will not start"
   forM_ madeOutput $ \made -> do
-    scaled <- outputSetScale made simulaOutputScale
-    unless scaled $ say ("[WAYLAND] The output did not take the scale " ++ show simulaOutputScale)
+    scaled <- outputSetScale made (fromIntegral scale)
+    unless scaled $ say ("[WAYLAND] The output did not take the scale " ++ show scale)
+    when (scale > 1) $ say ("[WAYLAND] The output is " ++ show pixelsWide ++ "x" ++ show pixelsHigh ++ " pixels at a scale of " ++ show scale ++ ", " ++ show outputWidth ++ "x" ++ show outputHeight ++ " units")
   mode <- liftIO (lookupEnv "SIMULA_DMABUF")
   when (mode == Just "copy") $
     say "[WAYLAND] SIMULA_DMABUF=copy: DMA-BUFs are copied through the CPU, not imported"

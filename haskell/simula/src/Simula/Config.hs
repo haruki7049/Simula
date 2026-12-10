@@ -34,6 +34,10 @@ module Simula.Config
     -- * The working directory
     resolveWorkingDirectory,
 
+    -- * The scale of the output
+    resolveOutputScale,
+    maxOutputScale,
+
     -- * Everything at the start
     Settings (..),
     loadSettings,
@@ -57,6 +61,7 @@ import Dhall.Core qualified
 import Dhall.Src (Src)
 import GHC.Generics (Generic)
 import Lens.Family (set)
+import Numeric.Natural (Natural)
 import Simula.Keybinding (Action (..), Button (..), Direction (..), HoldBehavior (..), Modifier (..), Scale (..))
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getHomeDirectory, removeFile, renameFile)
 import System.Environment (lookupEnv)
@@ -121,7 +126,12 @@ data Configuration = Configuration
     _holdBehavior :: HoldBehavior,
     -- | Whether the room is seen through the cameras of the headset, behind the windows.
     -- Off by default. Not in the original.
-    _passthrough :: Bool
+    _passthrough :: Bool,
+    -- | How many pixels the clients are to draw for every unit of their windows, the
+    -- same for all of the windows: 1 is as it was, 2 is twice as sharp, with a window
+    -- which is as large in the room. A whole number between 1 and 'maxOutputScale'.
+    -- Not in the original.
+    _outputScale :: Natural
   }
   deriving (Eq, Generic, Show)
 
@@ -163,7 +173,8 @@ defaultConfiguration =
       _followLayers = [Bottom, Top, Overlay],
       _followView = FollowView {_height = 15, _width = 25},
       _holdBehavior = WhileHeld,
-      _passthrough = False
+      _passthrough = False,
+      _outputScale = 1
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -232,6 +243,12 @@ renderConfiguration configuration =
         "-- OpenXR runtime can (alpha blend mode). It is False by default, which leaves the room black.",
         "-- It is experimental, and not in the original.",
         "--",
+        "-- _outputScale is how many pixels the clients draw for every unit of their windows: 1 is",
+        "-- as it was, and 2 makes what they draw twice as sharp in the headset, with windows which",
+        "-- are as large in the room. It is a whole number between 1 and 4, the same for every window,",
+        "-- and costs more with every step, as a window has that many times as many pixels in each",
+        "-- direction. It is not in the original.",
+        "--",
         "-- _followView is the view which those surfaces are put in, in degrees from the center of",
         "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
         "-- put at that angle above the center. Make it smaller to bring the bars nearer to the",
@@ -267,13 +284,13 @@ generateConfiguration directory = do
 --
 -- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@, @_followView@, @_holdBehavior@ or @_passthrough@ is taken to have those of
+-- @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@ or @_outputScale@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ " }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"
@@ -375,13 +392,30 @@ resolveWorkingDirectory home (Just named) = case named of
     | isAbsolute named -> (named, Nothing)
     | otherwise -> (home, Just ("the working directory " ++ show named ++ " is not an absolute path, and does not start with ~"))
 
+-- The scale of the output -----------------------------------------------------
+
+-- | The largest scale which the configuration may ask for.
+maxOutputScale :: Int
+maxOutputScale = 4
+
+-- | The scale which the configuration asks for, held between 1 and 'maxOutputScale'.
+-- The second part is what is wrong with it, if anything is, in which case the first
+-- part is the nearest scale which is allowed.
+resolveOutputScale :: Natural -> (Int, Maybe String)
+resolveOutputScale asked
+  | asked < 1 = (1, Just ("_outputScale " ++ show asked ++ " is below 1"))
+  | asked > fromIntegral maxOutputScale = (maxOutputScale, Just ("_outputScale " ++ show asked ++ " is above " ++ show maxOutputScale))
+  | otherwise = (fromIntegral asked, Nothing)
+
 -- Everything at the start -----------------------------------------------------
 
 -- | What Simula takes from the configuration for now.
 data Settings = Settings
   { settingsConfiguration :: Configuration,
     -- | The directory which the programs which Simula starts begin in
-    settingsWorkingDirectory :: FilePath
+    settingsWorkingDirectory :: FilePath,
+    -- | The scale of the output, between 1 and 'maxOutputScale'
+    settingsOutputScale :: Int
   }
 
 -- | Reads the configuration as the environment says, and makes the settings. The
@@ -423,4 +457,6 @@ loadSettingsFrom xdg home = do
         readNotes
           ++ map (++ "; the home directory is used") (maybeToList (pathNote <|> existsNote))
           ++ ["The programs which Simula starts begin in " ++ startDirectory]
-  pure (Settings configuration startDirectory, notes)
+          ++ map (++ "; the scale " ++ show scale ++ " is used") (maybeToList scaleNote)
+      (scale, scaleNote) = resolveOutputScale (_outputScale configuration)
+  pure (Settings configuration startDirectory scale, notes)

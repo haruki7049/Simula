@@ -5,6 +5,7 @@ module Simula.Window
     pixelsPerMeter,
     quadSize,
     logicalSize,
+    outputPixels,
 
     -- * Placement
     spawnDistance,
@@ -69,6 +70,15 @@ logicalSize scale (width, height) = (units width, units height)
   where
     per = max 1 scale
     units pixels = max 1 (pixels `div` per)
+
+-- | The size in pixels of an output whose size in units is given, at the scale: the
+-- clients draw that many more pixels for every unit, and the output has as many
+-- units as it had, so that what they put in it (a window as large as the screen, a bar
+-- as wide as it) is as large in the room.
+outputPixels :: Int -> (Int, Int) -> (Int, Int)
+outputPixels scale (width, height) = (width * per, height * per)
+  where
+    per = max 1 scale
 
 -- Placement -------------------------------------------------------------------
 

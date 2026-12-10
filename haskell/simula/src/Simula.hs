@@ -133,7 +133,7 @@ ready root = do
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         let view = _followView (settingsConfiguration settings)
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (debugKeys debug)
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (settingsOutputScale settings) (debugKeys debug)
       else pure Nothing
   motion <- case debugHead debug of
     Nothing -> pure Nothing

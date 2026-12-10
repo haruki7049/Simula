@@ -77,6 +77,14 @@ spec = do
       directory `shouldBe` "/home/me"
       problem `shouldSatisfy` (/= Nothing)
 
+  describe "resolveOutputScale" $ do
+    it "takes a scale which is allowed as it is" $
+      map resolveOutputScale [1, 2, 4] `shouldBe` [(1, Nothing), (2, Nothing), (4, Nothing)]
+    it "raises 0 to 1, and says so" $
+      resolveOutputScale 0 `shouldSatisfy` (\(scale, note) -> scale == 1 && note /= Nothing)
+    it "lowers a scale above the largest to it, and says so" $
+      resolveOutputScale 5 `shouldSatisfy` (\(scale, note) -> scale == maxOutputScale && note /= Nothing)
+
   describe "parseConfiguration" $ do
     it "reads a configuration file" $ do
       text <- sample
@@ -174,6 +182,24 @@ spec = do
     it "does not take a passthrough which is not a Bool" $ do
       text <- sample
       found <- parseConfiguration "." (withField "_passthrough = \"yes\"" text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "takes a file without the scale of the output to have 1" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _outputScale found `shouldBe` Right 1
+    it "reads the scale of the output" $ do
+      text <- sample
+      let named = withField "_outputScale = 2" text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _outputScale found `shouldBe` Right 2
+    it "does not take a scale of the output which is not a whole number" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_outputScale = 1.5" text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "does not take a negative scale of the output" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_outputScale = -1" text)
       found `shouldSatisfy` either (const True) (const False)
     it "does not take a behavior which does not exist" $ do
       text <- sample
@@ -340,6 +366,22 @@ spec = do
         settingsConfiguration found `shouldBe` defaultConfiguration
         settingsWorkingDirectory found `shouldBe` home
         notes `shouldSatisfy` any (\note -> "the defaults are used" `isIn` note)
+    it "uses the scale of the file for the output" $
+      withHome Nothing $ \home -> do
+        text <- sample
+        Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") (withField "_outputScale = 2" text)
+        (found, notes) <- loadSettingsFrom Nothing home
+        settingsOutputScale found `shouldBe` 2
+        notes `shouldSatisfy` (not . any (isIn "the scale"))
+    it "holds a scale which is not allowed to the nearest, and says so" $
+      withHome Nothing $ \home -> do
+        text <- sample
+        Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") (withField "_outputScale = 9" text)
+        (found, notes) <- loadSettingsFrom Nothing home
+        settingsOutputScale found `shouldBe` maxOutputScale
+        notes `shouldSatisfy` any (isIn "the scale 4 is used")
+    it "has a scale of 1 in the defaults" $ do
+      _outputScale defaultConfiguration `shouldBe` 1
     it "has no working directory in the defaults" $
       _workingDirectory defaultConfiguration `shouldBe` Nothing
   where
