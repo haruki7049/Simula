@@ -82,7 +82,7 @@ struct client {
   struct wl_surface *surface;
   struct xdg_surface *xdg_surface;
   struct xdg_toplevel *toplevel;
-  int buffer_width, buffer_height, color, opaque;
+  int buffer_width, buffer_height, color, opaque, scale;
   int geometry[4];
   int attached;
 
@@ -172,6 +172,8 @@ static const struct wl_callback_listener frame_listener = {.done = frame_done};
 static void attach_window(struct client *client) {
   struct wl_buffer *buffer = solid_buffer(client, client->buffer_width, client->buffer_height,
                                           (uint32_t)client->color, client->opaque);
+  if (client->scale > 1)
+    wl_surface_set_buffer_scale(client->surface, client->scale);
   wl_surface_attach(client->surface, buffer, 0, 0);
   wl_surface_damage_buffer(client->surface, 0, 0, client->buffer_width, client->buffer_height);
   client->last_buffer = buffer;
@@ -418,6 +420,7 @@ static void run_window(struct client *client, struct command_entry *c) {
   client->geometry[3] = c->args[5];
   client->color = c->args[6];
   client->opaque = c->args[7];
+  client->scale = c->args[8];
   client->surface = wl_compositor_create_surface(client->compositor);
   client->xdg_surface = xdg_wm_base_get_xdg_surface(client->wm_base, client->surface);
   xdg_surface_add_listener(client->xdg_surface, &xdg_surface_listener, client);

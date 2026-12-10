@@ -4,6 +4,7 @@ module Simula.Window
   ( -- * Size
     pixelsPerMeter,
     quadSize,
+    logicalSize,
 
     -- * Placement
     spawnDistance,
@@ -53,6 +54,21 @@ pixelsPerMeter = 1000
 -- pixels
 quadSize :: Int -> Int -> Float -> (Float, Float)
 quadSize width height perMeter = (fromIntegral width / perMeter, fromIntegral height / perMeter)
+
+-- | The size of a surface in its own units, which is what a client means by the size
+-- of its window and what it is told positions in, given the scale of its buffer
+-- (@wl_surface.set_buffer_scale@) and the size of the buffer in pixels. A buffer at a
+-- scale of 2 has two pixels for every unit, so a window which is drawn sharper is not
+-- larger. A scale which is below 1 is taken as 1, and a surface is at least a unit
+-- wide and high.
+--
+-- Everything which is put in the room or pointed at goes by this size; only the
+-- images, which hold the pixels, go by the size of the buffer.
+logicalSize :: Int -> (Int, Int) -> (Int, Int)
+logicalSize scale (width, height) = (units width, units height)
+  where
+    per = max 1 scale
+    units pixels = max 1 (pixels `div` per)
 
 -- Placement -------------------------------------------------------------------
 

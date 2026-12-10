@@ -120,6 +120,17 @@ int hswlr_surface_texture_size(struct wlr_surface *surface, uint32_t *width,
   return 1;
 }
 
+// The scale of the buffer of the surface (wl_surface.set_buffer_scale) as of the
+// latest commit: how many pixels of the buffer make one unit of the surface.
+int hswlr_surface_scale(struct wlr_surface *surface) { return surface->current.scale; }
+
+// The size of the surface in its own units, as wlroots works it out from the
+// latest commit: the buffer divided by its scale.
+void hswlr_surface_size(struct wlr_surface *surface, int *width, int *height) {
+  *width = surface->current.width;
+  *height = surface->current.height;
+}
+
 // DRM_FORMAT_ABGR8888, which is the bytes R, G, B, A in memory.
 #define HSWLR_FORMAT_ABGR8888 0x34324241u
 

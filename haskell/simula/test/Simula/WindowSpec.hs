@@ -14,11 +14,30 @@ nearPoint (Vector3 a b c) (Vector3 d e f) = near a d && near b e && near c f
 facingBack :: Frame
 facingBack = Frame (Vector3 0 1 (-2)) (Vector3 1 0 0) (Vector3 0 1 0) (Vector3 0 0 1)
 
+-- | The size of the quad of a buffer with the scale, in meters.
+quadSize' :: Int -> (Int, Int) -> (Float, Float)
+quadSize' scale size = let (w, h) = logicalSize scale size in quadSize w h pixelsPerMeter
+
 spec :: Spec
 spec = do
   describe "quadSize" $
     it "divides the pixels by the density" $
       quadSize 1280 720 1000 `shouldBe` (1.28, 0.72)
+
+  describe "logicalSize" $ do
+    it "is the size of the buffer at a scale of 1" $
+      logicalSize 1 (1280, 720) `shouldBe` (1280, 720)
+    it "divides the buffer by its scale" $ do
+      logicalSize 2 (400, 200) `shouldBe` (200, 100)
+      logicalSize 3 (900, 300) `shouldBe` (300, 100)
+    it "gives a window of the same size in the room whatever the scale is" $
+      -- A client which draws twice as many pixels for the same window is as large
+      quadSize' 2 (400, 200) `shouldBe` quadSize' 1 (200, 100)
+    it "takes a scale which is below 1 as 1" $ do
+      logicalSize 0 (200, 100) `shouldBe` (200, 100)
+      logicalSize (-2) (200, 100) `shouldBe` (200, 100)
+    it "is at least a unit wide and high" $
+      logicalSize 4 (2, 3) `shouldBe` (1, 1)
 
   describe "placeAhead" $ do
     it "puts the window in front of the camera at the height of its eyes" $ do

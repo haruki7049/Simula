@@ -31,7 +31,10 @@ data Commit = Commit
     commitCorner :: [Word8],
     commitInside :: [Word8],
     commitOpaque :: Bool,
-    commitTextureSize :: Maybe (Int, Int)
+    commitTextureSize :: Maybe (Int, Int),
+    -- | The scale of the buffer, and the size of the surface in its own units
+    commitScale :: Int,
+    commitSurfaceSize :: (Int, Int)
   }
   deriving (Eq, Show)
 
@@ -157,9 +160,11 @@ observeCommit surface = do
   damage <- surfaceDamage surface
   opaque <- surfaceOpaque surface
   texture <- surfaceTextureSize surface
+  scale <- surfaceScale surface
+  extent <- surfaceSize surface
   current <- surfaceBuffer surface
   case current of
-    Nothing -> pure (Commit damage Nothing [] [] opaque texture)
+    Nothing -> pure (Commit damage Nothing [] [] opaque texture scale extent)
     Just buffer -> do
       size@(width, height) <- bufferSize buffer
       allocaBytes (width * height * 4) $ \destination -> do
@@ -167,7 +172,7 @@ observeCommit surface = do
         let pixel x y = mapM (\i -> peekByteOff destination ((y * width + x) * 4 + i)) [0 .. 3]
         corner <- if copied then pixel 0 0 else pure []
         inside <- if copied && width > 15 && height > 15 then pixel 15 15 else pure []
-        pure (Commit damage (Just size) corner inside opaque texture)
+        pure (Commit damage (Just size) corner inside opaque texture scale extent)
 
 -- | Waits until the window is shown, and has had a commit.
 mapped :: Rig -> IORef Seen -> IO ()
@@ -238,6 +243,39 @@ specWindow = describe "a window of a client" $ do
       commitInside commit `shouldBe` bytesOf 0xff112233
       -- Without a renderer, the buffer is not a texture
       commitTextureSize commit `shouldBe` Nothing
+
+  it "is as large in units as its buffer has pixels, when the buffer has a scale of 1" $
+    withWindow $ \_ _ _ seen -> do
+      commit <- firstCommit seen
+      commitScale commit `shouldBe` 1
+      commitSurfaceSize commit `shouldBe` (200, 100)
+
+  it "has a surface which is smaller than its buffer by the scale of the buffer" $
+    withTest False $ \rig listeners client -> do
+      seen <- newIORef emptySeen
+      watchToplevels rig listeners seen
+      -- A buffer of 400 by 200 pixels at a scale of 2 is a window of 200 by 100 units
+      openWindow client defaultWindow {windowSize = (400, 200), windowGeometry = (0, 0, 200, 100), windowScale = 2}
+      mapped rig seen
+      commit <- firstCommit seen
+      -- The pixels of the buffer are what the client drew; the scale only says how many make a unit
+      commitSize commit `shouldBe` Just (400, 200)
+      commitScale commit `shouldBe` 2
+      commitSurfaceSize commit `shouldBe` (200, 100)
+      commitCorner commit `shouldBe` bytesOf 0xff112233
+
+  it "tells the damage of a window with a scale in pixels of the buffer" $
+    withTest False $ \rig listeners client -> do
+      seen <- newIORef emptySeen
+      watchToplevels rig listeners seen
+      openWindow client defaultWindow {windowSize = (400, 200), windowGeometry = (0, 0, 200, 100), windowScale = 2}
+      mapped rig seen
+      damageWindow client (40, 60, 100, 80) 0xff102030 0xff405060
+      ok <- dispatchUntil rig ((>= 2) . length . seenCommits <$> readIORef seen)
+      ok `shouldBe` True
+      commit <- secondCommit seen
+      commitDamage commit `shouldBe` Just (Box 40 60 100 80)
+      commitScale commit `shouldBe` 2
 
   it "reads the pixels of a format without alpha as opaque" $
     withTest False $ \rig listeners client -> do

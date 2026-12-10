@@ -67,7 +67,11 @@ data WindowSpec = WindowSpec
     -- | The color as @0xAARRGGBB@
     windowColor :: Int,
     -- | Whether the format has no alpha (XRGB8888)
-    windowOpaque :: Bool
+    windowOpaque :: Bool,
+    -- | The scale of the buffer (@wl_surface.set_buffer_scale@): how many pixels of
+    -- the buffer make one unit of the surface. The size of the buffer is still in
+    -- pixels, so a window of 100 by 50 units at scale 2 has a buffer of 200 by 100.
+    windowScale :: Int
   }
 
 defaultWindow :: WindowSpec
@@ -78,13 +82,14 @@ defaultWindow =
       windowSize = (200, 100),
       windowGeometry = (10, 20, 150, 60),
       windowColor = 0xff112233,
-      windowOpaque = False
+      windowOpaque = False,
+      windowScale = 1
     }
 
 -- | Creates a window. It gets its buffer once the compositor has configured it.
 openWindow :: Ptr Client -> WindowSpec -> IO ()
 openWindow client spec =
-  post client 0 [bw, bh, gx, gy, gw, gh, windowColor spec, if windowOpaque spec then 1 else 0] (windowAppId spec) (windowTitle spec)
+  post client 0 [bw, bh, gx, gy, gw, gh, windowColor spec, if windowOpaque spec then 1 else 0, windowScale spec] (windowAppId spec) (windowTitle spec)
   where
     (bw, bh) = windowSize spec
     (gx, gy, gw, gh) = windowGeometry spec

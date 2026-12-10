@@ -17,6 +17,8 @@ module Wlroots.Compositor
     surfaceMapped,
     surfaceSendFrameDone,
     surfaceTextureSize,
+    surfaceScale,
+    surfaceSize,
     surfaceReadRgba,
 
     -- * Subsurfaces
@@ -133,6 +135,28 @@ surfaceTextureSize surface = liftIO $
         w <- peek width
         h <- peek height
         pure (Just (fromIntegral w, fromIntegral h))
+
+foreign import ccall unsafe "hswlr_surface_scale"
+  c_surfaceScale :: Ptr Surface -> IO CInt
+
+-- | The scale of the buffer of the latest commit (@wl_surface.set_buffer_scale@):
+-- how many pixels of the buffer make one unit of the surface. A client which is
+-- told nothing of a scale draws at 1.
+surfaceScale :: (MonadIO m) => Ptr Surface -> m Int
+surfaceScale surface = liftIO (fromIntegral <$> c_surfaceScale surface)
+
+foreign import ccall unsafe "hswlr_surface_size"
+  c_surfaceSize :: Ptr Surface -> Ptr CInt -> Ptr CInt -> IO ()
+
+-- | The size of the surface in its own units as of the latest commit, which is the
+-- size of its buffer divided by the scale of the buffer.
+surfaceSize :: (MonadIO m) => Ptr Surface -> m (Int, Int)
+surfaceSize surface = liftIO $
+  alloca $ \width -> alloca $ \height -> do
+    c_surfaceSize surface width height
+    w <- peek width
+    h <- peek height
+    pure (fromIntegral w, fromIntegral h)
 
 foreign import ccall unsafe "hswlr_surface_read_rgba"
   c_surfaceReadRgba :: Ptr Surface -> Ptr Word8 -> Word32 -> IO CInt
