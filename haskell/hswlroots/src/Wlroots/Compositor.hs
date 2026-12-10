@@ -6,6 +6,7 @@ module Wlroots.Compositor
     compositorCreate,
     compositorKeepBuffers,
     subcompositorCreate,
+    viewporterCreate,
     dataDeviceManagerCreate,
 
     -- * Surfaces
@@ -72,6 +73,17 @@ foreign import ccall unsafe "wlr_subcompositor_create"
 -- | Creates the @wl_subcompositor@ global, for the clients which use subsurfaces.
 subcompositorCreate :: (MonadIO m) => Ptr Display -> m (Ptr ())
 subcompositorCreate a = liftIO (c_subcompositorCreate a)
+
+foreign import ccall unsafe "wlr_viewporter_create"
+  c_viewporterCreate :: Ptr Display -> IO (Ptr ())
+
+-- | Creates the @wp_viewporter@ global. A client which has it can give a surface a size in
+-- units which is not that of its buffer divided by the scale of the buffer, as a client which
+-- draws with a GPU does for what it puts on a window. The size of a surface (see 'surfaceSize')
+-- is what the clients mean by it from then on, and the surface texture has to be drawn into
+-- that size.
+viewporterCreate :: (MonadIO m) => Ptr Display -> m (Ptr ())
+viewporterCreate a = liftIO (c_viewporterCreate a)
 
 foreign import ccall unsafe "wlr_data_device_manager_create"
   c_dataDeviceManagerCreate :: Ptr Display -> IO (Ptr ())

@@ -39,6 +39,17 @@ spec = do
     it "is at least a unit wide and high" $
       logicalSize 4 (2, 3) `shouldBe` (1, 1)
 
+  describe "surfaceUnits" $ do
+    it "takes the size which wlroots gives, which a viewport may have set" $
+      -- A buffer of 5120 by 3888 pixels at a scale of 1 which is given a size of 1280 by 972 units
+      surfaceUnits (Just (1280, 972)) 1 (5120, 3888) `shouldBe` (1280, 972)
+    it "takes the size of a buffer divided by its scale when nothing sets another" $
+      surfaceUnits (Just (200, 100)) 2 (400, 200) `shouldBe` (200, 100)
+    it "works the size out from the buffer when wlroots tells none" $ do
+      surfaceUnits Nothing 2 (400, 200) `shouldBe` (200, 100)
+      surfaceUnits (Just (0, 0)) 2 (400, 200) `shouldBe` (200, 100)
+      surfaceUnits (Just (200, 0)) 2 (400, 200) `shouldBe` (200, 100)
+
   describe "outputPixels" $ do
     it "is the size in units at a scale of 1" $
       outputPixels 1 (1920, 1080) `shouldBe` (1920, 1080)

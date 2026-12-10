@@ -129,14 +129,16 @@ data View = View
     -- | The size of the buffer in pixels, which is the size of the images
     viewSize :: (Int, Int),
     -- | The scale of the buffer: how many of those pixels make a unit of the surface
-    viewScale :: Int,
+    -- | The size of what the view shows in units of its surface, which is what the client means
+    -- by its size, and what the room and the pointer go by (see 'surfaceUnits')
+    viewUnits :: (Int, Int),
     viewRing :: Maybe Ring
   }
 
--- | The size of what the view shows in units of its surface (see 'logicalSize'),
+-- | The size of what the view shows in units of its surface (see 'surfaceUnits'),
 -- which is what the client means by its size, and what the room and the pointer go by.
 viewLogical :: View -> (Int, Int)
-viewLogical view = logicalSize (viewScale view) (viewSize view)
+viewLogical = viewUnits
 
 type WindowId = Int
 
@@ -171,6 +173,9 @@ data Window = Window
     windowBuffer :: Maybe (Ptr Buffer),
     -- | The scale of the latest buffer (see 'viewScale')
     windowScale :: Int,
+    -- | The size in units of the surface which wlroots made of the latest commit, which a
+    -- viewport may have set (see 'surfaceUnits'). Nothing if it told none.
+    windowUnits :: Maybe (Int, Int),
     -- | The DMA-BUF which the GPU reads now, kept locked until a newer one takes its
     -- place and the frames which may still read it are over
     windowReading :: Maybe (Ptr Buffer),
@@ -210,7 +215,7 @@ data Grab = Grab
 -- | A window which has not been shown yet.
 newWindow :: WindowId -> Kind -> Maybe WindowId -> Ptr Surface -> [Listener] -> Window
 newWindow identifier kind parentId surface =
-  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing [] False 0 False 0 False Nothing 1
+  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing Nothing [] False 0 False 0 False Nothing 1
 
 -- | What changes while the compositor runs.
 data State = State
@@ -426,6 +431,8 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   _ <- shmCreate displayPtr
   takesDmabuf <- offerDmabuf displayPtr
   _ <- subcompositorCreate displayPtr
+  -- A client which draws with a GPU says how large what it puts on a window is with it
+  _ <- viewporterCreate displayPtr
   _ <- dataDeviceManagerCreate displayPtr
   shell <- xdgShellCreate displayPtr 6
   layerShell <- layerShellCreate displayPtr 4
@@ -755,8 +762,9 @@ newSubsurface w parentId subsurface = do
   -- It has committed already, before it was heard of: that buffer is the first one to show
   earlier <- surfaceTakeKept surface
   scale <- surfaceScale surface
+  units <- surfaceUnitsOf surface
   let window = newWindow identifier (KindSubsurface subsurface) (Just parentId) surface (gone : common)
-  modifyState w (\s -> s {windows = windows s ++ [window {windowBuffer = earlier, windowScale = scale, windowDirty = isJust earlier}]})
+  modifyState w (\s -> s {windows = windows s ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
 
 -- | Lets go of what was kept of a surface which is a window, or a popup, whose
 -- commits are heard of from the start.
@@ -791,9 +799,10 @@ onCommit w identifier = withWindow w identifier $ \window -> do
       -- Hold the buffer, which wlroots lets go of after this commit
       current <- surfaceBuffer (windowSurface window)
       scale <- surfaceScale (windowSurface window)
+      units <- surfaceUnitsOf (windowSurface window)
       mapM_ bufferLock current
       releaseBuffer w identifier
-      modifyWindow w identifier (\x -> x {windowBuffer = current, windowScale = scale, windowDirty = True})
+      modifyWindow w identifier (\x -> x {windowBuffer = current, windowScale = scale, windowUnits = units, windowDirty = True})
 
 -- | The surface is ready to be shown: a window gets a quad in front of the player.
 -- A popup or a subsurface gets one in front of the quad of the window it sits on,
@@ -1055,6 +1064,20 @@ viewOf w identifier = do
   s <- readState w
   pure (findWindow identifier (windows s) >>= windowView)
 
+-- | The size in units which wlroots made of the latest commit of the surface, if it tells one.
+surfaceUnitsOf :: (MonadIO m) => Ptr Surface -> m (Maybe (Int, Int))
+surfaceUnitsOf surface = do
+  (width, height) <- surfaceSize surface
+  pure (if width >= 1 && height >= 1 then Just (width, height) else Nothing)
+
+-- | The size in units of the surface of the window, whatever the commit made it: the size of the
+-- buffer divided by its scale, or the size a viewport gives. Worked out from the buffer given if
+-- wlroots told none.
+unitsOf :: (MonadIO m) => Server -> WindowId -> (Int, Int) -> Int -> m (Int, Int)
+unitsOf w identifier size scale = do
+  s <- readState w
+  pure (surfaceUnits (findWindow identifier (windows s) >>= windowUnits) scale size)
+
 -- | The scale of the latest buffer of the window (see 'viewScale'), 1 for a window
 -- which is not known.
 scaleOf :: (MonadIO m) => Server -> WindowId -> m Int
@@ -1064,8 +1087,15 @@ scaleOf w identifier = do
 
 -- | What the view has to be made again when it changes: the size of the buffer and
 -- its scale.
-viewShape :: View -> ((Int, Int), Int)
-viewShape view = (viewSize view, viewScale view)
+viewShape :: View -> ((Int, Int), (Int, Int))
+viewShape view = (viewSize view, viewUnits view)
+
+-- | For the log: the size in units a client gave a surface with a viewport, when it is not what its
+-- buffer and the scale of it make.
+describeUnits :: (Int, Int) -> Int -> (Int, Int) -> String
+describeUnits size scale units
+  | units == logicalSize scale size = ""
+  | otherwise = ", " ++ show (fst units) ++ "x" ++ show (snd units) ++ " units as the client says"
 
 -- | For the log: the scale of a buffer, if it is not 1.
 describeScale :: Int -> String
@@ -1088,10 +1118,9 @@ textureOf view shown = case view of
 -- its size in units of the surface says (see 'logicalSize'), so a buffer with more
 -- pixels per unit is sharper and not larger. The texture of a DMA-BUF may be wider
 -- than the buffer.
-showRegion :: Shown -> (Int, Int) -> Int -> Int -> GodotM ()
-showRegion shown size@(width, _) scale allocatedWidth = do
-  let (unitsWide, unitsHigh) = logicalSize scale size
-      (meterWidth, meterHeight) = quadSize unitsWide unitsHigh pixelsPerMeter
+showRegion :: Shown -> (Int, Int) -> (Int, Int) -> Int -> GodotM ()
+showRegion shown (width, _) (unitsWide, unitsHigh) allocatedWidth = do
+  let (meterWidth, meterHeight) = quadSize unitsWide unitsHigh pixelsPerMeter
   planeMeshSetSize (shownMesh shown) (Vector2 meterWidth meterHeight)
   shaderMaterialSetShaderParameter
     (shownMaterial shown)
@@ -1106,6 +1135,7 @@ presentShared :: Server -> WindowId -> Shown -> Ptr Buffer -> String -> (Ptr Wor
 presentShared w identifier shown current what copy = do
   size@(width, height) <- bufferSize current
   scale <- scaleOf w identifier
+  units <- unitsOf w identifier size scale
   old <- viewOf w identifier
   ring <- case old >>= viewRing of
     Just existing | ringSize existing == size -> pure (Just existing)
@@ -1113,15 +1143,15 @@ presentShared w identifier shown current what copy = do
       mapM_ (destroyRing (presenter w)) stale
       newRing (presenter w) width height
   texture <- textureOf old shown
-  when (fmap viewShape old /= Just (size, scale) || isNothing (old >>= viewRing)) $
-    showRegion shown size scale width
-  when (isNothing old) $ say ("[WAYLAND] Window " ++ show identifier ++ ": " ++ show width ++ "x" ++ show height ++ " pixels in shared memory" ++ describeScale scale)
+  when (fmap viewShape old /= Just (size, units) || isNothing (old >>= viewRing)) $
+    showRegion shown size units width
+  when (isNothing old) $ say ("[WAYLAND] Window " ++ show identifier ++ ": " ++ show width ++ "x" ++ show height ++ " pixels in shared memory" ++ describeScale scale ++ describeUnits size scale units)
   -- Pixels in shared memory are copied with an alpha of their own
   setOpaque w identifier shown False
   written <- maybe (pure Nothing) (`writeRing` copyAndNote size) ring
   shown' <- maybe (pure Nothing) (publish (presenter w)) written
   forM_ shown' (texture2DRDSetTextureRdRid texture)
-  modifyWindow w identifier (\x -> x {windowView = Just (View texture size scale (maybe ring (Just . writtenRing) written))})
+  modifyWindow w identifier (\x -> x {windowView = Just (View texture size units (maybe ring (Just . writtenRing) written))})
   -- The pixels are in the image, so the client may have its buffer back
   releaseBuffer w identifier
   releaseReading w identifier
@@ -1195,9 +1225,10 @@ presentDmabuf w identifier shown current attributes = do
       texture <- textureOf old shown
       scale <- scaleOf w identifier
       let size = (dmabufWidth attributes, dmabufHeight attributes)
-      when (isNothing old) $ say ("[WAYLAND] Window " ++ show identifier ++ ": " ++ show (fst size) ++ "x" ++ show (snd size) ++ " pixels as a DMA-BUF" ++ describeScale scale)
-      when (fmap viewShape old /= Just (size, scale) || isJust (old >>= viewRing)) $
-        showRegion shown size scale (imageWidth (importedImage image))
+      units <- unitsOf w identifier size scale
+      when (isNothing old) $ say ("[WAYLAND] Window " ++ show identifier ++ ": " ++ show (fst size) ++ "x" ++ show (snd size) ++ " pixels as a DMA-BUF" ++ describeScale scale ++ describeUnits size scale units)
+      when (fmap viewShape old /= Just (size, units) || isJust (old >>= viewRing)) $
+        showRegion shown size units (imageWidth (importedImage image))
       texture2DRDSetTextureRdRid texture (importedTexture image)
       notePerf w noteImport
       setOpaque w identifier shown (importedOpaque image)
@@ -1205,7 +1236,7 @@ presentDmabuf w identifier shown current attributes = do
       -- passes to it. The one before it may go once the frames which could still
       -- read it are over, unless it is the same.
       previous <- takeFromWindow w identifier $ \x ->
-        (x {windowView = Just (View texture size scale Nothing), windowReading = Just current, windowBuffer = Nothing}, windowReading x)
+        (x {windowView = Just (View texture size units Nothing), windowReading = Just current, windowBuffer = Nothing}, windowReading x)
       forM_ (join previous) $ \before ->
         if before == current
           then bufferUnlock before

@@ -21,7 +21,7 @@ import System.FilePath ((</>))
 import System.Posix.Process (getProcessID)
 import TestClient (Client, startClient, stopClient)
 import Wlroots.Buffer (shmCreate)
-import Wlroots.Compositor (compositorCreate, compositorKeepBuffers, dataDeviceManagerCreate, subcompositorCreate)
+import Wlroots.Compositor (compositorCreate, compositorKeepBuffers, dataDeviceManagerCreate, subcompositorCreate, viewporterCreate)
 import Wlroots.Render (pixmanRendererCreate, rendererDestroy, rendererInitWlDisplay)
 import Wlroots.Seat (Capability (..), Keyboard, Seat, keyboardCreate, keyboardDestroy, seatCreate, seatSetCapabilities)
 import Wlroots.Wayland
@@ -68,6 +68,7 @@ withRig withRenderer = bracket setup teardown . (\body (rig, _) -> body rig)
       unless withRenderer (void (compositorKeepBuffers compositor))
       unless withRenderer (void (shmCreate display))
       _ <- subcompositorCreate display
+      _ <- viewporterCreate display
       _ <- dataDeviceManagerCreate display
       shell <- xdgShellCreate display 6
       seat <- seatCreate display "seat0"

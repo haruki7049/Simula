@@ -5,6 +5,7 @@ module Simula.Window
     pixelsPerMeter,
     quadSize,
     logicalSize,
+    surfaceUnits,
     outputPixels,
 
     -- * Placement
@@ -70,6 +71,16 @@ logicalSize scale (width, height) = (units width, units height)
   where
     per = max 1 scale
     units pixels = max 1 (pixels `div` per)
+
+-- | The size of a surface in its own units, given the size which wlroots works it out to be (the
+-- size of its buffer divided by the scale of the buffer, or the size a client gives it with
+-- @wp_viewport@, which is what a client which draws with a GPU does for what it puts on a window),
+-- the scale of the buffer and the size of the buffer in pixels. wlroots tells nothing, which is a
+-- size which is not a whole unit wide and high, for a surface which has no buffer yet: the size is
+-- then worked out from the buffer.
+surfaceUnits :: Maybe (Int, Int) -> Int -> (Int, Int) -> (Int, Int)
+surfaceUnits (Just (width, height)) _ _ | width >= 1 && height >= 1 = (width, height)
+surfaceUnits _ scale size = logicalSize scale size
 
 -- | The size in pixels of an output whose size in units is given, at the scale: the
 -- clients draw that many more pixels for every unit, and the output has as many

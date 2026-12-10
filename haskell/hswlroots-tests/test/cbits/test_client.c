@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 enum command {
@@ -34,7 +35,7 @@ enum command {
 
 struct command_entry {
   enum command command;
-  int args[10];
+  int args[12];
   char text[2][64];
   struct command_entry *next;
 };
@@ -81,6 +82,8 @@ struct client {
   struct xdg_wm_base *wm_base;
   struct wl_seat *seat;
   struct wl_output *output;
+  struct wp_viewporter *viewporter;
+  struct wp_viewport *viewport;
   struct wl_pointer *pointer;
   struct wl_keyboard *keyboard;
 
@@ -88,6 +91,8 @@ struct client {
   struct xdg_surface *xdg_surface;
   struct xdg_toplevel *toplevel;
   int buffer_width, buffer_height, color, opaque, scale;
+  // The size in units which the window is given with wp_viewport, or 0 for none
+  int dst_width, dst_height;
   int geometry[4];
   int attached;
 
@@ -179,6 +184,10 @@ static void attach_window(struct client *client) {
                                           (uint32_t)client->color, client->opaque);
   if (client->scale > 1)
     wl_surface_set_buffer_scale(client->surface, client->scale);
+  if (client->dst_width > 0 && client->viewporter && !client->viewport) {
+    client->viewport = wp_viewporter_get_viewport(client->viewporter, client->surface);
+    wp_viewport_set_destination(client->viewport, client->dst_width, client->dst_height);
+  }
   wl_surface_attach(client->surface, buffer, 0, 0);
   wl_surface_damage_buffer(client->surface, 0, 0, client->buffer_width, client->buffer_height);
   client->last_buffer = buffer;
@@ -448,6 +457,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
   } else if (strcmp(interface, wl_seat_interface.name) == 0) {
     client->seat = wl_registry_bind(registry, name, &wl_seat_interface, 5);
     wl_seat_add_listener(client->seat, &seat_listener, client);
+  } else if (strcmp(interface, wp_viewporter_interface.name) == 0) {
+    client->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
   } else if (strcmp(interface, wl_output_interface.name) == 0 && !client->output) {
     client->output = wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4);
     wl_output_add_listener(client->output, &output_listener, client);
@@ -471,6 +482,8 @@ static void run_window(struct client *client, struct command_entry *c) {
   client->color = c->args[6];
   client->opaque = c->args[7];
   client->scale = c->args[8];
+  client->dst_width = c->args[9];
+  client->dst_height = c->args[10];
   client->surface = wl_compositor_create_surface(client->compositor);
   client->xdg_surface = xdg_wm_base_get_xdg_surface(client->wm_base, client->surface);
   xdg_surface_add_listener(client->xdg_surface, &xdg_surface_listener, client);

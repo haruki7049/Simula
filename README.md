@@ -65,6 +65,10 @@ topic branch. The phases which are done come first, and then the ones which are 
      front of the player once, like a window. The margins and the exclusive
      zones have no effect. A layer surface which wants the keyboard gets the focus, which goes back to the window which
      had it before when the surface goes (the binding of `TerminateWindow` closes it).
+   - [x] `wp_viewporter`: a client which says how large a surface is with `wp_viewport.set_destination` is shown at that size,
+     whatever its buffer is (Firefox does so for what it draws with a GPU, which is four times as large as the window at a
+     `_outputScale` of 4). The source rectangle (`set_source`) is not used: the whole buffer is shown. The log says the
+     size which a client gave, when it is not what the buffer and its scale make.
    - [x] The keys of the compositor, which are the bindings of `_keyBindings` of the configuration (see below), and the
      key which captures the mouse.
    - [x] While the mouse is captured, the compositor which the game runs under is kept from taking its own shortcuts

@@ -52,7 +52,7 @@ stopClient = c_stop
 
 post :: Ptr Client -> CInt -> [Int] -> String -> String -> IO ()
 post client command numbers first second =
-  withArray (map fromIntegral (take 10 (numbers ++ repeat 0))) $ \args ->
+  withArray (map fromIntegral (take 12 (numbers ++ repeat 0))) $ \args ->
     withCString first $ \a -> withCString second $ \b -> c_post client command args a b
 
 -- | A window of one color. The box which the client says is the window, inside of
@@ -71,7 +71,10 @@ data WindowSpec = WindowSpec
     -- | The scale of the buffer (@wl_surface.set_buffer_scale@): how many pixels of
     -- the buffer make one unit of the surface. The size of the buffer is still in
     -- pixels, so a window of 100 by 50 units at scale 2 has a buffer of 200 by 100.
-    windowScale :: Int
+    windowScale :: Int,
+    -- | The size in units which the window is given with @wp_viewport@, whatever the size of
+    -- its buffer is. Nothing for none.
+    windowViewport :: Maybe (Int, Int)
   }
 
 defaultWindow :: WindowSpec
@@ -83,14 +86,16 @@ defaultWindow =
       windowGeometry = (10, 20, 150, 60),
       windowColor = 0xff112233,
       windowOpaque = False,
-      windowScale = 1
+      windowScale = 1,
+      windowViewport = Nothing
     }
 
 -- | Creates a window. It gets its buffer once the compositor has configured it.
 openWindow :: Ptr Client -> WindowSpec -> IO ()
 openWindow client spec =
-  post client 0 [bw, bh, gx, gy, gw, gh, windowColor spec, if windowOpaque spec then 1 else 0, windowScale spec] (windowAppId spec) (windowTitle spec)
+  post client 0 [bw, bh, gx, gy, gw, gh, windowColor spec, if windowOpaque spec then 1 else 0, windowScale spec, destinationWidth, destinationHeight] (windowAppId spec) (windowTitle spec)
   where
+    (destinationWidth, destinationHeight) = maybe (0, 0) id (windowViewport spec)
     (bw, bh) = windowSize spec
     (gx, gy, gw, gh) = windowGeometry spec
 

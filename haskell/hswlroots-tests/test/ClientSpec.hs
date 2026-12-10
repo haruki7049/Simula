@@ -266,6 +266,19 @@ specWindow = describe "a window of a client" $ do
       commitSurfaceSize commit `shouldBe` (200, 100)
       commitCorner commit `shouldBe` bytesOf 0xff112233
 
+  it "has a surface of the size which wp_viewport gives, whatever its buffer is" $
+    withTest False $ \rig listeners client -> do
+      seen <- newIORef emptySeen
+      watchToplevels rig listeners seen
+      -- The buffer is 400 by 200 pixels at a scale of 1, which is 400 by 200 units, but the client
+      -- says that the window is 200 by 100 units: it draws four times the pixels, as a GL surface does
+      openWindow client defaultWindow {windowSize = (400, 200), windowGeometry = (0, 0, 200, 100), windowViewport = Just (200, 100)}
+      mapped rig seen
+      commit <- firstCommit seen
+      commitSize commit `shouldBe` Just (400, 200)
+      commitScale commit `shouldBe` 1
+      commitSurfaceSize commit `shouldBe` (200, 100)
+
   it "tells the damage of a window with a scale in pixels of the buffer" $
     withTest False $ \rig listeners client -> do
       seen <- newIORef emptySeen

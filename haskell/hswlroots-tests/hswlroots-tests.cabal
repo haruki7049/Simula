@@ -44,6 +44,7 @@ test-suite tests
   c-sources:
     test/cbits/test_buffer.c
     test/cbits/test_client.c
+    test/cbits/viewporter-protocol.c
     test/cbits/xdg-shell-protocol.c
 
   include-dirs:      test/cbits
