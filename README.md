@@ -150,7 +150,7 @@ In the order they are to be made.
 
 1. **Resolution and scale**
 
-   - [ ] HiDPI: the clients are told the scale of the output, so that what they draw is sharp in the headset.
+   - [x] HiDPI: the clients are told the scale of the output (`_outputScale`), so that what they draw is sharp in the headset.
    - [ ] The default resolution and scale of a window (`_defaultWindowResolution` and `_defaultWindowScale`). Now the client
      chooses the size of its window (0 by 0), and the output is fixed at 1920x1080.
 
