@@ -98,6 +98,7 @@ import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
 import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
+import Simula.Debug qualified as D
 import Simula.Launch (clientEnvironment)
 import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, gridOffsets, scenario)
 import Simula.Wayland.Keymap (evdevKey)
@@ -106,7 +107,7 @@ import Simula.Wayland.Present
 import Simula.Wayland.Stack
 import Simula.Wayland.Vulkan (Image (..), initVulkan, probeDmabuf, renderNode)
 import Simula.Window
-import System.Environment (getEnvironment, lookupEnv)
+import System.Environment (getEnvironment)
 import System.IO (hPutStrLn, stderr)
 import System.Process (CreateProcess (..), createProcess, proc, waitForProcess)
 import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
@@ -262,7 +263,7 @@ data Server = Server
     loop :: Ptr EventLoop,
     seat :: Ptr Seat,
     keyboard :: Ptr Keyboard,
-    -- | Whether DMA-BUFs are always copied (SIMULA_DMABUF=copy), which is a way to
+    -- | Whether DMA-BUFs are always copied (dmabuf=copy in SIMULA_DEBUG), which is a way to
     -- find out whether the import is at fault
     copyOnly :: Bool,
     backend :: Ptr Backend,
@@ -290,7 +291,7 @@ data Server = Server
     -- | What the compositor costs, counted for the log (perf in SIMULA_DEBUG). Nothing
     -- when it is off, which costs nothing.
     perf :: Maybe (IORef Perf),
-    -- | Where the measurement which runs by itself is (SIMULA_BENCH, see "Simula.Bench").
+    -- | Where the measurement which runs by itself is (bench in SIMULA_DEBUG, see "Simula.Bench").
     -- Nothing when it is off.
     bench :: Maybe (IORef Progress),
     -- | The scale of the output, for the log
@@ -350,8 +351,8 @@ outputHeight = 1080
 -- | The device of the GPU which Godot renders with. The images of the windows are
 -- made on it, so the renderer has to be one which uses it (Forward+ or Mobile).
 -- Nothing if Godot has none, as in a run without a window.
-presenterOf :: GodotM (Maybe Presenter)
-presenterOf = do
+presenterOf :: D.Debug -> GodotM (Maybe Presenter)
+presenterOf options = do
   server <- renderingServerSingleton
   found <- renderingServerGetRenderingDevice server
   case found of
@@ -361,12 +362,12 @@ presenterOf = do
       vkDevice <- handle RenderingDeviceDriverResourceVulkanDevice
       vkPhysical <- handle RenderingDeviceDriverResourceVulkanPhysicalDevice
       vkInstance <- handle RenderingDeviceDriverResourceVulkanInstance
-      failure <- initVulkan vkInstance vkPhysical vkDevice
+      failure <- initVulkan (D.debugDeviceMemory options) vkInstance vkPhysical vkDevice
       case failure of
         Just code -> do
           say ("[WAYLAND] Vulkan could not be set up (code " ++ show code ++ ")")
           pure Nothing
-        Nothing -> Just <$> newPresenter device
+        Nothing -> Just <$> newPresenter (not (D.debugDirectUpload options)) device
 
 -- | The globals of the DMA-BUFs, if the GPU takes them. Clients which draw with
 -- the GPU hand over their buffers as they are then. If it does not, they draw in
@@ -410,17 +411,20 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> Bool -> Bool -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging measuring benching = do
-  made <- presenterOf
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> D.Debug -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale options = do
+  made <- presenterOf options
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging measuring benching presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale options presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> Bool -> Bool -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging measuring benching presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> D.Debug -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle holding scale options presenterValue = do
+  let debugging = D.debugKeys options
+      benching = D.debugBench options
+      measuring = D.debugPerf options || benching
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -453,9 +457,8 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
     scaled <- outputSetScale made (fromIntegral scale)
     unless scaled $ say ("[WAYLAND] The output did not take the scale " ++ show scale)
     when (scale > 1) $ say ("[WAYLAND] The output is " ++ show pixelsWide ++ "x" ++ show pixelsHigh ++ " pixels at a scale of " ++ show scale ++ ", " ++ show outputWidth ++ "x" ++ show outputHeight ++ " units")
-  mode <- liftIO (lookupEnv "SIMULA_DMABUF")
-  when (mode == Just "copy") $
-    say "[WAYLAND] SIMULA_DMABUF=copy: DMA-BUFs are copied through the CPU, not imported"
+  when (D.debugCopyDmabuf options) $
+    say "[WAYLAND] dmabuf=copy in SIMULA_DEBUG: DMA-BUFs are copied through the CPU, not imported"
   code <- newWindowCode
   ball <- newMarker
   nodeAddChild object ball False NodeInternalModeDisabled
@@ -463,7 +466,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   held <- keepShortcutsAway
   when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
   benchRef <- if benching then Just <$> liftIO (newIORef (begin scenario)) else pure Nothing
-  when benching $ say "[BENCH] SIMULA_BENCH: clients are started by themselves and measured, and the game is to be stopped when the log says done"
+  when benching $ say "[BENCH] bench in SIMULA_DEBUG: clients are started by themselves and measured, and the game is to be stopped when the log says done"
   perfRef <- if measuring then Just <$> liftIO (newIORef emptyPerf) else pure Nothing
   when measuring $ do
     say "[DEBUG] perf in SIMULA_DEBUG: what the compositor costs is told of in the log once a second"
@@ -476,7 +479,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
   stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0))
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell

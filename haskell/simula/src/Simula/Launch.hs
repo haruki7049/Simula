@@ -22,20 +22,20 @@ data Launch
     Smoke
   deriving (Eq, Show)
 
--- | Decides from the values of @SIMULA_SMOKE@, @RUNNING_UNDER_RR@ and @DEBUG@.
+-- | Decides from whether @SIMULA_DEBUG@ has @smoke@, and the values of
+-- @RUNNING_UNDER_RR@ and @DEBUG@.
 --
--- Like the original, a variable counts as set whatever its value is, except
--- that only @SIMULA_SMOKE=1@ turns the smoke test on.
+-- Like the original, a variable counts as set whatever its value is.
 decide ::
-  -- | @SIMULA_SMOKE@
-  Maybe String ->
+  -- | Whether @SIMULA_DEBUG@ has @smoke@
+  Bool ->
   -- | @RUNNING_UNDER_RR@
   Maybe String ->
   -- | @DEBUG@
   Maybe String ->
   Launch
 decide smoke underRr debug
-  | smoke == Just "1" = Smoke
+  | smoke = Smoke
   | Just _ <- underRr = DesktopOnly
   | Just _ <- debug = DesktopOnly
   | otherwise = WithVR

@@ -1,4 +1,4 @@
--- | A measurement which runs by itself (@SIMULA_BENCH=1@, and @cabal bench@ which runs the game
+-- | A measurement which runs by itself (@bench@ in @SIMULA_DEBUG@, and @cabal bench@ which runs the game
 -- with it). The compositor starts clients, puts their windows at distances in front of the head
 -- and tells the log which phase it is in, with a line of numbers for every second (see
 -- "Simula.Wayland.Perf"); this module holds what does not need the game: the phases, the lines

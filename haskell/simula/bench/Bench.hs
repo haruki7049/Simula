@@ -1,25 +1,28 @@
--- | Runs the game by itself at every scale, with @SIMULA_BENCH=1@, and tells what it cost in a
+-- | Runs the game by itself at every scale, with @bench@ in @SIMULA_DEBUG@, and tells what it cost in a
 -- table (see "Simula.Bench"). Nobody has to do anything while it runs: the compositor starts
 -- clients and puts their windows at distances in front of the head. With a headset which is
 -- connected, it is measured there.
 --
 -- It needs the plugin to be installed (@just build@), a GPU and a desktop, so it is run with
--- @just bench@, and CI does not run it. The environment tells it what to do:
+-- @just bench@, and CI does not run it. @SIMULA_DEBUG@ tells it what to do (see "Simula.Debug"):
 --
--- * @SIMULA_BENCH_SCALES@: the scales to measure, separated by commas (@1,2,4@)
--- * @SIMULA_BENCH_XR@: @off@ runs without the headset, on the desktop
--- * @SIMULA_BENCH_VSYNC@: @off@ lets the game draw as fast as it can (for the desktop)
--- * @SIMULA_BENCH_PROJECT@: the Godot project (@../../godot@, as @cabal bench@ runs in the
+-- * @bench-scales@: the scales to measure, separated by plus signs (@bench-scales=1+2+4@)
+-- * @bench-xr=off@: runs without the headset, on the desktop
+-- * @bench-vsync=off@: lets the game draw as fast as it can (for the desktop)
+-- * @bench-project@: the Godot project (@../../godot@, as @cabal bench@ runs in the
 --   directory of the package)
+--
+-- The other entries are handed to the game as they are.
 module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (IOException, try)
 import Control.Monad (forM, unless, void, when)
 import Data.IORef (modifyIORef', newIORef, readIORef)
-import Data.List (isInfixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf)
 import Data.Text.IO qualified as Text
 import Simula.Bench
+import Simula.Debug (entries, entryValue)
 import Simula.Config (Configuration (..), defaultConfiguration, renderConfiguration)
 import System.Directory (createDirectoryLink, createDirectoryIfMissing, doesDirectoryExist, getHomeDirectory, getTemporaryDirectory)
 import System.Environment (getEnvironment, lookupEnv)
@@ -34,14 +37,15 @@ import Text.Read (readMaybe)
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
-  scales <- maybe [1, 2, 4] parseScales <$> lookupEnv "SIMULA_BENCH_SCALES"
+  debug <- lookupEnv "SIMULA_DEBUG"
+  let scales = maybe [1, 2, 4] parseScales (entryValue "bench-scales" debug)
   mapM_ (\s -> when (s < 1 || s > 4) (hPutStrLn stderr ("scale " ++ show s ++ " is not between 1 and 4") >> exitFailure)) scales
   pid <- getProcessID
   temporary <- getTemporaryDirectory
   let root = temporary </> ("simula-bench-" ++ show pid)
   createDirectoryIfMissing True root
-  wantsHeadset <- (/= Just "off") <$> lookupEnv "SIMULA_BENCH_XR"
-  runs <- forM scales (run root)
+  let wantsHeadset = entryValue "bench-xr" debug /= Just "off"
+  runs <- forM scales (run debug root)
   let samples = concatMap (\(measured, _, _) -> measured) runs
       rows = summarize samples
       found =
@@ -57,12 +61,12 @@ main = do
     mapM_ (putStrLn . ("  " ++)) found
     exitFailure
   where
-    parseScales text = [s | word <- words (map (\c -> if c == ',' then ' ' else c) text), Just s <- [readMaybe word]]
+    parseScales text = [s | word <- words (map (\c -> if c == '+' then ' ' else c) text), Just s <- [readMaybe word]]
 
 -- | Runs the game at the scale, and gives the seconds it measured, whether it told that it
 -- was done, and whether the headset started.
-run :: FilePath -> Int -> IO ([Sample], Bool, Bool)
-run root scale = do
+run :: Maybe String -> FilePath -> Int -> IO ([Sample], Bool, Bool)
+run debug root scale = do
   let directory = root </> ("scale-" ++ show scale)
       config = directory </> "config" </> "Simula"
       logPath = directory </> "godot.log"
@@ -70,9 +74,11 @@ run root scale = do
   -- A configuration of its own, so that the one of the user is left alone
   Text.writeFile (config </> "config.dhall") (renderConfiguration defaultConfiguration {_outputScale = fromIntegral scale})
   linkRuntime (directory </> "config")
-  project <- maybe "../../godot" id <$> lookupEnv "SIMULA_BENCH_PROJECT"
-  xr <- lookupEnv "SIMULA_BENCH_XR"
-  vsync <- lookupEnv "SIMULA_BENCH_VSYNC"
+  let project = maybe "../../godot" id (entryValue "bench-project" debug)
+      xr = entryValue "bench-xr" debug
+      vsync = entryValue "bench-vsync" debug
+      -- What the game is told: the entries which are not for this driver, and bench
+      forGame = intercalate "," ("bench" : [maybe name (\v -> name ++ "=" ++ v) given | (name, given) <- entries debug, not ("bench" `isPrefixOf` name)])
   environment <- getEnvironment
   let arguments =
         ["--path", project, "--display-driver", "wayland"]
@@ -82,7 +88,7 @@ run root scale = do
   (_, _, _, handle) <-
     createProcess
       (proc "godot" arguments)
-        { env = Just (("SIMULA_BENCH", "1") : ("XDG_CONFIG_HOME", directory </> "config") : filter ((`notElem` ["SIMULA_BENCH", "XDG_CONFIG_HOME"]) . fst) environment),
+        { env = Just (("SIMULA_DEBUG", forGame) : ("XDG_CONFIG_HOME", directory </> "config") : filter ((`notElem` ["SIMULA_DEBUG", "XDG_CONFIG_HOME"]) . fst) environment),
           std_out = UseHandle writing,
           std_err = UseHandle writing,
           create_group = True

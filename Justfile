@@ -32,8 +32,8 @@ test:
 
 # Measures what the compositor costs at every scale of the output, by itself: the game runs
 # with clients of its own, and a table is made of its log. Nobody has to do anything while it
-# runs, and with a headset which is connected it is measured there. SIMULA_BENCH_SCALES (1,2,4),
-# SIMULA_BENCH_XR=off (without the headset) and SIMULA_BENCH_VSYNC=off are read; it needs a GPU
+# runs, and with a headset which is connected it is measured there. bench-scales (1+2+4),
+# bench-xr=off (without the headset) and bench-vsync=off are read from SIMULA_DEBUG; it needs a GPU
 # and a desktop, so CI does not run it.
 bench: build
     cabal bench simula --enable-benchmarks
@@ -53,7 +53,7 @@ smoke: build
     set -euo pipefail
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
-    SIMULA_SMOKE=1 godot --headless --xr-mode off --path ./godot --quit-after 1000 2>&1 | tee "$log"
+    SIMULA_DEBUG=smoke godot --headless --xr-mode off --path ./godot --quit-after 1000 2>&1 | tee "$log"
     grep -qF '[SMOKE] PASS' "$log"
 
 # Shows the windows of real Wayland clients with a real GPU, and checks that they
@@ -109,7 +109,8 @@ smoke-gpu: build
       local name=$1 mode=$2 kind=$3 moves=$4
       shift 4
       local dir=$work/$name; mkdir -p "$dir"
-      SIMULA_DMABUF=$mode DEBUG=1 godot --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 100000 >"$dir/godot.log" 2>&1 &
+      local debug=""; [ "$mode" = copy ] && debug=dmabuf=copy
+      SIMULA_DEBUG=$debug DEBUG=1 godot --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 100000 >"$dir/godot.log" 2>&1 &
       local godot_pid=$!
       if ! wait_for "Listening on" "$dir/godot.log" 30; then
         fail "$name: the compositor does not listen"; kill -9 "$godot_pid" 2>/dev/null; wait "$godot_pid" 2>/dev/null; return

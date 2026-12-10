@@ -60,7 +60,6 @@ import Godot.Enumeration (flags)
 import Godot.Enums.E (Error (..))
 import Godot.Enums.R (RenderingDeviceDataFormat (..), RenderingDeviceTextureSamples (..), RenderingDeviceTextureType (..), RenderingDeviceTextureUsageBits (..))
 import Godot.Types (GArray, Vector3 (..))
-import System.Environment (lookupEnv)
 import Simula.Wayland.Damage (Damage)
 import Simula.Wayland.Damage qualified as Damage
 import Simula.Wayland.Graveyard (Graveyard)
@@ -83,14 +82,13 @@ data Presenter = Presenter
     -- | The things to free in a later frame
     graveyard :: IORef (Graveyard (GodotM ())),
     -- | Whether a window has a texture in memory of the GPU which the images are copied into.
-    -- @SIMULA_WINDOW_UPLOAD=direct@ turns it off, and the images are drawn as they are.
+    -- @upload=direct@ in @SIMULA_DEBUG@ turns it off, and the images are drawn as they are.
     uploadToDevice :: Bool
   }
 
-newPresenter :: (MonadIO m) => RenderingDevice -> m Presenter
-newPresenter rd = do
-  chosen <- liftIO (lookupEnv "SIMULA_WINDOW_UPLOAD")
-  Presenter rd <$> newIORef Graveyard.empty <*> pure (chosen /= Just "direct")
+newPresenter :: (MonadIO m) => Bool -> RenderingDevice -> m Presenter
+newPresenter upload rd =
+  Presenter rd <$> newIORef Graveyard.empty <*> pure upload
 
 -- | The frames which Godot may still be drawing with an image, after it has been
 -- given up. Godot keeps two frames in flight, and frees its own textures with a

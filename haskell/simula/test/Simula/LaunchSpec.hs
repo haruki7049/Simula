@@ -7,17 +7,15 @@ spec :: Spec
 spec = do
   describe "decide" $ do
     it "starts VR when nothing is set" $
-      decide Nothing Nothing Nothing `shouldBe` WithVR
+      decide False Nothing Nothing `shouldBe` WithVR
     it "stays on the desktop under rr" $
-      decide Nothing (Just "") Nothing `shouldBe` DesktopOnly
+      decide False (Just "") Nothing `shouldBe` DesktopOnly
     it "stays on the desktop in the debug mode" $
-      decide Nothing Nothing (Just "1") `shouldBe` DesktopOnly
-    it "runs the smoke test only for SIMULA_SMOKE=1" $ do
-      decide (Just "1") Nothing Nothing `shouldBe` Smoke
-      decide (Just "0") Nothing Nothing `shouldBe` WithVR
-      decide (Just "") Nothing Nothing `shouldBe` WithVR
+      decide False Nothing (Just "1") `shouldBe` DesktopOnly
+    it "runs the smoke test when it is asked for" $
+      decide True Nothing Nothing `shouldBe` Smoke
     it "prefers the smoke test over the other variables" $
-      decide (Just "1") (Just "1") (Just "1") `shouldBe` Smoke
+      decide True (Just "1") (Just "1") `shouldBe` Smoke
 
     describe "startsCompositor" $
       it "runs the compositor except in the smoke test, which has no Vulkan renderer" $

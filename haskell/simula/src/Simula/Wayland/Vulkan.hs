@@ -29,7 +29,6 @@ import Data.Vector (Vector)
 import Data.Word (Word32, Word64, Word8)
 import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
 import Simula.Wayland.MemoryChoice (Property (..), candidateTypes, hostImagePreferences)
-import System.Environment (lookupEnv)
 import System.IO (hPutStrLn, stderr)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files (getFileStatus, isCharacterDevice, specialDeviceID)
@@ -99,7 +98,7 @@ data Env = Env
     -- | Whether the images of windows are put in memory of the GPU which the CPU can reach, if
     -- there is some (see "Simula.Wayland.MemoryChoice"). It is off by default: the images are
     -- only copied from, once, into a texture of the GPU, and memory of the system is quick for
-    -- the CPU to write. @SIMULA_WINDOW_MEMORY=device@ turns it on, to compare.
+    -- the CPU to write. @memory=device@ in @SIMULA_DEBUG@ turns it on, to compare.
     envPreferDeviceLocal :: Bool
   }
 
@@ -137,16 +136,15 @@ unwind cleanup (ExceptT steps) = ExceptT $ do
 
 -- | Takes over the device of Godot, given the handles of its instance, physical
 -- device and device. Returns the reason if it fails.
-initVulkan :: (MonadIO m) => Ptr () -> Ptr () -> Ptr () -> m (Maybe Int)
-initVulkan instanceHandle physicalHandle deviceHandle = liftIO $ do
+initVulkan :: (MonadIO m) => Bool -> Ptr () -> Ptr () -> Ptr () -> m (Maybe Int)
+initVulkan preferDeviceLocal instanceHandle physicalHandle deviceHandle = liftIO $ do
   result <- try @SomeException $ do
     instanceCmds <- initInstanceCmds (castPtr instanceHandle) :: IO InstanceCmds
     deviceCmds <- initDeviceCmds instanceCmds (castPtr deviceHandle) :: IO DeviceCmds
     let physical = Vk.PhysicalDevice (castPtr physicalHandle) instanceCmds
         device = Vk.Device (castPtr deviceHandle) deviceCmds
     memory <- Vk.getPhysicalDeviceMemoryProperties physical
-    chosen <- lookupEnv "SIMULA_WINDOW_MEMORY"
-    writeIORef envRef (Just (Env physical device memory (chosen == Just "device")))
+    writeIORef envRef (Just (Env physical device memory preferDeviceLocal))
   pure (either (const (Just 1)) (const Nothing) result)
 
 -- The DRM device -----------------------------------------------------------------
