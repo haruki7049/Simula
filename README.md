@@ -131,10 +131,6 @@ topic branch. The phases which are done come first, and then the ones which are 
    - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `perf`, `head-yaw`, `head-pitch`,
      `head-walk`, `dmabuf=copy`, `upload=direct`, `memory=device`, `smoke` and `bench`).
 
-#### Not done
-
-In the order they are to be made.
-
 1. **Head pointer and keyboard operation** (in place of the VR input of the original: the controllers and hand tracking
    are not used)
 
@@ -144,6 +140,10 @@ In the order they are to be made.
      `Hold` holds a button down, while its key is down or from one press to the next (`_holdBehavior`).
    - [x] Moving and scaling the windows as actions of `_keyBindings`, in place of the gestures of the mouse.
    - [x] Verify by hand on a headset that the pointer, the clicks and the moving and scaling of the windows work.
+
+#### Not done
+
+In the order they are to be made.
 
 1. **Clipboard**
 
