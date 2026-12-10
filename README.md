@@ -95,10 +95,11 @@ topic branch. The phases which are done come first, and then the ones which are 
    | `ScaleWindow Scale` | `Super` + `=` (`Scale.Larger`), `-` (`Scale.Smaller`) | Asks the client of the window under the pointer to draw it a tenth larger or smaller, between a quarter and four times the size it had at the start (see below) |
 
    `ScaleWindow` changes the size which the client is asked to draw its window at (`xdg_toplevel` configure), counted from the
-   size of the window at the start. The window is shown with the pixels the client draws, as many pixels as many meters, so
-   it becomes larger in the room by as much (a terminal shows more rows and columns; its characters do not grow). A client which
+   size of the window at the start, in the units of the surface (pixels divided by the scale of the output). A window is
+   shown a millimeter wide for every unit it is wide, whatever its scale is, so it becomes larger in the room by as much as
+   its size is changed (a terminal shows more rows and columns; its characters do not grow). A client which
    does not do as it is asked (a dialog of a fixed size, for instance) is shown larger or smaller by the same amount, with the
-   pixels it has. A client which keeps to whole cells is shown in between. The scale which the client is told of (HiDPI) is not
+   units it has. A client which keeps to whole cells is shown in between. The scale which the client is told of (HiDPI) is not
    changed. Popups, subsurfaces and layer surfaces are not moved or scaled. The pointer is the head, so the mouse of the PC does nothing; without a headset,
    the pointer follows the camera which `SIMULA_DEBUG=head-yaw` and its like move.
 
