@@ -2,11 +2,16 @@
 -- for a frame.
 --
 -- A window has a ring of images which live in memory the CPU can write. A commit
--- of the client is copied into the next image, and that image becomes the texture
--- of the window. Only the box which the client has damaged is copied, so a window
--- of which a corner changes costs a corner. The images are shared with Godot as
--- they are: Godot never copies them, and Haskell never allocates anything of
--- the size of a frame.
+-- of the client is copied into the next image. Only the box which the client has
+-- damaged is copied, so a window of which a corner changes costs a corner. The images
+-- are shared with Godot as they are, and Haskell never allocates anything of the size
+-- of a frame.
+--
+-- Those images are in memory of the system, which the GPU reads through the bus, and
+-- reading a window that way every frame, as the window is drawn, is slow when the
+-- window is large. So the window has a texture of its own in memory of the GPU, which
+-- Godot makes and the GPU copies the damaged box of the image into once; the texture is
+-- what is drawn.
 module Simula.Wayland.Present
   ( -- * The frames
     Presenter,
@@ -21,6 +26,8 @@ module Simula.Wayland.Present
     destroyRing,
     addDamage,
     writeRing,
+    Written (..),
+    publish,
 
     -- * DMA-BUFs
     Imported (..),
@@ -30,17 +37,30 @@ module Simula.Wayland.Present
   )
 where
 
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
 import Data.Word (Word32, Word8)
 import Foreign.Ptr (Ptr)
 import Godot.ClassTypes (RenderingDevice)
 import Godot.Classes.R
-  ( renderingDeviceFreeRid,
+  ( newRDTextureFormat,
+    newRDTextureView,
+    rdTextureFormatSetFormat,
+    rdTextureFormatSetHeight,
+    rdTextureFormatSetSamples,
+    rdTextureFormatSetTextureType,
+    rdTextureFormatSetUsageBits,
+    rdTextureFormatSetWidth,
+    renderingDeviceFreeRid,
+    renderingDeviceTextureCopy,
+    renderingDeviceTextureCreate,
     renderingDeviceTextureCreateFromExtension,
   )
-import Godot.Core (GodotM, MonadIO (..), RID (..))
+import Godot.Core (GodotM, MonadIO (..), RID (..), newOpaque)
 import Godot.Enumeration (flags)
+import Godot.Enums.E (Error (..))
 import Godot.Enums.R (RenderingDeviceDataFormat (..), RenderingDeviceTextureSamples (..), RenderingDeviceTextureType (..), RenderingDeviceTextureUsageBits (..))
+import Godot.Types (GArray, Vector3 (..))
+import System.Environment (lookupEnv)
 import Simula.Wayland.Damage (Damage)
 import Simula.Wayland.Damage qualified as Damage
 import Simula.Wayland.Graveyard (Graveyard)
@@ -61,11 +81,16 @@ data Presenter = Presenter
   { -- | The @RenderingDevice@ of Godot
     device :: RenderingDevice,
     -- | The things to free in a later frame
-    graveyard :: IORef (Graveyard (GodotM ()))
+    graveyard :: IORef (Graveyard (GodotM ())),
+    -- | Whether a window has a texture in memory of the GPU which the images are copied into.
+    -- @SIMULA_WINDOW_UPLOAD=direct@ turns it off, and the images are drawn as they are.
+    uploadToDevice :: Bool
   }
 
 newPresenter :: (MonadIO m) => RenderingDevice -> m Presenter
-newPresenter rd = Presenter rd <$> newIORef Graveyard.empty
+newPresenter rd = do
+  chosen <- liftIO (lookupEnv "SIMULA_WINDOW_UPLOAD")
+  Presenter rd <$> newIORef Graveyard.empty <*> pure (chosen /= Just "direct")
 
 -- | The frames which Godot may still be drawing with an image, after it has been
 -- given up. Godot keeps two frames in flight, and frees its own textures with a
@@ -110,6 +135,9 @@ data Ring = Ring
   { ringWidth :: Int,
     ringHeight :: Int,
     ringSlots :: [Slot],
+    -- | The texture in memory of the GPU which is drawn, if the ring has one. Without one, the
+    -- image which was written last is drawn.
+    ringTarget :: Maybe RID,
     -- | Which of the images lack what
     ringDamage :: Damage
   }
@@ -124,6 +152,22 @@ ringSize ring = (ringWidth ring, ringHeight ring)
 -- may still be read.
 ringLength :: Int
 ringLength = 3
+
+-- | A texture which Godot makes in memory of the GPU, for the GPU to copy the images into and to
+-- draw with. Nothing if Godot will not.
+makeTarget :: Presenter -> Int -> Int -> GodotM (Maybe RID)
+makeTarget presenter width height = do
+  format <- newRDTextureFormat
+  rdTextureFormatSetWidth format (fromIntegral width)
+  rdTextureFormatSetHeight format (fromIntegral height)
+  rdTextureFormatSetFormat format RenderingDeviceDataFormatB8g8r8a8Unorm
+  rdTextureFormatSetTextureType format RenderingDeviceTextureType2d
+  rdTextureFormatSetSamples format RenderingDeviceTextureSamples1
+  rdTextureFormatSetUsageBits format (flags [RenderingDeviceTextureUsageBitsSamplingBit, RenderingDeviceTextureUsageBitsCanCopyToBit])
+  view <- newRDTextureView
+  noData <- newOpaque :: GodotM GArray
+  rid <- renderingDeviceTextureCreate (device presenter) (Just format) (Just view) noData
+  pure (if rid == RID 0 then Nothing else Just rid)
 
 -- | A texture of Godot made of the image, which it samples.
 makeTexture :: Presenter -> Image -> Int -> GodotM (Maybe RID)
@@ -167,7 +211,11 @@ complain reason = liftIO (hPutStrLn stderr ("[simula] " ++ reason))
 newRing :: Presenter -> Int -> Int -> GodotM (Maybe Ring)
 newRing presenter width height = go ringLength []
   where
-    go 0 slots = pure (Just (Ring width height (reverse slots) (Damage.fresh ringLength (Box 0 0 width height))))
+    go 0 slots = do
+      target <- if uploadToDevice presenter then makeTarget presenter width height else pure Nothing
+      when (uploadToDevice presenter && target == Nothing) $
+        complain "Godot would not make a texture of the GPU for a window; its images are drawn as they are"
+      pure (Just (Ring width height (reverse slots) target (Damage.fresh ringLength (Box 0 0 width height))))
     go n slots = do
       made <- makeSlot presenter width height
       case made of
@@ -183,7 +231,9 @@ giveUp presenter slot = do
 
 -- | Gives the images up. Godot may be drawing with them for a few frames more.
 destroyRing :: (MonadIO m) => Presenter -> Ring -> m ()
-destroyRing presenter ring = forM_ (ringSlots ring) (giveUp presenter)
+destroyRing presenter ring = do
+  forM_ (ringSlots ring) (giveUp presenter)
+  forM_ (ringTarget ring) (freeTexture presenter)
 
 -- | Notes that the client has changed the box. Every image lacks it now.
 addDamage :: Box -> Ring -> Ring
@@ -193,7 +243,7 @@ addDamage box ring = ring {ringDamage = Damage.damage box (ringDamage ring)}
 -- (to a destination with a stride in bytes). Returns the ring after that and the
 -- texture of the image to show. Nothing if the frame has changed nothing, or the
 -- copy failed.
-writeRing :: (Monad m) => Ring -> (Ptr Word8 -> Int -> Box -> m Bool) -> m (Maybe (Ring, RID))
+writeRing :: (Monad m) => Ring -> (Ptr Word8 -> Int -> Box -> m Bool) -> m (Maybe Written)
 writeRing ring copy = case Damage.due (ringDamage ring) of
   Nothing -> pure Nothing
   Just (index, box) -> case drop index (ringSlots ring) of
@@ -203,8 +253,31 @@ writeRing ring copy = case Damage.due (ringDamage ring) of
       copied <- copy (imagePixels image) (imagePitch image) box
       pure $
         if copied
-          then Just (ring {ringDamage = Damage.written (ringDamage ring)}, slotTexture slot)
+          then Just (Written (ring {ringDamage = Damage.written (ringDamage ring)}) (slotTexture slot) box)
           else Nothing
+
+-- | What 'writeRing' has done: the ring after it, the texture of the image which was written, and
+-- the box of it which was brought up to date.
+data Written = Written
+  { writtenRing :: Ring,
+    writtenSource :: RID,
+    writtenBox :: Box
+  }
+
+-- | Makes what was written ready to be drawn, and gives the texture to draw. With a texture in
+-- memory of the GPU, the box of the image is copied into it, by the GPU, as Godot draws the next
+-- frame. Nothing if Godot would not copy.
+publish :: Presenter -> Written -> GodotM (Maybe RID)
+publish presenter (Written ring source (Box x y width height)) = case ringTarget ring of
+  Nothing -> pure (Just source)
+  Just target -> do
+    let at = Vector3 (fromIntegral x) (fromIntegral y) 0
+    result <- renderingDeviceTextureCopy (device presenter) source target at at (Vector3 (fromIntegral width) (fromIntegral height) 1) 0 0 0 0
+    case result of
+      ErrorOk -> pure (Just target)
+      failure -> do
+        complain ("Godot would not copy a window into a texture of the GPU: " ++ show failure)
+        pure Nothing
 
 -- DMA-BUFs --------------------------------------------------------------------
 

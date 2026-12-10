@@ -99,7 +99,7 @@ import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
 import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
 import Simula.Launch (clientEnvironment)
-import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, scenario)
+import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, gridOffsets, scenario)
 import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Perf
 import Simula.Wayland.Present
@@ -638,13 +638,14 @@ stepBench delta w = forM_ (bench w) $ \ref -> do
       startOnDisplay w (show client) program arguments
     Finished -> say doneLine
   forM_ (currentPhase progress' >>= phaseDistance) $ \distance -> do
-    (position, yaw, pitch) <- headTargetAt w distance
+    (Vector3 px py pz, yaw, pitch) <- headTargetAt w distance
     sitting <- windows <$> readState w
-    forM_ sitting $ \window -> case (windowKind window, windowShown window) of
-      (KindToplevel _, Just shown) -> do
-        node3DSetPosition (shownNode shown) position
-        node3DSetRotation (shownNode shown) (Vector3 pitch yaw 0)
-      _ -> pure ()
+    -- The windows of a client which opens more than one are put in a grid, in the order they were opened in
+    let toplevels = [(shownNode shown, windowId window) | window <- sitting, KindToplevel _ <- [windowKind window], Just shown <- [windowShown window]]
+        (Vector3 rightX rightY rightZ, Vector3 upX upY upZ) = headAxes yaw pitch
+    forM_ (zip toplevels (gridOffsets (length toplevels) distance)) $ \((node, _), (right, up)) -> do
+      node3DSetPosition node (Vector3 (px + rightX * right + upX * up) (py + rightY * right + upY * up) (pz + rightZ * right + upZ * up))
+      node3DSetRotation node (Vector3 pitch yaw 0)
 
 -- | Asks the engine how long rendering took, and how much memory it uses.
 noteEngine :: Server -> GodotM ()
@@ -1118,8 +1119,9 @@ presentShared w identifier shown current what copy = do
   -- Pixels in shared memory are copied with an alpha of their own
   setOpaque w identifier shown False
   written <- maybe (pure Nothing) (`writeRing` copyAndNote size) ring
-  forM_ written $ \(_, rid) -> texture2DRDSetTextureRdRid texture rid
-  modifyWindow w identifier (\x -> x {windowView = Just (View texture size scale (maybe ring (Just . fst) written))})
+  shown' <- maybe (pure Nothing) (publish (presenter w)) written
+  forM_ shown' (texture2DRDSetTextureRdRid texture)
+  modifyWindow w identifier (\x -> x {windowView = Just (View texture size scale (maybe ring (Just . writtenRing) written))})
   -- The pixels are in the image, so the client may have its buffer back
   releaseBuffer w identifier
   releaseReading w identifier

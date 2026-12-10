@@ -1,6 +1,7 @@
 module Simula.BenchSpec (spec) where
 
 import Data.List (isInfixOf, nub)
+import Data.Maybe (listToMaybe)
 import Simula.Bench
 import Test.Hspec
 
@@ -21,7 +22,7 @@ spec = describe "Bench" $ do
     it "begins with the game and no window" $
       take 1 scenario `shouldBe` [Phase "idle" Nothing Nothing 8]
     it "measures both clients near, at the distance windows are opened at, and far" $
-      [phaseName p | p <- scenario] `shouldBe` ["idle", "foot-near", "foot-mid", "foot-far", "still-near", "still-mid", "still-far", "blank-near", "blank-mid", "blank-far", "vkcube-near", "vkcube-mid", "vkcube-far"]
+      [phaseName p | p <- scenario] `shouldBe` ["idle", "foot-near", "foot-mid", "foot-far", "still-near", "still-mid", "still-far", "blank-near", "blank-mid", "blank-far", "many-near", "many-mid", "manystill-near", "manystill-mid", "vkcube-near", "vkcube-mid", "vkcube-far"]
     it "puts the windows nearer in the first phase of a client than in the last" $
       [phaseDistance p | p <- scenario, phaseClient p == Just Foot] `shouldBe` [Just 0.6, Just 1.5, Just 3.0]
 
@@ -31,9 +32,9 @@ spec = describe "Bench" $ do
     it "begins every phase once, in order" $
       [phaseName p | Began p <- allEvents scenario] `shouldBe` map phaseName scenario
     it "starts a client with its first phase, and keeps it for the phases which follow" $
-      [c | StartClient c <- allEvents scenario] `shouldBe` [Foot, FootStill, FootBlank, Vkcube]
+      [c | StartClient c <- allEvents scenario] `shouldBe` [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube]
     it "closes the windows each time another client takes the place of one" $
-      length [() | CloseClients <- allEvents scenario] `shouldBe` 3
+      length [() | CloseClients <- allEvents scenario] `shouldBe` 5
     it "closes the windows before it starts the next client" $ do
       let events = allEvents scenario
           position event = length (takeWhile (/= event) events)
@@ -64,7 +65,31 @@ spec = describe "Bench" $ do
 
   describe "clientMoves" $
     it "tells the terminals which stop from the ones which draw all the time" $
-      map clientMoves [Foot, FootStill, FootBlank, Vkcube] `shouldBe` [True, False, False, True]
+      map clientMoves [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube] `shouldBe` [True, False, False, True, False, True]
+
+  describe "clientWindows" $
+    it "tells how many windows a client opens" $
+      map clientWindows [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube] `shouldBe` [1, 1, 1, 4, 4, 1]
+
+  describe "gridOffsets" $ do
+    it "puts a single window in the middle" $
+      gridOffsets 1 1.5 `shouldBe` [(0, 0)]
+    it "puts four windows in a grid of two columns, the first at the upper left" $ do
+      let offsets = gridOffsets 4 1.5
+      length offsets `shouldBe` 4
+      -- left, right, left, right; upper, upper, lower, lower
+      map (signum . fst) offsets `shouldBe` [-1, 1, -1, 1]
+      map (signum . snd) offsets `shouldBe` [1, 1, -1, -1]
+    it "is centered, so that the windows are as high above the middle as below it" $ do
+      let offsets = gridOffsets 4 1.5
+      sum (map fst offsets) `shouldSatisfy` (\x -> abs x < 1.0e-5)
+      sum (map snd offsets) `shouldSatisfy` (\x -> abs x < 1.0e-5)
+    it "puts the windows as far from each other as a share of the distance" $ do
+      let firstX distance = maybe 0 (abs . fst) (listToMaybe (gridOffsets 4 distance))
+      firstX 3 `shouldSatisfy` (\x -> abs (x - 3 * firstX 1) < 1.0e-5)
+    it "has a place for every window, and for none when there is none" $ do
+      length (gridOffsets 3 1) `shouldBe` 3
+      length (gridOffsets 0 1) `shouldBe` 1
 
   describe "isVrReady" $ do
     it "knows the line which the game writes when the headset has started" $
@@ -118,6 +143,11 @@ spec = describe "Bench" $ do
     it "finds a client which showed hardly any windows, as one which does not move does" $ do
       let hardly = [Sample "foot-near" 1 [("fps", 120), ("presents", 1), ("windows", 1)] | _ <- [1 .. skippedSamples + 11]]
       problems phases (summarize (fine 1 "idle" 5 ++ hardly)) `shouldSatisfy` any ("1.0 frames of windows each second" `isInfixOf`)
+    it "finds a client which opened fewer windows than it should" $ do
+      let manyPhases = [Phase "idle" Nothing Nothing 8, Phase "many-near" (Just FootMany) (Just 0.6) 15]
+          many shown = [Sample "many-near" 1 [("fps", 120), ("presents", 480), ("windows", shown)] | _ <- [1 .. skippedSamples + 11]]
+      problems manyPhases (summarize (fine 1 "idle" 5 ++ many 4)) `shouldBe` []
+      problems manyPhases (summarize (fine 1 "idle" 5 ++ many 2)) `shouldSatisfy` any ("only 2.0 of its 4 windows" `isInfixOf`)
     it "does not ask a client which stops for frames of windows, but for a window" $ do
       let stillPhases = [Phase "idle" Nothing Nothing 8, Phase "still-near" (Just FootStill) (Just 0.6) 15]
           still shown = [Sample "still-near" 1 [("fps", 120), ("presents", 0), ("windows", shown)] | _ <- [1 .. skippedSamples + 11]]

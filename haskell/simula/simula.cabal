@@ -37,6 +37,7 @@ library
     Simula.Wayland.Damage
     Simula.Wayland.Graveyard
     Simula.Wayland.Keymap
+    Simula.Wayland.MemoryChoice
     Simula.Wayland.Perf
     Simula.Wayland.Present
     Simula.Wayland.Stack
@@ -77,6 +78,7 @@ test-suite simula-test
     Simula.Wayland.DamageSpec
     Simula.Wayland.GraveyardSpec
     Simula.Wayland.KeymapSpec
+    Simula.Wayland.MemoryChoiceSpec
     Simula.Wayland.PerfSpec
     Simula.Wayland.StackSpec
     Simula.WindowSpec

@@ -8,6 +8,8 @@ module Simula.Bench
     Client (..),
     clientCommand,
     clientMoves,
+    clientWindows,
+    gridOffsets,
     Phase (..),
     scenario,
     skippedSamples,
@@ -47,6 +49,13 @@ import Text.Read (readMaybe)
 data Client
   = -- | A terminal which prints without a stop, so that all of its window changes every frame (shared memory)
     Foot
+  | -- | Four terminals at once, each of which draws all the time: what a few large windows which
+    -- all change every frame cost together (shared memory)
+    FootMany
+  | -- | Four terminals which print once and then stop: a few large windows which do not change, as
+    -- when one of them is used and the rest are left open. What they cost is what drawing them costs, and
+    -- not what copying them costs.
+    FootManyStill
   | -- | A terminal which prints once and then stops, so that its window does not change after that
     -- (shared memory); with it, the cost of showing a window which does not move is told from the
     -- cost of copying one which does
@@ -64,6 +73,18 @@ data Client
 -- | The program and the arguments which start the client.
 clientCommand :: Client -> (FilePath, [String])
 clientCommand Foot = ("foot", ["-e", "sh", "-c", "while :; do printf '\\033[H'; seq 1 200; done"])
+clientCommand FootMany =
+  ( "sh",
+    [ "-c",
+      "for i in 1 2 3 4; do foot -e sh -c \"while :; do printf '\\\\033[H'; seq 1 200; done\" & done; wait"
+    ]
+  )
+clientCommand FootManyStill =
+  ( "sh",
+    [ "-c",
+      "for i in 1 2 3 4; do foot -e sh -c \"seq 1 200; sleep 100000\" & done; wait"
+    ]
+  )
 clientCommand FootStill = ("foot", ["-e", "sh", "-c", "seq 1 200; sleep 100000"])
 clientCommand FootBlank = ("foot", ["-e", "sh", "-c", "sleep 100000"])
 clientCommand Vkcube = ("vkcube", [])
@@ -71,8 +92,33 @@ clientCommand Vkcube = ("vkcube", [])
 -- | Whether the window of the client changes all the time, so that it has to be copied every frame.
 clientMoves :: Client -> Bool
 clientMoves FootStill = False
+clientMoves FootManyStill = False
 clientMoves FootBlank = False
 clientMoves _ = True
+
+-- | How many windows the client opens.
+clientWindows :: Client -> Int
+clientWindows FootMany = 4
+clientWindows FootManyStill = 4
+clientWindows _ = 1
+
+-- | Where the windows of a phase go, as how far to the right and how far upward of the middle of the
+-- view, in meters, given how many windows there are and how far from the head they are put: in a
+-- grid of two columns. The windows are as far from each other as a share of their distance, so
+-- that they are as close in the view whatever the distance is, and overlap when they are near.
+gridOffsets :: Int -> Float -> [(Float, Float)]
+gridOffsets count distance
+  | count <= 1 = [(0, 0)]
+  | otherwise =
+      [ ( (fromIntegral (index `mod` 2) * 2 - 1) * halfWidth,
+          ((fromIntegral rows - 1) / 2 - fromIntegral (index `div` 2)) * 2 * halfHeight
+        )
+        | index <- [0 .. count - 1]
+      ]
+  where
+    rows = (count + 1) `div` 2 :: Int
+    halfWidth = 0.27 * distance
+    halfHeight = 0.17 * distance
 
 -- | A stretch of the measurement: which client runs, how far from the head its windows are, and
 -- for how many seconds.
@@ -91,13 +137,19 @@ scenario :: [Phase]
 scenario =
   Phase "idle" Nothing Nothing 8
     : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) 15
-        | client <- [Foot, FootStill, FootBlank, Vkcube],
-          (label, distance) <- [("near", 0.6), ("mid", 1.5), ("far", 3.0)]
+        | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube],
+          (label, distance) <- distancesOf client
       ]
   where
+    -- A few windows are put near, where they overlap, and at the usual distance
+    distancesOf FootMany = [("near", 0.6), ("mid", 1.5)]
+    distancesOf FootManyStill = [("near", 0.6), ("mid", 1.5)]
+    distancesOf _ = [("near", 0.6), ("mid", 1.5), ("far", 3.0)]
     clientName Foot = "foot"
     clientName FootStill = "still"
     clientName FootBlank = "blank"
+    clientName FootMany = "many"
+    clientName FootManyStill = "manystill"
     clientName Vkcube = "vkcube"
 
 -- | How many of the first seconds of a phase are left out of its numbers: a client takes some
@@ -277,10 +329,10 @@ problems phases rows =
     [ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": only " ++ show (rowSamples row) ++ " seconds are counted, " ++ show wanted ++ " were to be"
         | rowSamples row < wanted
       ]
-        ++ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": the client has no window"
-             | Just _ <- [phaseClient phase],
+        ++ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": the client has " ++ (if rowShown row < 1 then "no window" else "only " ++ showFFloat (Just 1) (rowShown row) "" ++ " of its " ++ show (clientWindows client) ++ " windows")
+             | Just client <- [phaseClient phase],
                rowSamples row > 0,
-               rowShown row < 1
+               rowShown row < fromIntegral (clientWindows client) - 0.05
            ]
         ++ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": the client showed " ++ showFFloat (Just 1) (rowPresents row) "" ++ " frames of windows each second, and at least " ++ show (round minimumPresents :: Int) ++ " are needed for it to be a load"
              | Just client <- [phaseClient phase],

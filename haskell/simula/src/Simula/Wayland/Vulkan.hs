@@ -28,6 +28,9 @@ import Data.Maybe (listToMaybe)
 import Data.Vector (Vector)
 import Data.Word (Word32, Word64, Word8)
 import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
+import Simula.Wayland.MemoryChoice (Property (..), candidateTypes, hostImagePreferences)
+import System.Environment (lookupEnv)
+import System.IO (hPutStrLn, stderr)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files (getFileStatus, isCharacterDevice, specialDeviceID)
 import System.Posix.IO (closeFd, dup)
@@ -92,7 +95,12 @@ data Image = Image
 data Env = Env
   { envPhysical :: Vk.PhysicalDevice,
     envDevice :: Vk.Device,
-    envMemory :: PhysicalDeviceMemoryProperties
+    envMemory :: PhysicalDeviceMemoryProperties,
+    -- | Whether the images of windows are put in memory of the GPU which the CPU can reach, if
+    -- there is some (see "Simula.Wayland.MemoryChoice"). It is off by default: the images are
+    -- only copied from, once, into a texture of the GPU, and memory of the system is quick for
+    -- the CPU to write. @SIMULA_WINDOW_MEMORY=device@ turns it on, to compare.
+    envPreferDeviceLocal :: Bool
   }
 
 -- | Set once by 'initVulkan'.
@@ -137,7 +145,8 @@ initVulkan instanceHandle physicalHandle deviceHandle = liftIO $ do
     let physical = Vk.PhysicalDevice (castPtr physicalHandle) instanceCmds
         device = Vk.Device (castPtr deviceHandle) deviceCmds
     memory <- Vk.getPhysicalDeviceMemoryProperties physical
-    writeIORef envRef (Just (Env physical device memory))
+    chosen <- lookupEnv "SIMULA_WINDOW_MEMORY"
+    writeIORef envRef (Just (Env physical device memory (chosen == Just "device")))
   pure (either (const (Just 1)) (const Nothing) result)
 
 -- The DRM device -----------------------------------------------------------------
@@ -209,6 +218,35 @@ layoutOffset, layoutPitch :: SubresourceLayout -> Vk.DeviceSize
 layoutOffset (SubresourceLayout off _ _ _ _) = off
 layoutPitch (SubresourceLayout _ _ pitch _ _) = pitch
 
+-- | What a memory type has, of what 'candidateTypes' looks at.
+propertiesOf :: MemoryPropertyFlags -> [Property]
+propertiesOf flags =
+  [DeviceLocal | has MEMORY_PROPERTY_DEVICE_LOCAL_BIT]
+    ++ [HostVisible | has MEMORY_PROPERTY_HOST_VISIBLE_BIT]
+    ++ [HostCoherent | has MEMORY_PROPERTY_HOST_COHERENT_BIT]
+  where
+    has bit = flags .&. bit == bit
+
+-- | Where the memory of the type is: of the GPU, or of the system, for the log.
+describeType :: Env -> Word32 -> String
+describeType env index = case drop (fromIntegral index) (toList (memoryTypesOf (envMemory env))) of
+  MemoryType flags _ : _
+    | DeviceLocal `elem` propertiesOf flags -> "memory of the GPU which the CPU can write (type " ++ show index ++ ")"
+  _ -> "memory of the system (type " ++ show index ++ ")"
+
+-- | Whether the log has told where the images of windows are.
+reportedRef :: IORef Bool
+reportedRef = unsafePerformIO (newIORef False)
+{-# NOINLINE reportedRef #-}
+
+-- | Tells the log, once, where the images of windows are.
+reportOnce :: Env -> Word32 -> IO ()
+reportOnce env index = do
+  told <- readIORef reportedRef
+  when (not told) $ do
+    writeIORef reportedRef True
+    hPutStrLn stderr ("[simula] The images of windows are in " ++ describeType env index)
+
 -- | A memory type of the allowed ones which has all the flags.
 findMemoryType :: Env -> Word32 -> MemoryPropertyFlags -> Maybe Word32
 findMemoryType env allowed wanted =
@@ -256,13 +294,11 @@ newHostImage width height = liftIO $ withEnv $ \env -> do
   image <- attempt 1 (Vk.createImage device (imageInfo (fromIntegral width) (fromIntegral height) ()) Nothing)
   unwind (destroyRaw env image) $ do
     requirements <- liftIO (Vk.getImageMemoryRequirements device image)
-    type_ <-
-      need 2 $
-        findMemoryType
-          env
-          (requiredTypes requirements)
-          (MEMORY_PROPERTY_HOST_VISIBLE_BIT .|. MEMORY_PROPERTY_HOST_COHERENT_BIT)
-    allocation <- attempt 2 (Vk.allocateMemory device (MemoryAllocateInfo () (requiredSize requirements) type_) Nothing)
+    let types = [propertiesOf flags | MemoryType flags _ <- toList (memoryTypesOf (envMemory env))]
+        candidates = candidateTypes types (requiredTypes requirements) (hostImagePreferences (envPreferDeviceLocal env))
+    -- The memory of the GPU is little, so when it is used up the next type is tried
+    (allocation, type_) <- allocateFirst device (requiredSize requirements) candidates
+    liftIO (reportOnce env type_)
     unwind (Vk.freeMemory device allocation Nothing) $ do
       mapped <- attempt 3 $ do
         Vk.bindImageMemory device image allocation 0
@@ -278,6 +314,16 @@ newHostImage width height = liftIO $ withEnv $ \env -> do
             imagePitch = fromIntegral (layoutPitch layout),
             imageWidth = width
           }
+
+-- | Allocates the memory in the first of the types which has it to give. Fails with 2 if there
+-- is none.
+allocateFirst :: Vk.Device -> Vk.DeviceSize -> [Word32] -> ExceptT Int IO (DeviceMemory, Word32)
+allocateFirst _ _ [] = throwE 2
+allocateFirst device size (type_ : rest) = ExceptT $ do
+  made <- try @SomeException (Vk.allocateMemory device (MemoryAllocateInfo () size type_) Nothing)
+  case made of
+    Right allocation -> pure (Right (allocation, type_))
+    Left _ -> runExceptT (allocateFirst device size rest)
 
 -- | Imports a DMA-BUF of the linear layout, given its file descriptor, the size,
 -- the stride in bytes and the offset. The descriptor is duplicated, so the caller
