@@ -329,6 +329,12 @@ outputWidth, outputHeight :: Int
 outputWidth = 1920
 outputHeight = 1080
 
+-- | The scale of the output, which every client is told of: how many pixels it is to
+-- draw for every unit of its windows. The same for all of the windows. 1 leaves
+-- things as they were; what the scale is to be is not decided yet.
+simulaOutputScale :: Float
+simulaOutputScale = 1
+
 -- | The device of the GPU which Godot renders with. The images of the windows are
 -- made on it, so the renderer has to be one which uses it (Forward+ or Mobile).
 -- Nothing if Godot has none, as in a run without a window.
@@ -428,6 +434,9 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   madeOutput <- outputCreate backendPtr displayPtr outputWidth outputHeight
   when (isNothing madeOutput) $
     say "[WAYLAND] Could not make an output; clients which need one will not start"
+  forM_ madeOutput $ \made -> do
+    scaled <- outputSetScale made simulaOutputScale
+    unless scaled $ say ("[WAYLAND] The output did not take the scale " ++ show simulaOutputScale)
   mode <- liftIO (lookupEnv "SIMULA_DMABUF")
   when (mode == Just "copy") $
     say "[WAYLAND] SIMULA_DMABUF=copy: DMA-BUFs are copied through the CPU, not imported"

@@ -17,6 +17,7 @@ import Test.Hspec
 import TestClient
 import Wlroots.Buffer
 import Wlroots.Compositor
+import Wlroots.Output
 import Wlroots.Seat
 import Wlroots.Wayland (listen, unlisten)
 import Wlroots.XdgShell
@@ -220,6 +221,7 @@ spec = do
   specWindow
   specSurfaces
   specSeat
+  specOutput
   specRenderer
 
 -- Windows ---------------------------------------------------------------------
@@ -436,6 +438,34 @@ specSurfaces = describe "the surfaces of a window" $ do
     stateCountPopups = statePopupsConfigured
 
 -- The seat ---------------------------------------------------------------------
+
+-- Outputs ---------------------------------------------------------------------
+
+specOutput :: Spec
+specOutput = describe "an output with a client" $
+  it "tells the client its scale, and leaves its size in pixels alone" $
+    withTest False $ \rig _ client -> do
+      backend <- headlessBackendCreate (rigDisplay rig)
+      _ <- backendStart backend
+      Just output <- outputCreate backend (rigDisplay rig) 1920 1080
+      -- The client is already there: the output is announced to it as it appears
+      told <- dispatchUntil rig ((>= 1) . stateOutputDone <$> clientState client)
+      told `shouldBe` True
+      before <- clientState client
+      stateOutputScale before `shouldBe` 1
+      stateOutputSize before `shouldBe` (1920, 1080)
+      outputScale output `shouldReturn` 1
+      outputSetScale output 2 `shouldReturn` True
+      outputScale output `shouldReturn` 2
+      scaled <- dispatchUntil rig ((== 2) . stateOutputScale <$> clientState client)
+      scaled `shouldBe` True
+      after <- clientState client
+      stateOutputSize after `shouldBe` (1920, 1080)
+      -- And back
+      outputSetScale output 1 `shouldReturn` True
+      back <- dispatchUntil rig ((== 1) . stateOutputScale <$> clientState client)
+      back `shouldBe` True
+      backendDestroy backend
 
 specSeat :: Spec
 specSeat = describe "the seat" $ do

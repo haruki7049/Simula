@@ -12,11 +12,13 @@ module Wlroots.Output
     Output,
     outputCreate,
     outputResize,
+    outputSetScale,
+    outputScale,
   )
 where
 
 import Control.Monad.IO.Class (MonadIO (..))
-import Foreign.C.Types (CBool (..), CInt (..))
+import Foreign.C.Types (CBool (..), CFloat (..), CInt (..))
 import Foreign.Ptr (Ptr, nullPtr)
 import Wlroots.Wayland (Display)
 
@@ -64,3 +66,20 @@ outputResize :: (MonadIO m) => Ptr Output -> Int -> Int -> m Bool
 outputResize output width height =
   liftIO $
     (/= 0) <$> c_outputResize output (fromIntegral width) (fromIntegral height)
+
+foreign import ccall unsafe "hswlr_output_set_scale"
+  c_outputSetScale :: Ptr Output -> CFloat -> IO CInt
+
+-- | Gives the output a scale, which the clients are told of (@wl_output.scale@, and
+-- the fractional scale if they ask for it): how many pixels they are to draw for
+-- every unit of their windows. The size of the output in pixels does not change.
+-- False if the output refuses it.
+outputSetScale :: (MonadIO m) => Ptr Output -> Float -> m Bool
+outputSetScale output scale = liftIO $ (/= 0) <$> c_outputSetScale output (realToFrac scale)
+
+foreign import ccall unsafe "hswlr_output_scale"
+  c_outputScale :: Ptr Output -> IO CFloat
+
+-- | The scale of the output, 1 when none has been set.
+outputScale :: (MonadIO m) => Ptr Output -> m Float
+outputScale output = liftIO $ realToFrac <$> c_outputScale output

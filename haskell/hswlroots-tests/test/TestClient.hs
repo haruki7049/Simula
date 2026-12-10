@@ -139,13 +139,18 @@ data ClientState = ClientState
     statePointer :: (Double, Double),
     stateAxisValue :: Double,
     -- | The modifiers which the keyboard says are held, as xkb has them (4 is Control)
-    stateModifiers :: Int
+    stateModifiers :: Int,
+    -- | The scale which the output has told of, and the size in pixels of its current
+    -- mode (0 by 0 before it has told), and how many times it has said that it is done
+    stateOutputScale :: Int,
+    stateOutputSize :: (Int, Int),
+    stateOutputDone :: Int
   }
   deriving (Eq, Show)
 
 -- | The number of integers which @client_state@ writes
 stateCount :: Int
-stateCount = 16
+stateCount = 20
 
 clientState :: Ptr Client -> IO ClientState
 clientState client = allocaArray stateCount $ \numbers -> allocaArray 3 $ \values -> do
@@ -153,6 +158,6 @@ clientState client = allocaArray stateCount $ \numbers -> allocaArray 3 $ \value
   n <- map fromIntegral <$> peekArray stateCount numbers :: IO [Int]
   v <- map (\(CDouble d) -> d) <$> peekArray 3 values
   pure $ case (n, v) of
-    ([w, h, activated, closed, entered, button, buttonState, axisEvents, key, keyState, keyboard, configures, motions, popups, frames, modifiers], [px, py, axis]) ->
-      ClientState (w, h) (activated /= 0) (closed /= 0) (entered /= 0) (button, buttonState /= 0) axisEvents (key, keyState /= 0) (keyboard /= 0) configures motions popups frames (px, py) axis modifiers
+    ([w, h, activated, closed, entered, button, buttonState, axisEvents, key, keyState, keyboard, configures, motions, popups, frames, modifiers, outputScale, outputWidth, outputHeight, outputDone], [px, py, axis]) ->
+      ClientState (w, h) (activated /= 0) (closed /= 0) (entered /= 0) (button, buttonState /= 0) axisEvents (key, keyState /= 0) (keyboard /= 0) configures motions popups frames (px, py) axis modifiers outputScale (outputWidth, outputHeight) outputDone
     _ -> error "clientState: unexpected shape"

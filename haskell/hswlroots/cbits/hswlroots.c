@@ -591,6 +591,20 @@ struct wlr_output *hswlr_output_create(struct wlr_backend *backend,
   return output;
 }
 
+// Gives the output a scale, which the clients hear of through wl_output. The
+// size of the output in pixels stays what it is: it is the clients which draw
+// with that many more pixels for every unit of their windows.
+int hswlr_output_set_scale(struct wlr_output *output, float scale) {
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  wlr_output_state_set_scale(&state, scale);
+  bool ok = wlr_output_commit_state(output, &state);
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
+float hswlr_output_scale(struct wlr_output *output) { return output->scale; }
+
 int hswlr_output_resize(struct wlr_output *output, int width, int height) {
   return hswlr_output_set_mode(output, width, height);
 }

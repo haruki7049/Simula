@@ -57,6 +57,10 @@ enum {
   STATE_POPUP_CONFIGURED,
   STATE_FRAME_DONE,
   STATE_MODS_DEPRESSED,
+  STATE_OUTPUT_SCALE,
+  STATE_OUTPUT_WIDTH,
+  STATE_OUTPUT_HEIGHT,
+  STATE_OUTPUT_DONE,
   STATE_COUNT
 };
 
@@ -76,6 +80,7 @@ struct client {
   struct wl_shm *shm;
   struct xdg_wm_base *wm_base;
   struct wl_seat *seat;
+  struct wl_output *output;
   struct wl_pointer *pointer;
   struct wl_keyboard *keyboard;
 
@@ -385,10 +390,52 @@ static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabil
 static void seat_name(void *data, struct wl_seat *seat, const char *name) { (void)data; (void)seat; (void)name; }
 static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities, .name = seat_name};
 
+// What the client hears of the output: its scale, and the size of its current mode
+// in pixels. The scale is 1 until the output says otherwise.
+static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
+                            int32_t pw, int32_t ph, int32_t subpixel, const char *make,
+                            const char *model, int32_t transform) {
+  (void)data; (void)output; (void)x; (void)y; (void)pw; (void)ph; (void)subpixel;
+  (void)make; (void)model; (void)transform;
+}
+static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width,
+                        int32_t height, int32_t refresh) {
+  struct client *client = data;
+  (void)output; (void)refresh;
+  if (!(flags & WL_OUTPUT_MODE_CURRENT))
+    return;
+  pthread_mutex_lock(&client->lock);
+  client->state[STATE_OUTPUT_WIDTH] = width;
+  client->state[STATE_OUTPUT_HEIGHT] = height;
+  pthread_mutex_unlock(&client->lock);
+}
+static void output_done(void *data, struct wl_output *output) {
+  struct client *client = data;
+  (void)output;
+  pthread_mutex_lock(&client->lock);
+  client->state[STATE_OUTPUT_DONE]++;
+  pthread_mutex_unlock(&client->lock);
+}
+static void output_scale(void *data, struct wl_output *output, int32_t factor) {
+  struct client *client = data;
+  (void)output;
+  pthread_mutex_lock(&client->lock);
+  client->state[STATE_OUTPUT_SCALE] = factor;
+  pthread_mutex_unlock(&client->lock);
+}
+static void output_name(void *data, struct wl_output *output, const char *name) {
+  (void)data; (void)output; (void)name;
+}
+static void output_description(void *data, struct wl_output *output, const char *description) {
+  (void)data; (void)output; (void)description;
+}
+static const struct wl_output_listener output_listener = {
+    .geometry = output_geometry, .mode = output_mode, .done = output_done,
+    .scale = output_scale, .name = output_name, .description = output_description};
+
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
                             const char *interface, uint32_t version) {
   struct client *client = data;
-  (void)version;
   if (strcmp(interface, wl_compositor_interface.name) == 0)
     client->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
   else if (strcmp(interface, wl_subcompositor_interface.name) == 0)
@@ -401,6 +448,9 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
   } else if (strcmp(interface, wl_seat_interface.name) == 0) {
     client->seat = wl_registry_bind(registry, name, &wl_seat_interface, 5);
     wl_seat_add_listener(client->seat, &seat_listener, client);
+  } else if (strcmp(interface, wl_output_interface.name) == 0 && !client->output) {
+    client->output = wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4);
+    wl_output_add_listener(client->output, &output_listener, client);
   }
 }
 static void registry_remove(void *data, struct wl_registry *registry, uint32_t name) {
