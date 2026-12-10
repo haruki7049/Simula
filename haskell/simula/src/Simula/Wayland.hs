@@ -75,7 +75,7 @@ import Godot.Classes.N
   )
 import Godot.Classes.P (planeMeshSetSize)
 import Godot.Classes.Q (newQuadMesh)
-import Godot.Classes.R (renderingDeviceGetDriverResource, renderingServerGetRenderingDevice, renderingServerSingleton)
+import Godot.Classes.R (renderingDeviceGetDriverResource, renderingServerGetRenderingDevice, renderingServerGetRenderingInfo, renderingServerSingleton, renderingServerViewportGetMeasuredRenderTimeCpu, renderingServerViewportGetMeasuredRenderTimeGpu, renderingServerViewportSetMeasureRenderTime)
 import Godot.Classes.S
   ( newShader,
     newShaderMaterial,
@@ -87,19 +87,21 @@ import Godot.Classes.S
     sphereMeshSetRadius,
   )
 import Godot.Classes.T (newTexture2DRD, texture2DRDSetTextureRdRid)
-import Godot.Classes.V (viewportGetVisibleRect)
+import Godot.Classes.V (viewportGetViewportRid, viewportGetVisibleRect)
 import Godot.Core (Basis (..), GodotM, MonadIO (..), Obj, ObjectTag, RID (..), Rect2 (..), Transform3D (..), Vector2 (..), Vector3 (..))
 import Godot.Enums.D (DisplayServerHandleType (..))
 import Godot.Enums.I (InputMouseMode (..))
 import Godot.Enums.K (Key (..))
 import Godot.Enums.N (NodeInternalMode (..))
-import Godot.Enums.R (RenderingDeviceDriverResource (..))
+import Godot.Enums.R (RenderingDeviceDriverResource (..), RenderingServerRenderingInfo (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
 import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
 import Simula.Launch (clientEnvironment)
+import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, scenario)
 import Simula.Wayland.Keymap (evdevKey)
+import Simula.Wayland.Perf
 import Simula.Wayland.Present
 import Simula.Wayland.Stack
 import Simula.Wayland.Vulkan (Image (..), initVulkan, probeDmabuf, renderNode)
@@ -107,7 +109,7 @@ import Simula.Window
 import System.Environment (getEnvironment, lookupEnv)
 import System.IO (hPutStrLn, stderr)
 import System.Process (CreateProcess (..), createProcess, proc, waitForProcess)
-import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Wlroots.Buffer
 import Wlroots.Compositor
 import Wlroots.LayerShell
@@ -280,6 +282,14 @@ data Server = Server
     -- | Whether the log tells of every key which the engine hands over (keys in SIMULA_DEBUG),
     -- to find out what a keyboard or an input method makes of the keys
     debugKeys :: Bool,
+    -- | What the compositor costs, counted for the log (perf in SIMULA_DEBUG). Nothing
+    -- when it is off, which costs nothing.
+    perf :: Maybe (IORef Perf),
+    -- | Where the measurement which runs by itself is (SIMULA_BENCH, see "Simula.Bench").
+    -- Nothing when it is off.
+    bench :: Maybe (IORef Progress),
+    -- | The scale of the output, for the log
+    outputScaleOf :: Int,
     state :: IORef State
   }
 
@@ -395,17 +405,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> Bool -> Bool -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging measuring benching = do
   made <- presenterOf
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging measuring benching presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Bool -> Bool -> Bool -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle holding scale debugging measuring benching presenterValue = do
   displayPtr <- displayCreate
   -- Without a renderer the compositor keeps the buffers of the clients as they
   -- are, and the program reads them itself.
@@ -445,8 +455,21 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   node3DSetVisible ball False
   held <- keepShortcutsAway
   when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
+  benchRef <- if benching then Just <$> liftIO (newIORef (begin scenario)) else pure Nothing
+  when benching $ say "[BENCH] SIMULA_BENCH: clients are started by themselves and measured, and the game is to be stopped when the log says done"
+  perfRef <- if measuring then Just <$> liftIO (newIORef emptyPerf) else pure Nothing
+  when measuring $ do
+    say "[DEBUG] perf in SIMULA_DEBUG: what the compositor costs is told of in the log once a second"
+    -- The engine measures how long rendering takes, on the CPU and on the GPU, when it is asked to
+    viewport <- nodeGetViewport cameraNode
+    case viewport of
+      Nothing -> say "[DEBUG] perf: the camera has no viewport, so the time of rendering is not measured"
+      Just found -> do
+        rid <- viewportGetViewportRid found
+        server <- renderingServerSingleton
+        renderingServerViewportSetMeasureRenderTime server rid True
   stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0))
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle holding held debugging stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (mode == Just "copy") backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -544,6 +567,16 @@ stopServer w = do
 -- them draw the next frame.
 processServer :: Double -> Server -> GodotM ()
 processServer delta w = do
+  notePerf w (noteFrame delta)
+  ((), ms) <- measure w (processFrame delta w)
+  notePerf w (noteWork ms)
+  noteEngine w
+  stepBench delta w
+  reportPerf w
+
+-- | What the compositor does in a frame.
+processFrame :: Double -> Server -> GodotM ()
+processFrame delta w = do
   modifyState w (\s -> s {clock = clock s + round (delta * 1000)})
   _ <- eventLoopDispatch (loop w) 0
   ws <- windows <$> readState w
@@ -564,6 +597,82 @@ processServer delta w = do
   -- released now in the same flush
   advanceFrame (presenter w)
   displayFlushClients (display w)
+
+-- What it costs ---------------------------------------------------------------
+
+-- | Runs the action, and tells how many milliseconds it took. The clock is read only
+-- when the costs are counted.
+measure :: Server -> GodotM a -> GodotM (a, Double)
+measure w action = case perf w of
+  Nothing -> (\result -> (result, 0)) <$> action
+  Just _ -> do
+    began <- liftIO getMonotonicTimeNSec
+    result <- action
+    end <- liftIO getMonotonicTimeNSec
+    pure (result, fromIntegral (end - began) / 1000000)
+
+-- | Counts something, if the costs are counted.
+notePerf :: (MonadIO m) => Server -> (Perf -> Perf) -> m ()
+notePerf w note = forM_ (perf w) $ \ref -> liftIO (modifyIORef' ref note)
+
+-- | The measurement which runs by itself: lets the seconds pass, and does what the phases ask
+-- (starts a client, closes the windows, counts anew), and keeps the windows at the distance
+-- of the phase in front of the head, so that it does not depend on how the head moves.
+stepBench :: Double -> Server -> GodotM ()
+stepBench delta w = forM_ (bench w) $ \ref -> do
+  progress <- liftIO (readIORef ref)
+  let (progress', events) = advance delta progress
+  liftIO (writeIORef ref progress')
+  forM_ events $ \event -> case event of
+    Began phase -> do
+      say (describePhase phase)
+      -- What the phase counts starts from nothing
+      forM_ (perf w) $ \counted -> liftIO (writeIORef counted emptyPerf)
+    CloseClients -> do
+      sitting <- windows <$> readState w
+      forM_ sitting $ \window -> case windowKind window of
+        KindToplevel toplevel -> toplevelSendClose toplevel
+        _ -> pure ()
+    StartClient client -> do
+      let (program, arguments) = clientCommand client
+      startOnDisplay w (show client) program arguments
+    Finished -> say doneLine
+  forM_ (currentPhase progress' >>= phaseDistance) $ \distance -> do
+    (position, yaw, pitch) <- headTargetAt w distance
+    sitting <- windows <$> readState w
+    forM_ sitting $ \window -> case (windowKind window, windowShown window) of
+      (KindToplevel _, Just shown) -> do
+        node3DSetPosition (shownNode shown) position
+        node3DSetRotation (shownNode shown) (Vector3 pitch yaw 0)
+      _ -> pure ()
+
+-- | Asks the engine how long rendering took, and how much memory it uses.
+noteEngine :: Server -> GodotM ()
+noteEngine w = forM_ (perf w) $ \ref -> do
+  server <- renderingServerSingleton
+  found <- nodeGetViewport (camera w)
+  forM_ found $ \viewport -> do
+    rid <- viewportGetViewportRid viewport
+    cpu <- renderingServerViewportGetMeasuredRenderTimeCpu server rid
+    gpu <- renderingServerViewportGetMeasuredRenderTimeGpu server rid
+    liftIO (modifyIORef' ref (noteRendered cpu gpu))
+  video <- renderingServerGetRenderingInfo server RenderingServerRenderingInfoVideoMemUsed
+  textures <- renderingServerGetRenderingInfo server RenderingServerRenderingInfoTextureMemUsed
+  liftIO (modifyIORef' ref (noteMemory (fromIntegral video) (fromIntegral textures)))
+  shown <- windowCount w
+  liftIO (modifyIORef' ref (noteWindows shown))
+
+-- | Tells the log what has been counted once there is enough of it, and starts again.
+reportPerf :: Server -> GodotM ()
+reportPerf w = forM_ (perf w) $ \ref -> do
+  counted <- liftIO (readIORef ref)
+  when (reportDue counted) $ do
+    say (describePerf (outputScaleOf w) counted)
+    forM_ (bench w) $ \b -> do
+      progress <- liftIO (readIORef b)
+      forM_ (currentPhase progress) $ \phase ->
+        say (describeSample (phaseName phase) (outputScaleOf w) (perfNumbers counted))
+    liftIO (writeIORef ref emptyPerf)
 
 -- Windows ---------------------------------------------------------------------
 
@@ -759,9 +868,13 @@ placeInFront w node = do
 
 -- | Where a window which follows the head would be now, and how it is turned.
 headTarget :: Server -> GodotM (Vector3, Float, Float)
-headTarget w = do
+headTarget w = headTargetAt w spawnDistance
+
+-- | The same at the distance in meters.
+headTargetAt :: Server -> Float -> GodotM (Vector3, Float, Float)
+headTargetAt w distance = do
   Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
-  pure (facingHead origin (forwardOf rowX rowY rowZ) spawnDistance)
+  pure (facingHead origin (forwardOf rowX rowY rowZ) distance)
 
 -- | Moves the windows which follow the head toward their places in the view, a part
 -- of the way each frame, so that the shake of the head does not reach them. A layer
@@ -926,11 +1039,13 @@ upload w identifier = withWindow w identifier $ \window ->
   case (windowDirty window, windowShown window, windowBuffer window) of
     (True, Just shown, Just current) -> do
       attributes <- bufferDmabuf current
-      done <- case attributes of
+      (done, ms) <- measure w $ case attributes of
         Just dmabuf -> presentDmabuf w identifier shown current dmabuf
         Nothing -> presentShared w identifier shown current "shared memory buffer" (bufferTryCopyBgra current) >> pure True
       -- A frame which cannot be shown yet is tried again with the next one
-      when done $ modifyWindow w identifier (\x -> x {windowDirty = False})
+      when done $ do
+        notePerf w (notePresent ms)
+        modifyWindow w identifier (\x -> x {windowDirty = False})
     _ -> pure ()
 
 -- | What the window shows now, if anything.
@@ -1010,8 +1125,9 @@ presentShared w identifier shown current what copy = do
   releaseReading w identifier
   where
     -- Copies, and tells the log how it went
-    copyAndNote size destination stride box = do
-      result <- copy destination stride box
+    copyAndNote size destination stride box@(Box _ _ boxWidth boxHeight) = do
+      (result, ms) <- measure w (copy destination stride box)
+      when (isRight result) $ notePerf w (notePixelCopy ms (boxWidth * boxHeight * 4))
       noteCopyResult w identifier what size result
       pure (isRight result)
 
@@ -1081,6 +1197,7 @@ presentDmabuf w identifier shown current attributes = do
       when (fmap viewShape old /= Just (size, scale) || isJust (old >>= viewRing)) $
         showRegion shown size scale (imageWidth (importedImage image))
       texture2DRDSetTextureRdRid texture (importedTexture image)
+      notePerf w noteImport
       setOpaque w identifier shown (importedOpaque image)
       -- The buffer is what the GPU reads now, and the lock which the window held
       -- passes to it. The one before it may go once the frames which could still

@@ -27,6 +27,7 @@ library
   hs-source-dirs:   src
   exposed-modules:
     Simula
+    Simula.Bench
     Simula.Config
     Simula.Debug
     Simula.DebugHead
@@ -36,6 +37,7 @@ library
     Simula.Wayland.Damage
     Simula.Wayland.Graveyard
     Simula.Wayland.Keymap
+    Simula.Wayland.Perf
     Simula.Wayland.Present
     Simula.Wayland.Stack
     Simula.Wayland.Vulkan
@@ -66,6 +68,7 @@ test-suite simula-test
   hs-source-dirs:     test
   main-is:            Spec.hs
   other-modules:
+    Simula.BenchSpec
     Simula.ConfigSpec
     Simula.DebugHeadSpec
     Simula.DebugSpec
@@ -74,6 +77,7 @@ test-suite simula-test
     Simula.Wayland.DamageSpec
     Simula.Wayland.GraveyardSpec
     Simula.Wayland.KeymapSpec
+    Simula.Wayland.PerfSpec
     Simula.Wayland.StackSpec
     Simula.WindowSpec
 
@@ -90,3 +94,21 @@ test-suite simula-test
     , text
 
   default-language:   GHC2024
+
+-- Runs the game by itself at every scale and tells what it cost (see bench/Bench.hs). It needs
+-- a GPU and a desktop, and the plugin to be installed: run it with `just bench`.
+benchmark simula-bench
+  import:           warnings
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   bench
+  main-is:          Bench.hs
+  build-depends:
+    , base
+    , directory
+    , filepath
+    , process
+    , simula
+    , text
+    , unix
+
+  default-language: GHC2024

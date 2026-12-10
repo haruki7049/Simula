@@ -30,6 +30,14 @@ import: build
 test:
     cabal test all
 
+# Measures what the compositor costs at every scale of the output, by itself: the game runs
+# with clients of its own, and a table is made of its log. Nobody has to do anything while it
+# runs, and with a headset which is connected it is measured there. SIMULA_BENCH_SCALES (1,2,4),
+# SIMULA_BENCH_XR=off (without the headset) and SIMULA_BENCH_VSYNC=off are read; it needs a GPU
+# and a desktop, so CI does not run it.
+bench: build
+    cabal bench simula --enable-benchmarks
+
 # Remove the installed plugin libraries.
 clean:
     rm --force godot/bin/linux/*.so

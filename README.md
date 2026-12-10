@@ -111,7 +111,9 @@ topic branch. The phases which are done come first, and then the ones which are 
    turns on what is for debugging: a list of names which are separated by commas, like `SIMULA_DEBUG=keys,head-yaw`. `keys`
    tells in the log of every key which the engine hands over, to find out what a keyboard or an input method makes of the
    keys. `head-yaw`, `head-pitch` and `head-walk` move the camera of the window by itself (not while a headset runs), to
-   watch what follows the head, and to point with it. `SIMULA_DMABUF=copy`
+   watch what follows the head, and to point with it. `perf` tells in the log, once a second, what the compositor costs: the frames (the average
+   and the worst time, and the rate), what the compositor does in a frame, showing a window, the copies of pixels through
+   the CPU (the time and the megabytes), and the DMA-BUFs shown without a copy; every line says the scale of the output. `SIMULA_DMABUF=copy`
    makes every DMA-BUF be copied through the CPU, to find out whether the import of the GPU is at fault.
 
 1. **Other features**
@@ -121,7 +123,7 @@ topic branch. The phases which are done come first, and then the ones which are 
      directory of the programs which `Shell` runs, the layers which follow the head, the size of the view, what the
      keys which hold do, and the passthrough. The unions it uses (`Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and
      `Layer`) are defined by Simula, so the file does not write them.
-   - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `head-yaw`, `head-pitch`,
+   - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `perf`, `head-yaw`, `head-pitch`,
      `head-walk`).
 
 #### Not done
@@ -177,9 +179,10 @@ In the order they are to be made.
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop: it opens a window of the game |
+| `just bench` | What the compositor costs at every scale of the output (`_outputScale` 1, 2 and 4), by itself: the game runs with `SIMULA_BENCH=1`, starts `foot` (once drawing all the time, once printing and then stopping, to tell the cost of copying a window from the cost of showing it, and once showing nothing, to tell what the picture holds from how large the window is) and `vkcube`, puts their windows near, at the usual distance and far in front of the head, and a table of the frames, the GPU time of rendering and the copies is made of its log. It runs with a headset which is connected, and nobody has to do anything while it runs. `SIMULA_BENCH_SCALES` (`1,2,4`), `SIMULA_BENCH_XR=off` (without the headset) and `SIMULA_BENCH_VSYNC=off` are read. It is `cabal bench`, which needs the plugin to be installed | A GPU, a desktop, and `foot` and `vkcube` (`vkcube` draws at the size it is given, whatever the scale is) |
 
-The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. `just smoke` and
-`just smoke-gpu` are not run by CI; the second needs a GPU. None of them runs a headset: what the headset shows, and
+The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. `just smoke`,
+`just smoke-gpu` and `just bench` are not run by CI; the last two need a GPU. None of them runs a headset: what the headset shows, and
 the mouse and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
 ### Configuration

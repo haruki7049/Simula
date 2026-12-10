@@ -119,6 +119,8 @@ ready root = do
   addChild root camera
   camera3DMakeCurrent camera
   (debug, debugNotes) <- liftIO (parseDebug <$> lookupEnv "SIMULA_DEBUG")
+  -- Measures by itself, with clients of its own (see "Simula.Bench")
+  benching <- liftIO ((== Just "1") <$> lookupEnv "SIMULA_BENCH")
   mapM_ (say . ("[DEBUG] " ++)) debugNotes
   -- The player wears the headset, and cannot see the mouse: capture it
   server <-
@@ -133,7 +135,7 @@ ready root = do
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         let view = _followView (settingsConfiguration settings)
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (settingsOutputScale settings) (debugKeys debug)
+        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (settingsOutputScale settings) (debugKeys debug) (debugPerf debug || benching) benching
       else pure Nothing
   motion <- case debugHead debug of
     Nothing -> pure Nothing
