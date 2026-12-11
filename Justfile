@@ -26,8 +26,10 @@ import: build
     echo 'res://simula.gdextension' > ./godot/.godot/extension_list.cfg
     godot --headless --xr-mode off --path ./godot --import
 
-# Run the test suite of the pure functions.
-test:
+# Run the tests: the pure functions, and the end-to-end tests (simula-e2e), which run the game
+# on cage and copy and paste with wl-copy and wl-paste. They need the plugin, which `build`
+# installs, and are skipped, with the reason, when cage, Vulkan with llvmpipe, or the like is missing.
+test: build
     cabal test all
 
 # Measures what the compositor costs at every scale of the output, by itself: the game runs

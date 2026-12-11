@@ -61,6 +61,14 @@
             pkgs.mesa-demos
           ];
 
+          # What the end-to-end tests of `cabal test` (simula-e2e) need besides the smoke clients:
+          # cage is a compositor without a screen (wlroots, headless backend) which the game runs
+          # on, and wl-clipboard has wl-copy and wl-paste, the clients which copy and paste
+          e2eTools = [
+            pkgs.cage
+            pkgs.wl-clipboard
+          ];
+
           # C libraries of hswlroots, and of the images which Simula makes with Vulkan
           buildInputs = [
             pkgs.wlroots_0_20
@@ -182,7 +190,7 @@
               };
 
               mkShellArgs = {
-                nativeBuildInputs = nativeBuildInputs ++ smokeClients;
+                nativeBuildInputs = nativeBuildInputs ++ smokeClients ++ e2eTools;
                 # wlroots brings wayland-protocols along, but not wlr-protocols
                 buildInputs = [ pkgs.wlr-protocols ];
               };

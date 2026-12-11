@@ -1,0 +1,191 @@
+-- | End-to-end tests: the game runs for real, as a client of a compositor which has no screen
+-- (cage on the headless backend of wlroots), and the real clients of wl-clipboard talk to the
+-- compositor of Simula.
+--
+-- Everything which is needed (the tools, Vulkan with a software driver, the plugin which `just
+-- build` installs) is looked for first, and a test which lacks something is skipped with the
+-- reason, so that `cabal test` passes on a machine which has no GPU or no desktop tools.
+module Main (main) where
+
+import Control.Concurrent (threadDelay)
+import Control.Exception (SomeException, bracket, finally, try)
+import Control.Monad (void)
+import Data.List (isInfixOf, isPrefixOf)
+import System.Directory (doesFileExist, findExecutable, getCurrentDirectory, removeDirectoryRecursive)
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..))
+import System.FilePath ((</>))
+import System.IO (IOMode (..), hClose, hPutStr, openFile)
+import System.Posix.Process (getProcessGroupIDOf)
+import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
+import System.Posix.Temp (mkdtemp)
+import System.Process
+import System.Timeout (timeout)
+import Test.Hspec
+
+main :: IO ()
+main = hspec $ do
+  missing <- runIO whatIsMissing
+  describe "the clipboard between the clients of Simula" $ case missing of
+    Just reason -> it "copies in one client and pastes in another" $ pendingWith reason
+    Nothing ->
+      aroundAll withSimula $ do
+        it "pastes the text which another client copied" $ \simula ->
+          roundTrip simula "hello, Simula\n"
+        it "keeps the characters which are not ASCII" $ \simula ->
+          roundTrip simula "日本語のテキスト, café, 🙂"
+        it "pastes the latest copy when there are several" $ \simula -> do
+          copy simula "the first"
+          roundTrip simula "the second"
+        it "pastes text which is larger than a pipe holds" $ \simula ->
+          roundTrip simula (concat (replicate 20000 "0123456789abcdef\n"))
+
+-- What a running game is reached by.
+data Simula = Simula
+  { -- | The directory of the sockets of Wayland, which is the one of the test alone
+    runtimeDir :: FilePath,
+    -- | The name of the socket of the compositor of Simula
+    socketName :: String
+  }
+
+-- | The environment of a client of the compositor of Simula.
+clientEnvironment :: Simula -> IO [(String, String)]
+clientEnvironment simula = do
+  inherited <- getEnvironment
+  pure $
+    [("XDG_RUNTIME_DIR", runtimeDir simula), ("WAYLAND_DISPLAY", socketName simula)]
+      ++ filter ((`notElem` ["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"]) . fst) inherited
+
+-- | Copies the text with the program of the clipboard, as a client does. It keeps the copy
+-- itself, in the background, until another one replaces it.
+copy :: Simula -> String -> IO ()
+copy simula text = do
+  environment <- clientEnvironment simula
+  -- wl-copy keeps the descriptors it is given, so they must be open (NoStream closes them)
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  (Just input, _, _, handle) <-
+    createProcess (proc "wl-copy" []) {env = Just environment, std_in = CreatePipe, std_out = UseHandle nowhere, std_err = UseHandle nowhere}
+  hPutStr input text
+  hClose input
+  finished <- timeout (10 * seconds) (waitForProcess handle)
+  finished `shouldBe` Just ExitSuccess
+
+-- | Pastes with the program of the clipboard, and gives what it printed.
+paste :: Simula -> IO String
+paste simula = do
+  environment <- clientEnvironment simula
+  result <- timeout (10 * seconds) (readCreateProcessWithExitCode (proc "wl-paste" ["--no-newline"]) {env = Just environment} "")
+  case result of
+    Just (ExitSuccess, out, _) -> pure out
+    Just (code, _, err) -> expectationFailure ("wl-paste failed: " ++ show code ++ " " ++ err) >> pure ""
+    Nothing -> expectationFailure "wl-paste did not finish in 10 seconds" >> pure ""
+
+roundTrip :: Simula -> String -> Expectation
+roundTrip simula text = do
+  copy simula text
+  paste simula >>= (`shouldBe` text)
+
+seconds :: Int
+seconds = 1000000
+
+-- What is needed ---------------------------------------------------------------------
+
+-- | The root of the repository: the tests run in the directory of the package.
+repositoryRoot :: IO FilePath
+repositoryRoot = (</> ".." </> "..") <$> getCurrentDirectory
+
+-- | What the tests lack, if they lack something.
+whatIsMissing :: IO (Maybe String)
+whatIsMissing = do
+  root <- repositoryRoot
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["cage", "godot", "wl-copy", "wl-paste", "vulkaninfo"]
+  plugin <- doesFileExist (root </> "godot" </> "bin" </> "linux" </> "libsimula-plugin.so")
+  imported <- doesFileExist (root </> "godot" </> ".godot" </> "extension_list.cfg")
+  software <- softwareVulkan
+  pure $ case [tool | (tool, Nothing) <- tools] of
+    absent@(_ : _) -> Just ("not found: " ++ unwords absent ++ " (enter the development shell)")
+    []
+      | not plugin -> Just "the plugin is not installed in godot/bin/linux (run `just build`)"
+      | not imported -> Just "the Godot project is not imported (run `just import`)"
+      | not software -> Just "there is no Vulkan driver which runs on the CPU (llvmpipe)"
+      | otherwise -> Nothing
+
+-- | The environment which makes Vulkan use the driver which runs on the CPU. The compositor
+-- which has no screen cannot hand a GPU the images it would draw into.
+softwareVulkanEnvironment :: [(String, String)]
+softwareVulkanEnvironment = [("VK_LOADER_DRIVERS_SELECT", "*lvp*")]
+
+-- | Whether the driver which runs on the CPU is there.
+softwareVulkan :: IO Bool
+softwareVulkan = do
+  inherited <- getEnvironment
+  result <- try (readCreateProcessWithExitCode (proc "vulkaninfo" ["--summary"]) {env = Just (softwareVulkanEnvironment ++ inherited)} "")
+  pure $ case result of
+    Right (ExitSuccess, out, _) -> "llvmpipe" `isInfixOf` out
+    Right _ -> False
+    Left e -> const False (e :: SomeException)
+
+-- Running the game --------------------------------------------------------------------
+
+-- | Starts the game as the only client of cage, waits until its compositor listens, runs the
+-- tests, and stops everything.
+withSimula :: (Simula -> IO ()) -> IO ()
+withSimula tests = do
+  root <- repositoryRoot
+  inherited <- getEnvironment
+  directory <- mkdtemp "/tmp/simula-e2e"
+  let logFile = directory </> "game.log"
+      clean = [(k, v) | (k, v) <- inherited, k `notElem` ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DISPLAY"]]
+      environment =
+        [ ("XDG_RUNTIME_DIR", directory),
+          -- The configuration and the data of Godot are the ones of the test alone
+          ("XDG_CONFIG_HOME", directory </> "config"),
+          ("XDG_DATA_HOME", directory </> "data"),
+          ("WLR_BACKENDS", "headless"),
+          ("WLR_RENDERER", "pixman"),
+          ("WLR_LIBINPUT_NO_DEVICES", "1"),
+          ("DEBUG", "1")
+        ]
+          ++ softwareVulkanEnvironment
+          ++ clean
+      game = "exec godot --path " ++ show (root </> "godot") ++ " --display-driver wayland --xr-mode off --quit-after 100000 >" ++ show logFile ++ " 2>&1"
+      stop handle = do
+        group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)
+        case group of
+          Right g -> do
+            void (try (signalProcessGroup sigTERM g) :: IO (Either SomeException ()))
+            threadDelay (500 * 1000)
+            void (try (signalProcessGroup sigKILL g) :: IO (Either SomeException ()))
+          Left e -> const (pure ()) (e :: SomeException)
+        void (try (waitForProcess handle) :: IO (Either SomeException ExitCode))
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  bracket
+    (createProcess (proc "cage" ["--", "sh", "-c", game]) {env = Just environment, create_group = True, std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
+    (\(_, _, _, handle) -> stop handle)
+    ( \(_, _, _, _) ->
+        ( do
+            name <- waitForSocket logFile
+            tests (Simula directory name)
+        )
+          `finally` void (try (removeDirectoryRecursive directory) :: IO (Either SomeException ()))
+    )
+
+-- | Waits until the log of the game says which socket its compositor listens on.
+waitForSocket :: FilePath -> IO String
+waitForSocket logFile = go (600 :: Int)
+  where
+    go 0 = do
+      contents <- readLog
+      expectationFailure ("the compositor of Simula did not listen in 60 seconds; the log of the game:\n" ++ contents) >> pure ""
+    go n = do
+      contents <- readLog
+      case [name | line <- lines contents, Just name <- [socketOf line]] of
+        (name : _) -> pure name
+        [] -> threadDelay (100 * 1000) >> go (n - 1)
+    readLog = do
+      there <- doesFileExist logFile
+      if there then readFile logFile >>= \s -> length s `seq` pure s else pure ""
+    -- "[WAYLAND] Listening on wayland-2. Run a client with ..."
+    socketOf line
+      | "[WAYLAND] Listening on " `isPrefixOf` line = Just (takeWhile (/= '.') (drop (length "[WAYLAND] Listening on ") line))
+      | otherwise = Nothing
