@@ -19,6 +19,7 @@ foreign-library simula-plugin
     , base
     , gdext
     , simula
+    , unix
 
   other-modules:    Extension
 
