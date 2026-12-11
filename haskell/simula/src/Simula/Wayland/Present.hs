@@ -38,6 +38,7 @@ module Simula.Wayland.Present
 where
 
 import Control.Monad (forM_, when)
+import Data.Maybe (isNothing)
 import Data.Word (Word32, Word8)
 import Foreign.Ptr (Ptr)
 import Godot.ClassTypes (RenderingDevice)
@@ -211,7 +212,7 @@ newRing presenter width height = go ringLength []
   where
     go 0 slots = do
       target <- if uploadToDevice presenter then makeTarget presenter width height else pure Nothing
-      when (uploadToDevice presenter && target == Nothing) $
+      when (uploadToDevice presenter && isNothing target) $
         complain "Godot would not make a texture of the GPU for a window; its images are drawn as they are"
       pure (Just (Ring width height (reverse slots) target (Damage.fresh ringLength (Box 0 0 width height))))
     go n slots = do

@@ -28,11 +28,11 @@ where
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
 import Control.Monad (filterM, forM, forM_, join, unless, void, when)
+import Data.ByteString qualified as B
+import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Either (isRight)
 import Data.List (find, partition)
 import Data.Maybe (fromMaybe, isJust, isNothing)
-import Data.ByteString qualified as B
-import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -104,10 +104,10 @@ import Godot.Enums.R (RenderingDeviceDriverResource (..), RenderingServerRenderi
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
-import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
-import Simula.Debug qualified as D
-import Simula.Launch (clientEnvironment)
 import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, gridOffsets, scenario)
+import Simula.Debug qualified as D
+import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
+import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Keymap (evdevKey)
 import Simula.Wayland.Perf
 import Simula.Wayland.Present
@@ -363,7 +363,6 @@ windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (wind
 outputWidth, outputHeight :: Int
 outputWidth = 1920
 outputHeight = 1080
-
 
 -- | The device of the GPU which Godot renders with. The images of the windows are
 -- made on it, so the renderer has to be one which uses it (Forward+ or Mobile).
@@ -650,7 +649,7 @@ copied w request = do
   readNow <- copying <$> readState w
   forM_ readNow (selectionClose . fst)
   fd <- selectionReadText request
-  modifyState w (\s -> s {copying = fmap (\f -> (f, [])) fd})
+  modifyState w (\s -> s {copying = fmap (,[]) fd})
 
 -- | Carries the text of a copy of a client to the PC once it has been written, and a copy of
 -- the PC to the clients, which the next frames do bit by bit.
@@ -706,7 +705,7 @@ lookAtHost w = do
       when (not (T.null text) && text /= sharedText s) $ do
         modifyState w (\t -> t {sharedText = text})
         let bytes = encodeUtf8 text
-        worked <- liftIO (unsafeUseAsCStringLen bytes (\len -> selectionOfferText (seat w) len))
+        worked <- liftIO (unsafeUseAsCStringLen bytes (selectionOfferText (seat w)))
         unless worked $ say "[CLIPBOARD] The copy of the PC could not be offered to the clients"
 
 -- What it costs ---------------------------------------------------------------
@@ -715,7 +714,7 @@ lookAtHost w = do
 -- when the costs are counted.
 measure :: Server -> GodotM a -> GodotM (a, Double)
 measure w action = case perf w of
-  Nothing -> (\result -> (result, 0)) <$> action
+  Nothing -> (,0) <$> action
   Just _ -> do
     began <- liftIO getMonotonicTimeNSec
     result <- action
@@ -734,7 +733,7 @@ stepBench delta w = forM_ (bench w) $ \ref -> do
   progress <- liftIO (readIORef ref)
   let (progress', events) = advance delta progress
   liftIO (writeIORef ref progress')
-  forM_ events $ \event -> case event of
+  forM_ events $ \case
     Began phase -> do
       say (describePhase phase)
       -- What the phase counts starts from nothing

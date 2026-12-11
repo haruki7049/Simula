@@ -2,6 +2,7 @@ module Simula.ConfigSpec (spec) where
 
 import Control.Exception (bracket)
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
+import Data.Maybe (isJust)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Simula.Config
@@ -81,9 +82,9 @@ spec = do
     it "takes a scale which is allowed as it is" $
       map resolveOutputScale [1, 2, 4] `shouldBe` [(1, Nothing), (2, Nothing), (4, Nothing)]
     it "raises 0 to 1, and says so" $
-      resolveOutputScale 0 `shouldSatisfy` (\(scale, note) -> scale == 1 && note /= Nothing)
+      resolveOutputScale 0 `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
     it "lowers a scale above the largest to it, and says so" $
-      resolveOutputScale 5 `shouldSatisfy` (\(scale, note) -> scale == maxOutputScale && note /= Nothing)
+      resolveOutputScale 5 `shouldSatisfy` (\(scale, note) -> scale == maxOutputScale && isJust note)
 
   describe "parseConfiguration" $ do
     it "reads a configuration file" $ do

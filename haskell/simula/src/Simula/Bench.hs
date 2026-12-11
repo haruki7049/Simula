@@ -41,7 +41,7 @@ module Simula.Bench
 where
 
 import Data.List (isInfixOf, nub, sortOn, stripPrefix)
-import Data.Maybe (mapMaybe)
+import Data.Maybe (isJust, mapMaybe)
 import Numeric (showFFloat)
 import Text.Read (readMaybe)
 
@@ -113,7 +113,7 @@ gridOffsets count distance
       [ ( (fromIntegral (index `mod` 2) * 2 - 1) * halfWidth,
           ((fromIntegral rows - 1) / 2 - fromIntegral (index `div` 2)) * 2 * halfHeight
         )
-        | index <- [0 .. count - 1]
+      | index <- [0 .. count - 1]
       ]
   where
     rows = (count + 1) `div` 2 :: Int
@@ -137,8 +137,8 @@ scenario :: [Phase]
 scenario =
   Phase "idle" Nothing Nothing 8
     : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) 15
-        | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube],
-          (label, distance) <- distancesOf client
+      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube],
+        (label, distance) <- distancesOf client
       ]
   where
     -- A few windows are put near, where they overlap, and at the usual distance
@@ -209,7 +209,7 @@ advance seconds progress = case progressCurrent progress of
     -- Another client replaces the one which runs; the same one goes on
     clientChange old new
       | old == new = []
-      | otherwise = [CloseClients | old /= Nothing] ++ map StartClient (maybe [] pure new)
+      | otherwise = [CloseClients | isJust old] ++ map StartClient (maybe [] pure new)
 
 -- Lines of the log ------------------------------------------------------------
 
@@ -295,7 +295,7 @@ data Row = Row
 summarize :: [Sample] -> [Row]
 summarize samples =
   [ row scale name (drop skippedSamples [s | s <- samples, sampleScale s == scale, samplePhase s == name])
-    | (scale, name) <- nub [(sampleScale s, samplePhase s) | s <- samples]
+  | (scale, name) <- nub [(sampleScale s, samplePhase s) | s <- samples]
   ]
   where
     row scale name used =
@@ -313,7 +313,7 @@ summarize samples =
           rowPresents = mean (values "presents" used),
           rowShown = mean (values "windows" used)
         }
-    values key used = mapMaybe (lookup key . sampleNumbers) used
+    values key = mapMaybe (lookup key . sampleNumbers)
     mean [] = 0
     mean xs = sum xs / fromIntegral (length xs)
     lowest [] = 0
@@ -327,27 +327,41 @@ problems :: [Phase] -> [Row] -> [String]
 problems phases rows =
   concat
     [ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": only " ++ show (rowSamples row) ++ " seconds are counted, " ++ show wanted ++ " were to be"
-        | rowSamples row < wanted
+      | rowSamples row < wanted
       ]
-        ++ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": the client has " ++ (if rowShown row < 1 then "no window" else "only " ++ showFFloat (Just 1) (rowShown row) "" ++ " of its " ++ show (clientWindows client) ++ " windows")
-             | Just client <- [phaseClient phase],
-               rowSamples row > 0,
-               rowShown row < fromIntegral (clientWindows client) - 0.05
+        ++ [ "scale "
+               ++ show (rowScale row)
+               ++ ", "
+               ++ rowPhase row
+               ++ ": the client has "
+               ++ ( if rowShown row < 1
+                      then
+                        "no window"
+                      else
+                        "only "
+                          ++ showFFloat (Just 1) (rowShown row) ""
+                          ++ " of its "
+                          ++ show (clientWindows client)
+                          ++ " windows"
+                  )
+           | rowSamples row > 0,
+             Just client <- [phaseClient phase],
+             rowShown row < fromIntegral (clientWindows client) - 0.05
            ]
         ++ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": the client showed " ++ showFFloat (Just 1) (rowPresents row) "" ++ " frames of windows each second, and at least " ++ show (round minimumPresents :: Int) ++ " are needed for it to be a load"
-             | Just client <- [phaseClient phase],
-               clientMoves client,
-               rowSamples row > 0,
-               rowPresents row < minimumPresents
+           | Just client <- [phaseClient phase],
+             clientMoves client,
+             rowSamples row > 0,
+             rowPresents row < minimumPresents
            ]
-      | row <- rows,
-        phase <- take 1 [p | p <- phases, phaseName p == rowPhase row],
-        let wanted = max 1 (floor (phaseSeconds phase) - skippedSamples - 1)
+    | row <- rows,
+      phase <- take 1 [p | p <- phases, phaseName p == rowPhase row],
+      let wanted = max 1 (floor (phaseSeconds phase) - skippedSamples - 1)
     ]
     ++ [ "scale " ++ show scale ++ ": " ++ name ++ " was not measured"
-         | scale <- nub (map rowScale rows),
-           name <- map phaseName phases,
-           (scale, name) `notElem` [(rowScale r, rowPhase r) | r <- rows]
+       | scale <- nub (map rowScale rows),
+         name <- map phaseName phases,
+         (scale, name) `notElem` [(rowScale r, rowPhase r) | r <- rows]
        ]
 
 -- | The table as text, a row for every phase of every scale.

@@ -20,11 +20,12 @@ import Control.Exception (IOException, try)
 import Control.Monad (forM, unless, void, when)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Text.IO qualified as Text
 import Simula.Bench
-import Simula.Debug (entries, entryValue)
 import Simula.Config (Configuration (..), defaultConfiguration, renderConfiguration)
-import System.Directory (createDirectoryLink, createDirectoryIfMissing, doesDirectoryExist, getHomeDirectory, getTemporaryDirectory)
+import Simula.Debug (entries, entryValue)
+import System.Directory (createDirectoryIfMissing, createDirectoryLink, doesDirectoryExist, getHomeDirectory, getTemporaryDirectory)
 import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
@@ -74,7 +75,7 @@ run debug root scale = do
   -- A configuration of its own, so that the one of the user is left alone
   Text.writeFile (config </> "config.dhall") (renderConfiguration defaultConfiguration {_outputScale = fromIntegral scale})
   linkRuntime (directory </> "config")
-  let project = maybe "../../godot" id (entryValue "bench-project" debug)
+  let project = fromMaybe "../../godot" (entryValue "bench-project" debug)
       xr = entryValue "bench-xr" debug
       vsync = entryValue "bench-vsync" debug
       -- What the game is told: the entries which are not for this driver, and bench
@@ -112,7 +113,7 @@ run debug root scale = do
         modifyIORef' finished (const True)
         void (try (interruptProcessGroupOf handle) :: IO (Either IOException ()))
   stopped <- timeout 20000000 (waitForProcess handle)
-  when (stopped == Nothing) (terminateProcess handle >> void (waitForProcess handle))
+  when (isNothing stopped) (terminateProcess handle >> void (waitForProcess handle))
   hClose reading
   (,,) . reverse <$> readIORef collected <*> readIORef finished <*> readIORef headset
   where

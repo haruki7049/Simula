@@ -123,7 +123,7 @@ softwareVulkan = do
   pure $ case result of
     Right (ExitSuccess, out, _) -> "llvmpipe" `isInfixOf` out
     Right _ -> False
-    Left e -> const False (e :: SomeException)
+    Left (_ :: SomeException) -> False
 
 -- Running the game --------------------------------------------------------------------
 
@@ -156,7 +156,7 @@ withSimula tests = do
             void (try (signalProcessGroup sigTERM g) :: IO (Either SomeException ()))
             threadDelay (500 * 1000)
             void (try (signalProcessGroup sigKILL g) :: IO (Either SomeException ()))
-          Left e -> const (pure ()) (e :: SomeException)
+          Left (_ :: SomeException) -> pure ()
         void (try (waitForProcess handle) :: IO (Either SomeException ExitCode))
   nowhere <- openFile "/dev/null" ReadWriteMode
   bracket

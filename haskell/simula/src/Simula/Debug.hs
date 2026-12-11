@@ -99,7 +99,7 @@ parseDebug = foldl step (noDebug, []) . entries
           | given == Just wanted = (change current, notes)
           | otherwise = (current, notes ++ ["SIMULA_DEBUG has " ++ show (render name given) ++ ", which is not known; " ++ name ++ " takes " ++ wanted])
 
-    render name given = maybe name (\v -> name ++ "=" ++ v) given
+    render name = maybe name (\v -> name ++ "=" ++ v)
     known = "keys, perf, head-yaw, head-pitch, head-walk, dmabuf=copy, upload=direct, memory=device, smoke, bench, bench-scales=, bench-xr=, bench-vsync= and bench-project="
 
 splitOn :: Char -> String -> [String]

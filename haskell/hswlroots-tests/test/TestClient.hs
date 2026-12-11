@@ -19,6 +19,7 @@ module TestClient
   )
 where
 
+import Data.Maybe (fromMaybe)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CDouble (..), CInt (..))
 import Foreign.Marshal.Array (allocaArray, peekArray, withArray)
@@ -95,7 +96,7 @@ openWindow :: Ptr Client -> WindowSpec -> IO ()
 openWindow client spec =
   post client 0 [bw, bh, gx, gy, gw, gh, windowColor spec, if windowOpaque spec then 1 else 0, windowScale spec, destinationWidth, destinationHeight] (windowAppId spec) (windowTitle spec)
   where
-    (destinationWidth, destinationHeight) = maybe (0, 0) id (windowViewport spec)
+    (destinationWidth, destinationHeight) = fromMaybe (0, 0) (windowViewport spec)
     (bw, bh) = windowSize spec
     (gx, gy, gw, gh) = windowGeometry spec
 

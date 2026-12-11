@@ -26,7 +26,7 @@ spec = describe "Perf" $ do
       let perf = noteFrame 0.05 (noteFrame 0.01 emptyPerf)
       describePerf 1 perf `shouldSatisfy` ("frames 2 (avg 30.0 ms, worst 50.0 ms)" `isInfixOf`)
     it "tells the copies, their time and the bytes they moved" $ do
-      let perf = notePixelCopy 3 (2 * 1048576) (notePixelCopy 1 (1048576) emptyPerf)
+      let perf = notePixelCopy 3 (2 * 1048576) (notePixelCopy 1 1048576 emptyPerf)
       describePerf 2 perf `shouldSatisfy` ("copies 2 (avg 2.0 ms, worst 3.0 ms), 3.0 MiB" `isInfixOf`)
     it "tells the work of the compositor and the frames of windows it showed" $ do
       let perf = notePresent 0.5 (noteWork 2 emptyPerf)

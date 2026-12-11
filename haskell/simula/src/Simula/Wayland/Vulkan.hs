@@ -18,7 +18,7 @@ module Simula.Wayland.Vulkan
 where
 
 import Control.Exception (SomeException, try)
-import Control.Monad (when)
+import Control.Monad (unless, when)
 import Control.Monad.IO.Class (MonadIO (..))
 import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
 import Data.Bits (shiftL, (.&.), (.|.))
@@ -241,7 +241,7 @@ reportedRef = unsafePerformIO (newIORef False)
 reportOnce :: Env -> Word32 -> IO ()
 reportOnce env index = do
   told <- readIORef reportedRef
-  when (not told) $ do
+  unless told $ do
     writeIORef reportedRef True
     hPutStrLn stderr ("[simula] The images of windows are in " ++ describeType env index)
 
