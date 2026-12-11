@@ -147,7 +147,14 @@ In the order they are to be made.
 
 1. **Clipboard**
 
-   - [ ] Copying and pasting between clients, and between a client and the PC.
+   - [x] Copying and pasting between the clients of Simula: the compositor obeys the request of a client to set the
+     selection, so what one client copies is pasted by another.
+   - [x] Copying and pasting of text between the clients and the PC (the compositor which the game runs under): a copy of
+     a client with text is put in the clipboard of the PC through Godot, and the clipboard of the PC is looked at four
+     times a second, and a text which it has is offered to the clients as a copy of the compositor. Text only (up to
+     4 MiB), not images or files, and only the clipboard, not the primary selection. The PC tells Godot of a copy only
+     while the window of the game has the focus of the PC.
+   - [ ] Verify by hand on a headset that copying and pasting work, between the clients and with the PC.
 
 1. **Resolution and scale**
 

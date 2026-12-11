@@ -31,10 +31,17 @@ import Control.Monad (filterM, forM, forM_, join, unless, void, when)
 import Data.Either (isRight)
 import Data.List (find, partition)
 import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.ByteString qualified as B
+import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Data.Word (Word32, Word8)
-import Foreign.Ptr (Ptr, intPtrToPtr, nullPtr)
+import Foreign.C.Types (CInt)
+import Foreign.Marshal.Alloc (allocaBytes)
+import Foreign.Ptr (Ptr, castPtr, intPtrToPtr, nullPtr)
 import GHC.Clock (getMonotonicTimeNSec)
 import Godot.ClassTypes
   ( Camera3D,
@@ -53,7 +60,7 @@ import Godot.ClassTypes
     asObject,
   )
 import Godot.Classes.C (camera3DProjectRayNormal, camera3DProjectRayOrigin)
-import Godot.Classes.D (displayServerGetName, displayServerSingleton, displayServerWindowGetNativeHandle)
+import Godot.Classes.D (displayServerClipboardGet, displayServerClipboardHas, displayServerClipboardSet, displayServerGetName, displayServerSingleton, displayServerWindowGetNativeHandle)
 import Godot.Classes.G (geometryInstance3DSetMaterialOverride)
 import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputSetMouseMode, inputSingleton)
 import Godot.Classes.M (materialSetRenderPriority, meshInstance3DSetMesh, newMeshInstance3D)
@@ -222,6 +229,8 @@ newWindow identifier kind parentId surface =
 data State = State
   { shellListener :: Maybe Listener,
     layerShellListener :: Maybe Listener,
+    -- | Obeys the clients which copy
+    selectionListener :: Maybe Listener,
     -- | The windows, the oldest first
     windows :: [Window],
     nextId :: WindowId,
@@ -247,7 +256,15 @@ data State = State
     heldButtons :: Set Button,
     -- | Where in the window under it the pointer was when the client heard of it last,
     -- in pixels, so that a client is told of a move and not of every frame
-    pointerAt :: (Double, Double)
+    pointerAt :: (Double, Double),
+    -- | The text which a client is writing for a copy which is on its way to the PC: the pipe
+    -- it is read from, and what has been read, the last chunk first
+    copying :: Maybe (CInt, [B.ByteString]),
+    -- | The text which the PC and the clients have in common since the last copy of either, so
+    -- that a copy is not carried back to where it came from
+    sharedText :: Text,
+    -- | Milliseconds of the clock at which the clipboard of the PC is looked at next
+    nextHostLook :: Word32
   }
 
 -- | The compositor of one node.
@@ -478,13 +495,17 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  stateRef <- newIORef (State Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0))
+  stateRef <- newIORef (State Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0)
   let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
   layerListener <- listen layerSignal (newLayerSurface created)
-  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener})
+  -- A client which copies only offers the selection; it takes effect when the compositor
+  -- obeys, and clients which have the keyboard focus are then told of it
+  selectionSignal <- seatRequestSetSelection seatPtr
+  selectionHeard <- listen selectionSignal (copied created)
+  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener, selectionListener = Just selectionHeard})
   setMouseMode capture
   when capture $ holdShortcuts created True
   say $ case socket of
@@ -561,6 +582,7 @@ stopServer w = do
   s <- readState w
   mapM_ unlisten (shellListener s)
   mapM_ unlisten (layerShellListener s)
+  mapM_ unlisten (selectionListener s)
   forM_ (windows s) $ \window -> do
     mapM_ unlisten (windowListeners window)
     dropView w (windowId window)
@@ -607,6 +629,85 @@ processFrame delta w = do
   -- released now in the same flush
   advanceFrame (presenter w)
   displayFlushClients (display w)
+  -- After the flush, which is what tells a client to write the text of its copy
+  carryClipboard w
+
+-- The clipboard ---------------------------------------------------------------------
+
+-- | The most of a copy which is carried between the clients and the PC, in bytes.
+copyLimit :: Int
+copyLimit = 4 * 1024 * 1024
+
+-- | How often, in milliseconds, the clipboard of the PC is looked at for a new copy.
+hostLookInterval :: Word32
+hostLookInterval = 250
+
+-- | A client copied: what it offers is what every client pastes from now on, and its text
+-- (if it has any) is also carried to the clipboard of the PC.
+copied :: Server -> Ptr SelectionRequest -> GodotM ()
+copied w request = do
+  selectionObey (seat w) request
+  readNow <- copying <$> readState w
+  forM_ readNow (selectionClose . fst)
+  fd <- selectionReadText request
+  modifyState w (\s -> s {copying = fmap (\f -> (f, [])) fd})
+
+-- | Carries the text of a copy of a client to the PC once it has been written, and a copy of
+-- the PC to the clients, which the next frames do bit by bit.
+carryClipboard :: Server -> GodotM ()
+carryClipboard w = do
+  pending <- copying <$> readState w
+  case pending of
+    Just (fd, chunks) -> readCopy w fd chunks
+    -- A copy of a client which is on its way is not to be overwritten by an older one of the PC
+    Nothing -> lookAtHost w
+
+readCopy :: Server -> CInt -> [B.ByteString] -> GodotM ()
+readCopy w fd chunks = do
+  result <- liftIO $ allocaBytes 65536 $ \buffer ->
+    let go acc size = do
+          chunk <- selectionReadChunk fd buffer 65536
+          case chunk of
+            ReadSome n -> do
+              bytes <- B.packCStringLen (castPtr buffer, n)
+              if size + n > copyLimit then pure (Left Nothing) else go (bytes : acc) (size + n)
+            ReadWaiting -> pure (Left (Just acc))
+            ReadDone -> pure (Right acc)
+            ReadFailed -> pure (Left Nothing)
+     in go chunks (sum (map B.length chunks))
+  case result of
+    Left (Just acc) -> modifyState w (\s -> s {copying = Just (fd, acc)})
+    Left Nothing -> do
+      selectionClose fd
+      modifyState w (\s -> s {copying = Nothing})
+      say "[CLIPBOARD] A copy of a client could not be read, or is too large; the PC does not get it"
+    Right acc -> do
+      selectionClose fd
+      modifyState w (\s -> s {copying = Nothing})
+      case decodeUtf8' (B.concat (reverse acc)) of
+        Right text
+          | not (T.null text) -> do
+              modifyState w (\s -> s {sharedText = text})
+              server <- displayServerSingleton
+              displayServerClipboardSet server (T.unpack text)
+        _ -> pure ()
+
+-- | Looks at the clipboard of the PC every so often, and when it has text which the clients
+-- do not have, offers it to them.
+lookAtHost :: Server -> GodotM ()
+lookAtHost w = do
+  s <- readState w
+  when (clock s >= nextHostLook s) $ do
+    modifyState w (\t -> t {nextHostLook = clock s + hostLookInterval})
+    server <- displayServerSingleton
+    has <- displayServerClipboardHas server
+    when has $ do
+      text <- T.pack <$> displayServerClipboardGet server
+      when (not (T.null text) && text /= sharedText s) $ do
+        modifyState w (\t -> t {sharedText = text})
+        let bytes = encodeUtf8 text
+        worked <- liftIO (unsafeUseAsCStringLen bytes (\len -> selectionOfferText (seat w) len))
+        unless worked $ say "[CLIPBOARD] The copy of the PC could not be offered to the clients"
 
 -- What it costs ---------------------------------------------------------------
 

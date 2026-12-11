@@ -15,7 +15,7 @@ output is a virtual one which tells the clients how large the screen is.
 | `Wlroots.Render` | The pixman renderer, which draws with the CPU (not needed without a renderer) |
 | `Wlroots.Compositor`| `wl_compositor`, `wl_subcompositor`, `wl_data_device_manager`, surfaces, subsurfaces and the tree of a surface |
 | `Wlroots.XdgShell` | `xdg_shell`, its toplevel windows (app id, geometry, hit testing) and popups |
-| `Wlroots.Seat` | The seat, the pointer, a keyboard which the compositor itself drives, and the cursor which a client asks for |
+| `Wlroots.Seat` | The seat, the pointer, a keyboard which the compositor itself drives, the cursor which a client asks for, and the selection (the clipboard), with its text read from and offered to the clients |
 | `Wlroots.Buffer` | The buffers of the clients: shared memory (copying of pixels and of the damaged box), DMA-BUFs (file descriptors, planes, fences, copying), and locking |
 | `Wlroots.Output` | The headless backend, and a virtual output which gives the clients a `wl_output`, with its size and its scale |
 

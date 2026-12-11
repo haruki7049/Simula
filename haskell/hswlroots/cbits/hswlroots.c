@@ -2,6 +2,7 @@
 // and access to the fields of the structs of wlroots.
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
@@ -826,6 +827,136 @@ void hswlr_cursor_request_hotspot(struct wlr_seat_pointer_request_set_cursor_eve
 int hswlr_cursor_request_allowed(struct wlr_seat *seat,
                                  struct wlr_seat_pointer_request_set_cursor_event *event) {
   return event->seat_client == seat->pointer_state.focused_client;
+}
+
+// The selection (the clipboard) -----------------------------------------------------
+
+struct wl_signal *hswlr_seat_request_set_selection(struct wlr_seat *seat) {
+  return &seat->events.request_set_selection;
+}
+// Makes the source which a client offered the selection of the seat, as that client
+// asked, or clears the selection when it offered none. The serial is the one of the
+// request, which wlroots checks against the latest input of the client.
+void hswlr_selection_obey(struct wlr_seat *seat,
+                          struct wlr_seat_request_set_selection_event *event) {
+  wlr_seat_set_selection(seat, event->source, event->serial);
+}
+
+// The text of a copy, which the compositor reads out of a client to give the PC, and
+// which it offers to the clients when the PC copies.
+
+// The mime type which carries the text of a source, the best of those it offers, or NULL.
+static const char *text_mime_of(const struct wlr_data_source *source) {
+  const char *chosen = NULL;
+  int best = 99;
+  char **mime;
+  wl_array_for_each(mime, &source->mime_types) {
+    int rank = !strcmp(*mime, "text/plain;charset=utf-8") ? 0
+             : !strcmp(*mime, "UTF8_STRING")              ? 1
+             : !strcmp(*mime, "text/plain")               ? 2
+                                                          : 99;
+    if (rank < best) {
+      best = rank;
+      chosen = *mime;
+    }
+  }
+  return chosen;
+}
+
+// Asks the source of the copy for its text, and gives the read end of the pipe it will be
+// written to, which does not block; or -1 when the copy has no text. The client writes
+// when it hears of the request, so the end is read while the frames go by, never waited on.
+int hswlr_selection_read_text(struct wlr_seat_request_set_selection_event *event) {
+  struct wlr_data_source *source = event->source;
+  if (source == NULL) return -1;
+  const char *mime = text_mime_of(source);
+  if (mime == NULL) return -1;
+  int fds[2];
+  if (pipe(fds) != 0) return -1;
+  fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+  fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+  fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+  // The write end is closed by the source once it has been handed over
+  wlr_data_source_send(source, mime, fds[1]);
+  return fds[0];
+}
+
+// What was read: the number of bytes (above 0), 0 at the end, -1 when there is nothing yet,
+// and -2 on an error.
+long hswlr_read_chunk(int fd, void *buffer, size_t size) {
+  ssize_t n = read(fd, buffer, size);
+  if (n >= 0) return (long)n;
+  return (errno == EAGAIN || errno == EINTR) ? -1 : -2;
+}
+
+void hswlr_close_fd(int fd) { close(fd); }
+
+struct text_source {
+  struct wlr_data_source base;
+  char *text;
+  size_t length;
+};
+
+static const char *const offered_mimes[] = {"text/plain;charset=utf-8", "text/plain",
+                                            "UTF8_STRING", "TEXT", "STRING"};
+
+static void text_source_send(struct wlr_data_source *base, const char *mime, int32_t fd) {
+  struct text_source *source = wl_container_of(base, source, base);
+  int known = 0;
+  for (size_t i = 0; i < sizeof offered_mimes / sizeof *offered_mimes; i++)
+    if (!strcmp(mime, offered_mimes[i])) known = 1;
+  if (known) {
+    // A reader which does not read for a second is given up on, so that it cannot stop the game
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    size_t done = 0;
+    while (done < source->length) {
+      ssize_t n = write(fd, source->text + done, source->length - done);
+      if (n > 0) {
+        done += (size_t)n;
+        continue;
+      }
+      if (n < 0 && errno == EINTR) continue;
+      if (n < 0 && errno == EAGAIN) {
+        struct pollfd p = {.fd = fd, .events = POLLOUT};
+        if (poll(&p, 1, 1000) > 0) continue;
+      }
+      break;
+    }
+  }
+  close(fd);
+}
+
+static void text_source_destroy(struct wlr_data_source *base) {
+  struct text_source *source = wl_container_of(base, source, base);
+  free(source->text);
+  free(source);
+}
+
+static const struct wlr_data_source_impl text_source_impl = {
+    .send = text_source_send,
+    .destroy = text_source_destroy,
+};
+
+// Makes the text the selection of the seat, as a copy of the compositor. The seat owns the
+// source from then on and frees it when the selection is replaced. Returns 0 on success.
+int hswlr_selection_offer_text(struct wlr_seat *seat, const char *text, size_t length) {
+  struct text_source *source = calloc(1, sizeof *source);
+  if (source == NULL) return -1;
+  source->text = malloc(length > 0 ? length : 1);
+  if (source->text == NULL) {
+    free(source);
+    return -1;
+  }
+  memcpy(source->text, text, length);
+  source->length = length;
+  wlr_data_source_init(&source->base, &text_source_impl);
+  for (size_t i = 0; i < sizeof offered_mimes / sizeof *offered_mimes; i++) {
+    char **slot = wl_array_add(&source->base.mime_types, sizeof(char *));
+    // wlroots frees the names with the source
+    if (slot != NULL) *slot = strdup(offered_mimes[i]);
+  }
+  wlr_seat_set_selection(seat, &source->base, wl_display_next_serial(seat->display));
+  return 0;
 }
 
 // Whether the commit being handled is the first one of the popup, which the

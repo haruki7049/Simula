@@ -30,17 +30,27 @@ module Wlroots.Seat
     cursorRequestSurface,
     cursorRequestHotspot,
     cursorRequestAllowed,
+
+    -- * The selection (the clipboard)
+    SelectionRequest,
+    seatRequestSetSelection,
+    selectionObey,
+    selectionReadText,
+    ReadResult (..),
+    selectionReadChunk,
+    selectionClose,
+    selectionOfferText,
   )
 where
 
 import Control.Monad (void)
 import Control.Monad.IO.Class (MonadIO (..))
 import Data.Bits ((.|.))
-import Data.Word (Word32)
-import Foreign.C.String (CString, withCString)
-import Foreign.C.Types (CDouble (..), CInt (..))
+import Data.Word (Word32, Word8)
+import Foreign.C.String (CString, CStringLen, withCString)
+import Foreign.C.Types (CChar, CDouble (..), CInt (..), CLong (..), CSize (..))
 import Foreign.Marshal.Alloc (alloca)
-import Foreign.Ptr (Ptr, nullPtr)
+import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peek)
 import Wlroots.Compositor (Surface)
 import Wlroots.Wayland (Display, Signal)
@@ -209,3 +219,77 @@ foreign import ccall unsafe "hswlr_cursor_request_allowed"
 -- another client has to be ignored.
 cursorRequestAllowed :: (MonadIO m) => Ptr Seat -> Ptr CursorRequest -> m Bool
 cursorRequestAllowed seat request = liftIO $ (/= 0) <$> c_cursorRequestAllowed seat request
+
+-- The selection ---------------------------------------------------------------------
+
+-- | @struct wlr_seat_request_set_selection_event@, the request of a client to make
+-- what it offers the selection of the seat, which is what a copy is.
+data SelectionRequest
+
+foreign import ccall unsafe "hswlr_seat_request_set_selection"
+  c_seatRequestSetSelection :: Ptr Seat -> IO (Ptr (Signal SelectionRequest))
+
+-- | Emitted with a 'SelectionRequest' when a client copies. Nothing is copied until the
+-- compositor obeys it with 'selectionObey'.
+seatRequestSetSelection :: (MonadIO m) => Ptr Seat -> m (Ptr (Signal SelectionRequest))
+seatRequestSetSelection a = liftIO (c_seatRequestSetSelection a)
+
+foreign import ccall unsafe "hswlr_selection_obey"
+  c_selectionObey :: Ptr Seat -> Ptr SelectionRequest -> IO ()
+
+-- | Makes what the client offered the selection of the seat. The client which has the
+-- keyboard focus is told of it, and so is each client which gets the focus later, which
+-- is how a paste reaches another client. A request without a source clears the selection.
+selectionObey :: (MonadIO m) => Ptr Seat -> Ptr SelectionRequest -> m ()
+selectionObey seat request = liftIO (c_selectionObey seat request)
+
+foreign import ccall unsafe "hswlr_selection_read_text"
+  c_selectionReadText :: Ptr SelectionRequest -> IO CInt
+
+-- | Asks the client which copies for the text it offers, and gives the file descriptor it
+-- is written to, or Nothing when the copy has no text (or clears the selection). The
+-- descriptor does not block: read it with 'selectionReadChunk' while the frames go by,
+-- since the client writes only once the compositor has flushed to it, and close it with
+-- 'selectionClose'.
+selectionReadText :: (MonadIO m) => Ptr SelectionRequest -> m (Maybe CInt)
+selectionReadText request = liftIO $ do
+  fd <- c_selectionReadText request
+  pure (if fd < 0 then Nothing else Just fd)
+
+-- | What a read of the text of a copy gave.
+data ReadResult
+  = -- | This many bytes were read
+    ReadSome Int
+  | -- | The client has written everything and closed its end
+    ReadDone
+  | -- | Nothing yet
+    ReadWaiting
+  | ReadFailed
+  deriving (Eq, Show)
+
+foreign import ccall unsafe "hswlr_read_chunk"
+  c_readChunk :: CInt -> Ptr Word8 -> CSize -> IO CLong
+
+selectionReadChunk :: (MonadIO m) => CInt -> Ptr Word8 -> Int -> m ReadResult
+selectionReadChunk fd buffer size = liftIO $ do
+  n <- c_readChunk fd buffer (fromIntegral size)
+  pure $ case n of
+    -1 -> ReadWaiting
+    -2 -> ReadFailed
+    0 -> ReadDone
+    _ -> ReadSome (fromIntegral n)
+
+foreign import ccall unsafe "hswlr_close_fd"
+  c_closeFd :: CInt -> IO ()
+
+selectionClose :: (MonadIO m) => CInt -> m ()
+selectionClose fd = liftIO (c_closeFd fd)
+
+foreign import ccall unsafe "hswlr_selection_offer_text"
+  c_selectionOfferText :: Ptr Seat -> Ptr CChar -> CSize -> IO CInt
+
+-- | Makes UTF-8 text the selection of the seat, as a copy of the compositor itself, so that
+-- the clients can paste it. Returns whether it worked.
+selectionOfferText :: (MonadIO m) => Ptr Seat -> CStringLen -> m Bool
+selectionOfferText seat (text, size) =
+  liftIO $ (== 0) <$> c_selectionOfferText seat (castPtr text) (fromIntegral size)
