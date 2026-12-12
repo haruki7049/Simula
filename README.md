@@ -19,8 +19,10 @@ original implementation targets Godot 3 (GDNative) with `SimulaVR/godot-haskell`
 
 ### Roadmap
 
-The first aim is that the maintainer can use Simula in a headset by themselves. Each phase is developed on its own
-topic branch. The phases which are done come first, and then the ones which are not.
+The aim is to bring this fork to a level at which it can be merged into SimulaVR/Simula. Whether it is merged is up to
+SimulaVR, and the development goes on whatever they decide. The first milestone is that the maintainer can use Simula in
+a headset by themselves. Each phase is developed on its own topic branch. The phases which are done come first, and then
+the ones which are not.
 
 #### Done
 
@@ -156,6 +158,17 @@ topic branch. The phases which are done come first, and then the ones which are 
 
 In the order they are to be made.
 
+1. **Other runtimes and clients**
+
+   - [ ] Monado in `flake.nix`, and how to start the game on it (`simula-monado-service` of the original does so).
+   - [ ] Verify on OpenXR runtimes other than WiVRn, such as Monado: the same behavior as with WiVRn.
+   - [ ] Verify with the clients which are used every day (a browser, a terminal and an editor), and add them to
+     `just smoke-gpu`.
+
+1. **X11 clients**
+
+   - [ ] X11 clients (`xwayland-satellite`).
+
 1. **Resolution and scale**
 
    - [x] HiDPI: the clients are told the scale of the output (`_outputScale`), so that what they draw is sharp in the headset.
@@ -168,17 +181,26 @@ In the order they are to be made.
      original that are not in the schema until their features are made.
    - [ ] The launcher and the workspaces: a list of the windows, and the focus moved with the keys.
 
-1. **Other runtimes and clients**
+1. **Migration of the configuration**
 
-   - [ ] Verify on OpenXR runtimes other than WiVRn, such as Monado.
-   - [ ] Verify with the clients which are used every day (a browser, a terminal and an editor), and add them to
-     `just smoke-gpu`.
+   - [ ] How to convert a `config.dhall` of the original to the format of this fork (the key bindings are Dhall unions
+     here, so a file of the original is not read as it is).
 
-1. **Later** (not needed by the aim above; the scope is decided later)
+1. **Source of the pointer**
+
+   - [ ] The source of the pointer (the head, the controllers or the hands) can be swapped, so that hand tracking can be
+     added later. The hands themselves are left to those who can verify them.
+
+1. **Distribution**
+
+   - [ ] Be compatible with what `SimulaVR/simula-nixos` expects of the flake of Simula (its `modules/simula.nix`, which
+     has not been read yet).
+   - [ ] Verify on AMD RDNA3 (the DMA-BUFs imported into Vulkan and drawn as `Texture2DRD`), which is asked of SimulaVR.
+
+1. **Later** (not needed by the first milestone above; the scope is decided later)
 
    - [ ] Controller tracking, pointer, grab and telekinesis, and hand tracking.
      (Original: `SimulaController.hs`, `Input.hs`, `Input/*`, `Pointer.hs`)
-   - [ ] X11 clients (`xwayland-satellite`).
    - [ ] The view of the webcam of the headset, screenshots and recording, and the rest of the original features.
    - [ ] Debug HUDs: Monado HUD, profile HUD, memory HUD and damaged regions. Whether they are needed (many assume Monado)
      is decided later.
