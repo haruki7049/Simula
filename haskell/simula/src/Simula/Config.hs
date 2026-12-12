@@ -39,9 +39,10 @@ module Simula.Config
     resolveOutputScale,
     maxOutputScale,
 
-    -- * The default resolution of a window
+    -- * The default resolution and scale of a window
     resolveDefaultWindowResolution,
     maxWindowSide,
+    resolveDefaultWindowScale,
 
     -- * Everything at the start
     Settings (..),
@@ -149,7 +150,10 @@ data Configuration = Configuration
     -- | The size which a window has when it starts, if the configuration says so: without
     -- it, the client of a window chooses its size. The original has it too, as a pair,
     -- and 900 by 900 without a file.
-    _defaultWindowResolution :: Maybe WindowResolution
+    _defaultWindowResolution :: Maybe WindowResolution,
+    -- | How many times larger than its size a window is shown in the room, from the start:
+    -- 1 is as it is. A number which is more than 0. The original has it too, as 1.
+    _defaultWindowScale :: Double
   }
   deriving (Eq, Generic, Show)
 
@@ -209,7 +213,8 @@ defaultConfiguration =
       _holdBehavior = WhileHeld,
       _passthrough = False,
       _outputScale = 1,
-      _defaultWindowResolution = Nothing
+      _defaultWindowResolution = Nothing,
+      _defaultWindowScale = 1
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -289,6 +294,10 @@ renderConfiguration configuration =
         "-- may take another size later. `None { _width : Natural, _height : Natural }` leaves the size",
         "-- to the client. Both are between 1 and 16384. The original has it as a pair.",
         "--",
+        "-- _defaultWindowScale is how many times larger than its size a window is shown in the room,",
+        "-- from the start: 1.0 is as it is, and 2.0 makes it twice as large without more pixels. It is a",
+        "-- number which is more than 0. Scaling a window with its keys goes on from there.",
+        "--",
         "-- _followView is the view which those surfaces are put in, in degrees from the center of",
         "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
         "-- put at that angle above the center. Make it smaller to bring the bars nearer to the",
@@ -324,14 +333,14 @@ generateConfiguration directory = do
 --
 -- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@, @_outputScale@ or
--- @_defaultWindowResolution@ is taken to have those of
+-- @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@, @_outputScale@,
+-- @_defaultWindowResolution@ or @_defaultWindowScale@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ ", _defaultWindowResolution = None { _width : Natural, _height : Natural } }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ ", _defaultWindowResolution = None { _width : Natural, _height : Natural }, _defaultWindowScale = " ++ show (_defaultWindowScale defaultConfiguration) ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"
@@ -469,6 +478,17 @@ resolveDefaultWindowResolution (Just (WindowResolution width height))
   where
     invalid side = side < 1 || side > fromIntegral maxWindowSide
 
+-- | The scale which the configuration asks a window to start with. A number which is more
+-- than 0 is taken as it is. Another one (0, a negative number, one which is not a number,
+-- or one which is too large or too small for the engine) is not: the first part is then 1,
+-- and the second part says what is wrong.
+resolveDefaultWindowScale :: Double -> (Float, Maybe String)
+resolveDefaultWindowScale asked
+  | scale > 0 && not (isInfinite scale) = (scale, Nothing)
+  | otherwise = (1, Just ("_defaultWindowScale " ++ show asked ++ " is not a number which is more than 0"))
+  where
+    scale = realToFrac asked :: Float
+
 -- Everything at the start -----------------------------------------------------
 
 -- | What Simula takes from the configuration for now.
@@ -480,7 +500,9 @@ data Settings = Settings
     settingsOutputScale :: Int,
     -- | The size which a window starts with, if the configuration names one: the client
     -- of a window chooses its size without it
-    settingsDefaultWindowSize :: Maybe (Int, Int)
+    settingsDefaultWindowSize :: Maybe (Int, Int),
+    -- | How many times larger than its size a window is shown in the room, from the start
+    settingsDefaultWindowScale :: Float
   }
 
 -- | Reads the configuration as the environment says, and makes the settings. The
@@ -525,6 +547,9 @@ loadSettingsFrom xdg home = do
           ++ map (++ "; the scale " ++ show scale ++ " is used") (maybeToList scaleNote)
           ++ map (++ "; the clients choose the size of their windows") (maybeToList sizeNote)
           ++ ["The windows start at " ++ show width ++ " by " ++ show height | Just (width, height) <- [windowSize]]
+          ++ map (++ "; the scale 1.0 is used") (maybeToList windowScaleNote)
+          ++ ["The windows start at a scale of " ++ show windowScale | windowScale /= 1]
       (scale, scaleNote) = resolveOutputScale (_outputScale configuration)
       (windowSize, sizeNote) = resolveDefaultWindowResolution (_defaultWindowResolution configuration)
-  pure (Settings configuration startDirectory scale windowSize, notes)
+      (windowScale, windowScaleNote) = resolveDefaultWindowScale (_defaultWindowScale configuration)
+  pure (Settings configuration startDirectory scale windowSize windowScale, notes)

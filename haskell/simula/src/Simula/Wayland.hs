@@ -315,6 +315,8 @@ data Server = Server
     outputScaleOf :: Int,
     -- | The size which a window starts with, if the configuration names one (see 'initialSize')
     defaultWindowSize :: Maybe (Int, Int),
+    -- | How many times larger than its size a window is shown, from the start
+    defaultWindowScaleOf :: Float,
     state :: IORef State
   }
 
@@ -429,17 +431,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> D.Debug -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize options = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> D.Debug -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale options = do
   made <- presenterOf options
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize options presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale options presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> D.Debug -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize options presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> D.Debug -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale options presenterValue = do
   let debugging = D.debugKeys options
       benching = D.debugBench options
       measuring = D.debugPerf options || benching
@@ -497,7 +499,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
   stateRef <- newIORef (State Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -948,6 +950,13 @@ onMap w identifier = withWindow w identifier $ \window -> do
             node3DSetRotation node (Vector3 pitch yaw 0)
             nodeAddChild (parent w) node False NodeInternalModeDisabled
           else placeInFront w node
+    -- A window starts at the scale which the configuration names; what is on it (popups
+    -- and subsurfaces) is on its node, and is as large as it is
+    case windowKind window of
+      KindToplevel _ -> do
+        node3DSetScale node (Vector3 (defaultWindowScaleOf w) (defaultWindowScaleOf w) (defaultWindowScaleOf w))
+        when (defaultWindowScaleOf w /= 1) $ say ("[WAYLAND] Window " ++ show identifier ++ " starts at a scale of " ++ show (defaultWindowScaleOf w))
+      _ -> pure ()
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
     -- Which layer a layer surface is in decides whether it follows the head
     case windowKind window of
@@ -1621,7 +1630,7 @@ settleZoom w = do
       case windowBase window of
         Nothing -> when (width > 0 && height > 0) $ modifyWindow w (windowId window) (\x -> x {windowBase = Just (width, height)})
         Just base -> forM_ (windowShown window) $ \shown -> do
-          let scale = displayScale (windowZoom window) (requestedSize base (windowZoom window)) (width, height)
+          let scale = defaultWindowScaleOf w * displayScale (windowZoom window) (requestedSize base (windowZoom window)) (width, height)
           Vector3 now _ _ <- node3DGetScale (shownNode shown)
           when (abs (now - scale) > 1.0e-4) $ node3DSetScale (shownNode shown) (Vector3 scale scale scale)
     _ -> pure ()

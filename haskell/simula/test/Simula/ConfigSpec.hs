@@ -100,6 +100,18 @@ spec = do
     it "leaves the size to the client, and says so, when a side is above the largest" $
       resolveDefaultWindowResolution (Just (WindowResolution (fromIntegral maxWindowSide + 1) 600)) `shouldSatisfy` (\(size, note) -> isNothing size && isJust note)
 
+  describe "resolveDefaultWindowScale" $ do
+    it "takes a number which is more than 0 as it is, with no limit but the engine's" $
+      map resolveDefaultWindowScale [1, 0.5, 2.5, 0.01, 40] `shouldBe` [(1, Nothing), (0.5, Nothing), (2.5, Nothing), (0.01, Nothing), (40, Nothing)]
+    it "uses 1, and says so, for 0 and for a negative number" $ do
+      resolveDefaultWindowScale 0 `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
+      resolveDefaultWindowScale (-2) `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
+    it "uses 1, and says so, for what is not a number or is too large or too small for the engine" $ do
+      resolveDefaultWindowScale (0 / 0) `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
+      resolveDefaultWindowScale (1 / 0) `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
+      resolveDefaultWindowScale 1.0e300 `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
+      resolveDefaultWindowScale 1.0e-300 `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
+
   describe "parseConfiguration" $ do
     it "reads a configuration file" $ do
       text <- sample
@@ -239,6 +251,20 @@ spec = do
     it "does not take a resolution of a window without its height" $ do
       text <- sample
       found <- parseConfiguration "." (withField "_defaultWindowResolution = Some { _width = 900 }" text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "takes a file without the default scale of a window to have 1" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _defaultWindowScale found `shouldBe` Right 1
+    it "reads the default scale of a window" $ do
+      text <- sample
+      let named = withField "_defaultWindowScale = 2.5" text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _defaultWindowScale found `shouldBe` Right 2.5
+    it "does not take a default scale of a window which is not a number" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_defaultWindowScale = \"2\"" text)
       found `shouldSatisfy` either (const True) (const False)
     it "does not take a behavior which does not exist" $ do
       text <- sample
@@ -438,6 +464,21 @@ spec = do
         (found, _) <- loadSettingsFrom Nothing home
         settingsDefaultWindowSize found `shouldBe` Nothing
         _defaultWindowResolution defaultConfiguration `shouldBe` Nothing
+    it "starts the windows at the scale of the file" $
+      withHome Nothing $ \home -> do
+        text <- sample
+        Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") (withField "_defaultWindowScale = 2.5" text)
+        (found, notes) <- loadSettingsFrom Nothing home
+        settingsDefaultWindowScale found `shouldBe` 2.5
+        notes `shouldSatisfy` any (isIn "The windows start at a scale of 2.5")
+    it "starts the windows at a scale of 1, and says so, when the scale is not allowed" $
+      withHome Nothing $ \home -> do
+        text <- sample
+        Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") (withField "_defaultWindowScale = -1.0" text)
+        (found, notes) <- loadSettingsFrom Nothing home
+        settingsDefaultWindowScale found `shouldBe` 1
+        notes `shouldSatisfy` any (isIn "the scale 1.0 is used")
+        notes `shouldSatisfy` (not . any (isIn "The windows start at a scale"))
     it "has a scale of 1 in the defaults" $ do
       _outputScale defaultConfiguration `shouldBe` 1
     it "has no working directory in the defaults" $
