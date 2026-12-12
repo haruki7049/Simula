@@ -55,6 +55,31 @@ main = hspec $ do
             eventuallyLogged simula ": 640x480 pixels in shared memory"
             logOf simula >>= (`shouldNotSatisfy` ("windows start" `isInfixOf`))
 
+  describe "the default scale of a window" $ case missing of
+    Just reason -> it "starts a window at the scale of the configuration" $ pendingWith reason
+    Nothing -> do
+      aroundAll (withSimulaConfigured (Just scaleConfiguration)) $
+        it "starts a window at the scale of the configuration" $ \simula -> do
+          eventuallyLogged simula "[CONFIG] The windows start at a scale of 2.0"
+          withClient "wev" simula $ do
+            eventuallyLogged simula " starts at a scale of 2.0"
+            -- The scale is of how large it is shown, not of how many pixels it has
+            eventuallyLogged simula ": 640x480 pixels in shared memory"
+      aroundAll withSimula $
+        it "does not scale a window without the configuration" $ \simula ->
+          withClient "wev" simula $ do
+            eventuallyLogged simula ": 640x480 pixels in shared memory"
+            logOf simula >>= (`shouldNotSatisfy` ("starts at a scale" `isInfixOf`))
+
+-- | A configuration file with the field which the test of the scale is about.
+scaleConfiguration :: String
+scaleConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.Shell \"foot\" } ]",
+      ", _defaultWindowScale = 2.0",
+      "}"
+    ]
+
 -- | A configuration file with the one field which the test is about. The unions are the
 -- ones which Simula defines for the file.
 resolutionConfiguration :: String
