@@ -235,6 +235,12 @@ spec = do
       scaledBy (-100) 1 `shouldBe` 0.25
       scaledBy 100 1 `shouldBe` 4
 
+  describe "initialSize" $ do
+    it "lets the client choose without a size in the configuration" $
+      initialSize Nothing `shouldBe` (0, 0)
+    it "is the size of the configuration" $
+      initialSize (Just (900, 600)) `shouldBe` (900, 600)
+
   describe "requestedSize" $ do
     it "is the size at the start without a zoom" $
       requestedSize (800, 600) 1 `shouldBe` (800, 600)

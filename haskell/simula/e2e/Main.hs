@@ -9,9 +9,9 @@ module Main (main) where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, bracket, finally, try)
-import Control.Monad (void)
+import Control.Monad (forM_, void)
 import Data.List (isInfixOf, isPrefixOf)
-import System.Directory (doesFileExist, findExecutable, getCurrentDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -39,6 +39,31 @@ main = hspec $ do
           roundTrip simula "the second"
         it "pastes text which is larger than a pipe holds" $ \simula ->
           roundTrip simula (concat (replicate 20000 "0123456789abcdef\n"))
+
+  describe "the default resolution of a window" $ case missing of
+    Just reason -> it "starts a window at the size of the configuration" $ pendingWith reason
+    Nothing -> do
+      aroundAll (withSimulaConfigured (Just resolutionConfiguration)) $
+        it "starts a window at the size of the configuration" $ \simula -> do
+          eventuallyLogged simula "[CONFIG] The windows start at 800 by 600"
+          withClient "wev" simula $
+            -- wev draws its window at the size which it is told, and its own size is 640 by 480
+            eventuallyLogged simula ": 800x600 pixels in shared memory"
+      aroundAll withSimula $
+        it "leaves the size to the client without the configuration" $ \simula ->
+          withClient "wev" simula $ do
+            eventuallyLogged simula ": 640x480 pixels in shared memory"
+            logOf simula >>= (`shouldNotSatisfy` ("windows start" `isInfixOf`))
+
+-- | A configuration file with the one field which the test is about. The unions are the
+-- ones which Simula defines for the file.
+resolutionConfiguration :: String
+resolutionConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.Shell \"foot\" } ]",
+      ", _defaultWindowResolution = Some { _width = 800, _height = 600 }",
+      "}"
+    ]
 
 -- What a running game is reached by.
 data Simula = Simula
@@ -85,6 +110,37 @@ roundTrip simula text = do
   copy simula text
   paste simula >>= (`shouldBe` text)
 
+-- | The log of the game so far.
+logOf :: Simula -> IO String
+logOf simula = do
+  let logFile = runtimeDir simula </> "game.log"
+  there <- doesFileExist logFile
+  if there then readFile logFile >>= \contents -> length contents `seq` pure contents else pure ""
+
+-- | Waits until the log of the game has the text.
+eventuallyLogged :: Simula -> String -> Expectation
+eventuallyLogged simula needle = go (100 :: Int)
+  where
+    go n = do
+      contents <- logOf simula
+      if needle `isInfixOf` contents
+        then pure ()
+        else
+          if n == 0
+            then expectationFailure ("the log of the game does not say: " ++ needle ++ "\n" ++ contents)
+            else threadDelay (200 * 1000) >> go (n - 1)
+
+-- | Runs the action while a client with a window of the program is connected to the
+-- compositor of Simula, and stops the client after it.
+withClient :: FilePath -> Simula -> IO a -> IO a
+withClient program simula action = do
+  environment <- clientEnvironment simula
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  bracket
+    (createProcess (proc program []) {env = Just environment, std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
+    (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle))
+    (const action)
+
 seconds :: Int
 seconds = 1000000
 
@@ -98,7 +154,7 @@ repositoryRoot = (</> ".." </> "..") <$> getCurrentDirectory
 whatIsMissing :: IO (Maybe String)
 whatIsMissing = do
   root <- repositoryRoot
-  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["cage", "godot", "wl-copy", "wl-paste", "vulkaninfo"]
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["cage", "godot", "wl-copy", "wl-paste", "wev", "vulkaninfo"]
   plugin <- doesFileExist (root </> "godot" </> "bin" </> "linux" </> "libsimula-plugin.so")
   imported <- doesFileExist (root </> "godot" </> ".godot" </> "extension_list.cfg")
   software <- softwareVulkan
@@ -130,10 +186,18 @@ softwareVulkan = do
 -- | Starts the game as the only client of cage, waits until its compositor listens, runs the
 -- tests, and stops everything.
 withSimula :: (Simula -> IO ()) -> IO ()
-withSimula tests = do
+withSimula = withSimulaConfigured Nothing
+
+-- | The same, with the text of a configuration file, if there is one: Simula makes its own
+-- without it.
+withSimulaConfigured :: Maybe String -> (Simula -> IO ()) -> IO ()
+withSimulaConfigured configuration tests = do
   root <- repositoryRoot
   inherited <- getEnvironment
   directory <- mkdtemp "/tmp/simula-e2e"
+  forM_ configuration $ \text -> do
+    createDirectoryIfMissing True (directory </> "config" </> "Simula")
+    writeFile (directory </> "config" </> "Simula" </> "config.dhall") text
   let logFile = directory </> "game.log"
       clean = [(k, v) | (k, v) <- inherited, k `notElem` ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DISPLAY"]]
       environment =

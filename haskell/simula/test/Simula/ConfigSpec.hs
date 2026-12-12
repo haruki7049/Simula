@@ -2,7 +2,7 @@ module Simula.ConfigSpec (spec) where
 
 import Control.Exception (bracket)
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Simula.Config
@@ -85,6 +85,20 @@ spec = do
       resolveOutputScale 0 `shouldSatisfy` (\(scale, note) -> scale == 1 && isJust note)
     it "lowers a scale above the largest to it, and says so" $
       resolveOutputScale 5 `shouldSatisfy` (\(scale, note) -> scale == maxOutputScale && isJust note)
+
+  describe "resolveDefaultWindowResolution" $ do
+    it "asks for nothing without a resolution" $
+      resolveDefaultWindowResolution Nothing `shouldBe` (Nothing, Nothing)
+    it "takes a resolution which is allowed as it is" $ do
+      resolveDefaultWindowResolution (Just (WindowResolution 900 600)) `shouldBe` (Just (900, 600), Nothing)
+      resolveDefaultWindowResolution (Just (WindowResolution 1 1)) `shouldBe` (Just (1, 1), Nothing)
+      let largest = fromIntegral maxWindowSide
+      resolveDefaultWindowResolution (Just (WindowResolution largest largest)) `shouldBe` (Just (maxWindowSide, maxWindowSide), Nothing)
+    it "leaves the size to the client, and says so, when a side is 0" $ do
+      resolveDefaultWindowResolution (Just (WindowResolution 0 600)) `shouldSatisfy` (\(size, note) -> isNothing size && isJust note)
+      resolveDefaultWindowResolution (Just (WindowResolution 900 0)) `shouldSatisfy` (\(size, note) -> isNothing size && isJust note)
+    it "leaves the size to the client, and says so, when a side is above the largest" $
+      resolveDefaultWindowResolution (Just (WindowResolution (fromIntegral maxWindowSide + 1) 600)) `shouldSatisfy` (\(size, note) -> isNothing size && isJust note)
 
   describe "parseConfiguration" $ do
     it "reads a configuration file" $ do
@@ -201,6 +215,30 @@ spec = do
     it "does not take a negative scale of the output" $ do
       text <- sample
       found <- parseConfiguration "." (withField "_outputScale = -1" text)
+      found `shouldSatisfy` either (const True) (const False)
+    it "takes a file without the default resolution of a window to have none" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _defaultWindowResolution found `shouldBe` Right Nothing
+    it "reads the default resolution of a window" $ do
+      text <- sample
+      let named = withField "_defaultWindowResolution = Some { _width = 900, _height = 600 }" text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _defaultWindowResolution found `shouldBe` Right (Just (WindowResolution 900 600))
+    it "reads None as the default resolution of a window" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_defaultWindowResolution = None { _width : Natural, _height : Natural }" text)
+      fmap _defaultWindowResolution found `shouldBe` Right Nothing
+    it "does not take a resolution of a window which is not a whole number or is negative" $ do
+      text <- sample
+      float <- parseConfiguration "." (withField "_defaultWindowResolution = Some { _width = 1.5, _height = 600 }" text)
+      float `shouldSatisfy` either (const True) (const False)
+      negative <- parseConfiguration "." (withField "_defaultWindowResolution = Some { _width = -1, _height = 600 }" text)
+      negative `shouldSatisfy` either (const True) (const False)
+    it "does not take a resolution of a window without its height" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_defaultWindowResolution = Some { _width = 900 }" text)
       found `shouldSatisfy` either (const True) (const False)
     it "does not take a behavior which does not exist" $ do
       text <- sample
@@ -381,6 +419,25 @@ spec = do
         (found, notes) <- loadSettingsFrom Nothing home
         settingsOutputScale found `shouldBe` maxOutputScale
         notes `shouldSatisfy` any (isIn "the scale 4 is used")
+    it "starts the windows at the size of the file" $
+      withHome Nothing $ \home -> do
+        text <- sample
+        Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") (withField "_defaultWindowResolution = Some { _width = 900, _height = 600 }" text)
+        (found, notes) <- loadSettingsFrom Nothing home
+        settingsDefaultWindowSize found `shouldBe` Just (900, 600)
+        notes `shouldSatisfy` any (isIn "The windows start at 900 by 600")
+    it "leaves the size to the clients, and says so, when the resolution is not allowed" $
+      withHome Nothing $ \home -> do
+        text <- sample
+        Text.writeFile (home </> ".config" </> "Simula" </> "config.dhall") (withField "_defaultWindowResolution = Some { _width = 0, _height = 600 }" text)
+        (found, notes) <- loadSettingsFrom Nothing home
+        settingsDefaultWindowSize found `shouldBe` Nothing
+        notes `shouldSatisfy` any (isIn "the clients choose the size of their windows")
+    it "has no default resolution of a window without it, and the file which Simula makes has none" $
+      withHome Nothing $ \home -> do
+        (found, _) <- loadSettingsFrom Nothing home
+        settingsDefaultWindowSize found `shouldBe` Nothing
+        _defaultWindowResolution defaultConfiguration `shouldBe` Nothing
     it "has a scale of 1 in the defaults" $ do
       _outputScale defaultConfiguration `shouldBe` 1
     it "has no working directory in the defaults" $

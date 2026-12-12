@@ -172,8 +172,10 @@ In the order they are to be made.
 1. **Resolution and scale**
 
    - [x] HiDPI: the clients are told the scale of the output (`_outputScale`), so that what they draw is sharp in the headset.
-   - [ ] The default resolution and scale of a window (`_defaultWindowResolution` and `_defaultWindowScale`). Now the client
-     chooses the size of its window (0 by 0), and the output is fixed at 1920x1080.
+   - [x] The default resolution of a window (`_defaultWindowResolution`): a window starts at that size, which the compositor
+     answers the first commit of a toplevel with, in the units of the surface. Without it, the client chooses the size of its
+     window (0 by 0). Popups, subsurfaces and layer surfaces are not given it.
+   - [ ] The default scale of a window (`_defaultWindowScale`). The output is fixed at 1920x1080.
 
 1. **Daily use**
 
@@ -211,14 +213,14 @@ In the order they are to be made.
 | Command | What it runs | Needs |
 | --- | --- | --- |
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
-| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, llvmpipe, the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
+| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `wev` has its window at the size which `_defaultWindowResolution` names. The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe, the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop: it opens a window of the game |
 | `just bench` | What the compositor costs at every scale of the output (`_outputScale` 1, 2 and 4), by itself: the game runs with `bench` in `SIMULA_DEBUG`, starts `foot` (once drawing all the time, once printing and then stopping, to tell the cost of copying a window from the cost of showing it, once showing nothing, to tell what the picture holds from how large the window is, and four of them at once, drawing all the time and printing once, to tell what a few large windows cost together) and `vkcube`, puts their windows near, at the usual distance and far in front of the head, and a table of the frames, the GPU time of rendering and the copies is made of its log. It runs with a headset which is connected, and nobody has to do anything while it runs. `bench-scales` (`1+2+4`), `bench-xr=off` (without the headset), `bench-vsync=off` and `bench-project` are read from `SIMULA_DEBUG`, and its other entries go to the game. It is `cabal bench`, which needs the plugin to be installed | A GPU, a desktop, and `foot` and `vkcube` (`vkcube` draws at the size it is given, whatever the scale is) |
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
-`wl-clipboard`, the plugin of the package and the imported project. `just smoke`,
+`wl-clipboard`, `wev`, the plugin of the package and the imported project. `just smoke`,
 `just smoke-gpu` and `just bench` are not run by CI; the last two need a GPU. None of them runs a headset: what the headset shows, and
 the mouse and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
@@ -232,7 +234,7 @@ The fields are those of the original Simula which have an effect, with some diff
 original is not read as it is; see `haskell/simula/test/data/sample-config.dhall` for a file which is read. The key
 bindings are made of Dhall unions (see above): `{ _keyModifiers = [ Modifier.Meta ], _key = "KEY_SLASH", _keyAction = Action.Shell "foot" }`
 instead of the two texts of the original. Simula defines the unions `Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and `Layer` for the file, so the file does not write them (a file which defines its own keeps them). The fields of the original for features which are not made yet (`_backend`,
-`_startingApps`, `_defaultWindowResolution`, `_defaultWindowScale`, `_mouseSensitivityScaler`, `_keyRemappings`,
+`_startingApps`, `_defaultWindowScale`, `_mouseSensitivityScaler`, `_keyRemappings`,
 `_environmentDefault` and `_scenes`) are not in the schema; a field is added with its feature, and a file which still has
 one of them is not read. `_keyBindings` is the only field the file must have. The others are new:
 
@@ -243,6 +245,7 @@ one of them is not read. `_keyBindings` is the only field the file must have. Th
 | `_holdBehavior` | `HoldBehavior` | What the keys of `Action.Hold` and `Action.MoveWindow` do: `HoldBehavior.WhileHeld` holds while the key is down, and `HoldBehavior.Toggle` holds from one press of the key to the next. Without it, `WhileHeld` |
 | `_passthrough` | `Bool` | Experimental. Shows the room through the cameras of the headset, behind the windows, if the OpenXR runtime takes the alpha blend mode (the background of the view of the headset is made see-through). Without it, `False`, which leaves the room black. The lines of the log which start with `[PASSTHROUGH]` say whether the runtime took it |
 | `_outputScale` | `Natural` | Experimental. How many pixels the clients draw for every unit of their windows, the same for every window: `1` as it was, `2` twice as sharp with windows as large in the room as before (`wl_output` scale). A whole number from 1 to 4; another is held to the nearest and told of in the log. The output is 1920x1080 units, and that many more pixels by the scale. A window has as many times as many pixels in each direction, so it costs more. Without it, `1`. Tried on a Quest 3 with WiVRn: `4` is much sharper than `1` when a window is close, and the pointer and the clicks land where they should |
+| `_defaultWindowResolution` | `Optional { _width : Natural, _height : Natural }` | The size which a window starts at, in the units of its surface (its pixels divided by `_outputScale`), like `Some { _width = 900, _height = 900 }`. A client may take another size later. Both sides are between 1 and 16384; a side which is not leaves the size to the client, and the log says so. The original has it as a pair, `Some { _1 = 900, _2 = 900 }`. Without it, or with `None { _width : Natural, _height : Natural }`, the client chooses the size of its window. The lines of the log which start with `[CONFIG]` say the size |
 | `_followLayers` | `List Layer` | The layers of the layer shell (`Layer.Background`, `Bottom`, `Top`, `Overlay`) whose surfaces follow the head. Without it, `Bottom`, `Top` and `Overlay` |
 
 The file may leave `_workingDirectory` out. To set it, add it to the record:
