@@ -313,6 +313,8 @@ data Server = Server
     bench :: Maybe (IORef Progress),
     -- | The scale of the output, for the log
     outputScaleOf :: Int,
+    -- | The size which a window starts with, if the configuration names one (see 'initialSize')
+    defaultWindowSize :: Maybe (Int, Int),
     state :: IORef State
   }
 
@@ -427,17 +429,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> D.Debug -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale options = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> D.Debug -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize options = do
   made <- presenterOf options
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale options presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize options presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> D.Debug -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle holding scale options presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> D.Debug -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize options presenterValue = do
   let debugging = D.debugKeys options
       benching = D.debugBench options
       measuring = D.debugPerf options || benching
@@ -495,7 +497,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
   stateRef <- newIORef (State Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -882,10 +884,11 @@ onCommit w identifier = withWindow w identifier $ \window -> do
     KindLayer layer -> layerSurfaceInitialCommit layer
     KindSubsurface _ -> pure False
   -- The first commit has to be answered with a configure event, or the client does
-  -- not get to draw. For a window, 0 by 0 lets the client choose its size.
+  -- not get to draw. For a window, 0 by 0 lets the client choose its size, unless the
+  -- configuration names the size which a window starts with.
   if initial
     then case windowKind window of
-      KindToplevel toplevel -> toplevelSetSize toplevel 0 0
+      KindToplevel toplevel -> uncurry (toplevelSetSize toplevel) (initialSize (defaultWindowSize w))
       KindPopup popup -> popupScheduleConfigure popup
       KindLayer layer -> configureLayer w layer
       KindSubsurface _ -> pure ()

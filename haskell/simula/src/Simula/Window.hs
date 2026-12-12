@@ -25,6 +25,7 @@ module Simula.Window
     approachAngle,
 
     -- * Moving and scaling
+    initialSize,
     scaledBy,
     requestedSize,
     displayScale,
@@ -44,6 +45,7 @@ module Simula.Window
   )
 where
 
+import Data.Maybe (fromMaybe)
 import Godot.Types (Vector3 (..))
 
 -- Size ------------------------------------------------------------------------
@@ -210,6 +212,11 @@ approachAngle rate delta current target = current + wrapped * (1 - exp (negate r
     wrapped = gap - 2 * pi * fromIntegral (round (gap / (2 * pi)) :: Int)
 
 -- Moving and scaling ------------------------------------------------------------
+
+-- | The size to answer the first commit of a window with, in the units of its surface: the
+-- one which the configuration names, or 0 by 0, which lets the client choose its size.
+initialSize :: Maybe (Int, Int) -> (Int, Int)
+initialSize = fromMaybe (0, 0)
 
 -- | The zoom of a window after the number of steps (positive to enlarge): every step
 -- is a tenth larger, or smaller by as much. The zoom is held between a quarter and
