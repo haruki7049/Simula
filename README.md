@@ -154,6 +154,16 @@ the ones which are not.
      while the window of the game has the focus of the PC.
    - [x] Verify by hand on a headset that copying and pasting work, between the clients and with the PC.
 
+1. **Resolution and scale**
+
+   - [x] HiDPI: the clients are told the scale of the output (`_outputScale`), so that what they draw is sharp in the headset.
+   - [x] The default resolution of a window (`_defaultWindowResolution`): a window starts at that size, which the compositor
+     answers the first commit of a toplevel with, in the units of the surface. Without it, the client chooses the size of its
+     window (0 by 0). Popups, subsurfaces and layer surfaces are not given it.
+   - [x] The default scale of a window (`_defaultWindowScale`): a window is shown that many times larger in the room from the
+     start, with the same pixels. The popups and subsurfaces on it are as large as it is. The scale of the keys of
+     `ScaleWindow` goes on from there. The output is fixed at 1920x1080.
+
 #### Not done
 
 In the order they are to be made.
@@ -168,16 +178,6 @@ In the order they are to be made.
 1. **X11 clients**
 
    - [ ] X11 clients (`xwayland-satellite`).
-
-1. **Resolution and scale**
-
-   - [x] HiDPI: the clients are told the scale of the output (`_outputScale`), so that what they draw is sharp in the headset.
-   - [x] The default resolution of a window (`_defaultWindowResolution`): a window starts at that size, which the compositor
-     answers the first commit of a toplevel with, in the units of the surface. Without it, the client chooses the size of its
-     window (0 by 0). Popups, subsurfaces and layer surfaces are not given it.
-   - [x] The default scale of a window (`_defaultWindowScale`): a window is shown that many times larger in the room from the
-     start, with the same pixels. The popups and subsurfaces on it are as large as it is. The scale of the keys of
-     `ScaleWindow` goes on from there. The output is fixed at 1920x1080.
 
 1. **Daily use**
 
