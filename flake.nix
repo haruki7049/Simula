@@ -67,6 +67,7 @@
           e2eTools = [
             pkgs.cage
             pkgs.wl-clipboard
+            pkgs.wev
           ];
 
           # C libraries of hswlroots, and of the images which Simula makes with Vulkan

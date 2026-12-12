@@ -13,6 +13,7 @@ module Simula.Config
     Layer (..),
     followsLayer,
     FollowView (..),
+    WindowResolution (..),
     KeyboardShortcut (..),
     defaultConfiguration,
 
@@ -38,6 +39,10 @@ module Simula.Config
     resolveOutputScale,
     maxOutputScale,
 
+    -- * The default resolution of a window
+    resolveDefaultWindowResolution,
+    maxWindowSide,
+
     -- * Everything at the start
     Settings (..),
     loadSettings,
@@ -55,7 +60,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Data.Void (Void)
-import Dhall (Encoder, FromDhall, InputSettings, ToDhall, auto, declared, defaultInputSettings, embed, inject, inputWithSettings, rootDirectory)
+import Dhall (Encoder, FromDhall (..), InputSettings, InterpretOptions (..), ToDhall (..), auto, declared, defaultInputSettings, defaultInterpretOptions, embed, genericAutoWith, genericToDhallWith, inject, inputWithSettings, rootDirectory)
 import Dhall.Core (Expr)
 import Dhall.Core qualified
 import Dhall.Src (Src)
@@ -99,6 +104,15 @@ data FollowView = FollowView
   }
   deriving (Eq, Generic, Show)
 
+-- | The size which a window has when it starts, in the units of its surface (its pixels
+-- divided by the scale of the output). The fields are named @_width@ and @_height@ in
+-- the file, as those of 'FollowView' are.
+data WindowResolution = WindowResolution
+  { _windowWidth :: Natural,
+    _windowHeight :: Natural
+  }
+  deriving (Eq, Generic, Show)
+
 -- | A key with the modifiers which are held with it, and what it does. The
 -- modifiers and the action are Dhall unions, so that a name which does not exist
 -- is an error of types; the name of the key is text, as there are too many keys
@@ -131,13 +145,30 @@ data Configuration = Configuration
     -- same for all of the windows: 1 is as it was, 2 is twice as sharp, with a window
     -- which is as large in the room. A whole number between 1 and 'maxOutputScale'.
     -- Not in the original.
-    _outputScale :: Natural
+    _outputScale :: Natural,
+    -- | The size which a window has when it starts, if the configuration says so: without
+    -- it, the client of a window chooses its size. The original has it too, as a pair,
+    -- and 900 by 900 without a file.
+    _defaultWindowResolution :: Maybe WindowResolution
   }
   deriving (Eq, Generic, Show)
 
 instance FromDhall Layer
 
 instance FromDhall FollowView
+
+instance FromDhall WindowResolution where
+  autoWith _ = genericAutoWith windowResolutionOptions
+
+-- | The fields of 'WindowResolution' are @_width@ and @_height@ in the file, and are
+-- not called so in Haskell as the fields of 'FollowView' are.
+windowResolutionOptions :: InterpretOptions
+windowResolutionOptions = defaultInterpretOptions {fieldModifier = named}
+  where
+    -- _windowWidth is _width
+    named field = case Text.stripPrefix (Text.pack "_window") field of
+      Just rest -> Text.pack "_" <> Text.toLower (Text.take 1 rest) <> Text.drop 1 rest
+      Nothing -> field
 
 instance FromDhall KeyboardShortcut
 
@@ -146,6 +177,9 @@ instance FromDhall Configuration
 instance ToDhall Layer
 
 instance ToDhall FollowView
+
+instance ToDhall WindowResolution where
+  injectWith _ = genericToDhallWith windowResolutionOptions
 
 instance ToDhall KeyboardShortcut
 
@@ -174,7 +208,8 @@ defaultConfiguration =
       _followView = FollowView {_height = 15, _width = 25},
       _holdBehavior = WhileHeld,
       _passthrough = False,
-      _outputScale = 1
+      _outputScale = 1,
+      _defaultWindowResolution = Nothing
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -249,6 +284,11 @@ renderConfiguration configuration =
         "-- and costs more with every step, as a window has that many times as many pixels in each",
         "-- direction. It is not in the original.",
         "--",
+        "-- _defaultWindowResolution is the size which a window has when it starts, in the units of its",
+        "-- surface (its pixels divided by _outputScale): Some { _width = 900, _height = 900 }. A client",
+        "-- may take another size later. `None { _width : Natural, _height : Natural }` leaves the size",
+        "-- to the client. Both are between 1 and 16384. The original has it as a pair.",
+        "--",
         "-- _followView is the view which those surfaces are put in, in degrees from the center of",
         "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
         "-- put at that angle above the center. Make it smaller to bring the bars nearer to the",
@@ -284,13 +324,14 @@ generateConfiguration directory = do
 --
 -- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@ or @_outputScale@ is taken to have those of
+-- @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@, @_outputScale@ or
+-- @_defaultWindowResolution@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ " }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ ", _defaultWindowResolution = None { _width : Natural, _height : Natural } }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"
@@ -407,6 +448,27 @@ resolveOutputScale asked
   | asked > fromIntegral maxOutputScale = (maxOutputScale, Just ("_outputScale " ++ show asked ++ " is above " ++ show maxOutputScale))
   | otherwise = (fromIntegral asked, Nothing)
 
+-- The default resolution of a window ------------------------------------------
+
+-- | The largest width or height which the configuration may ask a window for.
+maxWindowSide :: Int
+maxWindowSide = 16384
+
+-- | The size which the configuration asks a window to start with: nothing when it asks
+-- for none. A side which is not between 1 and 'maxWindowSide' is not used: the first
+-- part is then nothing, so that the client chooses, and the second part says what is
+-- wrong.
+resolveDefaultWindowResolution :: Maybe WindowResolution -> (Maybe (Int, Int), Maybe String)
+resolveDefaultWindowResolution Nothing = (Nothing, Nothing)
+resolveDefaultWindowResolution (Just (WindowResolution width height))
+  | invalid width || invalid height =
+      ( Nothing,
+        Just ("_defaultWindowResolution " ++ show width ++ " by " ++ show height ++ " has a side which is not between 1 and " ++ show maxWindowSide)
+      )
+  | otherwise = (Just (fromIntegral width, fromIntegral height), Nothing)
+  where
+    invalid side = side < 1 || side > fromIntegral maxWindowSide
+
 -- Everything at the start -----------------------------------------------------
 
 -- | What Simula takes from the configuration for now.
@@ -415,7 +477,10 @@ data Settings = Settings
     -- | The directory which the programs which Simula starts begin in
     settingsWorkingDirectory :: FilePath,
     -- | The scale of the output, between 1 and 'maxOutputScale'
-    settingsOutputScale :: Int
+    settingsOutputScale :: Int,
+    -- | The size which a window starts with, if the configuration names one: the client
+    -- of a window chooses its size without it
+    settingsDefaultWindowSize :: Maybe (Int, Int)
   }
 
 -- | Reads the configuration as the environment says, and makes the settings. The
@@ -458,5 +523,8 @@ loadSettingsFrom xdg home = do
           ++ map (++ "; the home directory is used") (maybeToList (pathNote <|> existsNote))
           ++ ["The programs which Simula starts begin in " ++ startDirectory]
           ++ map (++ "; the scale " ++ show scale ++ " is used") (maybeToList scaleNote)
+          ++ map (++ "; the clients choose the size of their windows") (maybeToList sizeNote)
+          ++ ["The windows start at " ++ show width ++ " by " ++ show height | Just (width, height) <- [windowSize]]
       (scale, scaleNote) = resolveOutputScale (_outputScale configuration)
-  pure (Settings configuration startDirectory scale, notes)
+      (windowSize, sizeNote) = resolveDefaultWindowResolution (_defaultWindowResolution configuration)
+  pure (Settings configuration startDirectory scale windowSize, notes)
