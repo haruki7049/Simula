@@ -42,7 +42,7 @@
           GODOT_TEMPLATE = gp.export-template;
 
           platform = "linux";
-          presetName = "Linux";
+          presetName = pkgs.stdenv.system;
           exportPath = "bin/simula";
 
           nativeBuildInputs = [
@@ -198,6 +198,50 @@
           };
 
           packages.default = SIMULA_DRV;
+
+          # The end-to-end tests (`simula-e2e`), run by `nix flake check`. The package of simula
+          # runs them as well, but its sandbox has neither the plugin nor the project which the
+          # game needs, so there they are skipped; here the plugin is the one of the package,
+          # and the project is imported as `SIMULA_DRV` does.
+          checks.e2e =
+            let
+              # The executable of the test-suite, which the package builds but does not install
+              simulaE2e = pkgs.haskell.lib.compose.overrideCabal (old: {
+                doCheck = true;
+                postInstall = (old.postInstall or "") + ''
+                  install -Dm755 "$(find dist -type f -name simula-e2e -perm -u+x | head -n 1)" $out/bin/simula-e2e
+                '';
+              }) config.packages.simula;
+            in
+            pkgs.runCommand "simula-e2e"
+              {
+                nativeBuildInputs = [
+                  GODOT
+                  pkgs.vulkan-tools
+                ]
+                ++ e2eTools;
+                # The Vulkan driver which runs on the CPU; the test looks for it with `vulkaninfo`
+                VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
+              }
+              ''
+                export HOME=$(mktemp -d)
+                # The sandbox has no locale, and a test copies text which is not ASCII
+                export LANG=C.UTF-8
+
+                # The test takes the root of the repository for `../..` of its directory
+                root=$(mktemp -d)
+                mkdir -p $root/haskell/simula $root/godot
+                cp -r ${./godot}/. $root/godot
+                chmod -R u+w $root/godot
+                mkdir -p $root/godot/bin/${platform} $root/godot/.godot
+                cp ${config.packages.simula}/lib/ghc-*/lib/libsimula-plugin.* $root/godot/bin/${platform}/
+                echo 'res://simula.gdextension' > $root/godot/.godot/extension_list.cfg
+                godot --headless --path $root/godot --import
+
+                cd $root/haskell/simula
+                ${simulaE2e}/bin/simula-e2e
+                touch $out
+              '';
         };
     };
 }
