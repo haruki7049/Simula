@@ -154,7 +154,7 @@ In the order they are to be made.
      times a second, and a text which it has is offered to the clients as a copy of the compositor. Text only (up to
      4 MiB), not images or files, and only the clipboard, not the primary selection. The PC tells Godot of a copy only
      while the window of the game has the focus of the PC.
-   - [ ] Verify by hand on a headset that copying and pasting work, between the clients and with the PC.
+   - [x] Verify by hand on a headset that copying and pasting work, between the clients and with the PC.
 
 1. **Resolution and scale**
 
