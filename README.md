@@ -15,7 +15,7 @@ original implementation targets Godot 3 (GDNative) with `SimulaVR/godot-haskell`
 - Verify on a real device (WiVRn and Meta Quest 3), and also keep smoke tests.
 - The headset is operated with the keyboard of the PC alone: the direction of the head works as the mouse. The
   controllers and hand tracking are not used.
-- OpenXR runtimes other than WiVRn are supported as well.
+- OpenXR runtimes other than WiVRn are to be supported as well (none is verified yet; see Not done).
 
 ### Roadmap
 
@@ -52,8 +52,8 @@ the ones which are not.
      small ball in the room shows where it ends. The keyboard of the PC goes to the window with the focus, which is the
      window the pointer enters (the focus stays where it is when the pointer leaves every window). The mouse of the PC is not
      used.
-   - [x] Verify on a headset: that the windows are seen, and that the mouse and the keyboard work while the headset
-     is worn.
+   - [x] Verify on a headset: that the windows are seen, and that the pointer (the head) and the keyboard work while the
+     headset is worn.
    - [x] The popups (menus, tooltips) and the subsurfaces of a window, which are shown on quads of their own in front of
      the quad of the window, where the client puts them. The pointer points at them as at a window, and the window they
      are on has the keyboard focus. A subsurface which its client puts below its parent is
@@ -223,7 +223,7 @@ The unit tests also run whenever Nix builds the packages, which `nix flake check
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
 `wl-clipboard`, `wev`, the plugin of the package and the imported project. `just smoke`,
 `just smoke-gpu` and `just bench` are not run by CI; the last two need a GPU. None of them runs a headset: what the headset shows, and
-the mouse and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
+the pointer and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
 ### Configuration
 
