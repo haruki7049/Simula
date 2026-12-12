@@ -199,7 +199,6 @@ In the order they are to be made.
 
    - [ ] Be compatible with what `SimulaVR/simula-nixos` expects of the flake of Simula (its `modules/simula.nix`, which
      has not been read yet).
-   - [ ] Verify on AMD RDNA3 (the DMA-BUFs imported into Vulkan and drawn as `Texture2DRD`), which is asked of SimulaVR.
 
 1. **Later** (not needed by the first milestone above; the scope is decided later)
 
