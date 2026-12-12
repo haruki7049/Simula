@@ -75,7 +75,7 @@ topic branch. The phases which are done come first, and then the ones which are 
      (`keyboard-shortcuts-inhibit`; the game has to be a Wayland client), and `HYPRLAND_INSTANCE_SIGNATURE` is taken out
      of the environment of the programs which Simula starts, so that a bar does not show the workspaces of the Hyprland
      which Simula runs under.
-   - Not in this phase: `xwayland-satellite` for X11 clients, and the clipboard (see Not done).
+   - Not in this phase: `xwayland-satellite` for X11 clients (see Not done), and the clipboard (it has a phase of its own, below).
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
    Keys of the compositor, on the physical keyboard of the PC; no client hears of them. The bindings are those of
@@ -141,10 +141,6 @@ topic branch. The phases which are done come first, and then the ones which are 
    - [x] Moving and scaling the windows as actions of `_keyBindings`, in place of the gestures of the mouse.
    - [x] Verify by hand on a headset that the pointer, the clicks and the moving and scaling of the windows work.
 
-#### Not done
-
-In the order they are to be made.
-
 1. **Clipboard**
 
    - [x] Copying and pasting between the clients of Simula: the compositor obeys the request of a client to set the
@@ -155,6 +151,10 @@ In the order they are to be made.
      4 MiB), not images or files, and only the clipboard, not the primary selection. The PC tells Godot of a copy only
      while the window of the game has the focus of the PC.
    - [x] Verify by hand on a headset that copying and pasting work, between the clients and with the PC.
+
+#### Not done
+
+In the order they are to be made.
 
 1. **Resolution and scale**
 
@@ -194,7 +194,9 @@ In the order they are to be made.
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop: it opens a window of the game |
 | `just bench` | What the compositor costs at every scale of the output (`_outputScale` 1, 2 and 4), by itself: the game runs with `bench` in `SIMULA_DEBUG`, starts `foot` (once drawing all the time, once printing and then stopping, to tell the cost of copying a window from the cost of showing it, once showing nothing, to tell what the picture holds from how large the window is, and four of them at once, drawing all the time and printing once, to tell what a few large windows cost together) and `vkcube`, puts their windows near, at the usual distance and far in front of the head, and a table of the frames, the GPU time of rendering and the copies is made of its log. It runs with a headset which is connected, and nobody has to do anything while it runs. `bench-scales` (`1+2+4`), `bench-xr=off` (without the headset), `bench-vsync=off` and `bench-project` are read from `SIMULA_DEBUG`, and its other entries go to the game. It is `cabal bench`, which needs the plugin to be installed | A GPU, a desktop, and `foot` and `vkcube` (`vkcube` draws at the size it is given, whatever the scale is) |
 
-The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do; the end-to-end tests are skipped there, as the sandbox has no `cage`, but `nix flake check` runs them in the check `e2e`, which has `cage`, `wl-clipboard`, the plugin of the package and the imported project. `just smoke`,
+The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
+in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
+`wl-clipboard`, the plugin of the package and the imported project. `just smoke`,
 `just smoke-gpu` and `just bench` are not run by CI; the last two need a GPU. None of them runs a headset: what the headset shows, and
 the mouse and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
