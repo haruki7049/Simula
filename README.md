@@ -107,18 +107,20 @@ the ones which are not.
    the pointer follows the camera which `SIMULA_DEBUG=head-yaw` and its like move.
 
    The key which captures the mouse, or gives it back, is the same for everyone and is not in the configuration: `Super` +
-   `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn).
+   `Alt` + `F12`. It works whether the mouse is captured or not (it is captured by default while the headset is worn, and on
+   the headless display server).
    The modifier keys themselves still go to the focused client, and a binding must have exactly the modifiers it names.
 
    While the mouse is captured, the compositor which the game runs under is asked to leave its own shortcuts alone
    (`keyboard-shortcuts-inhibit`), so that `Super` with the mouse is not taken by it (Hyprland moves a window with `Super`
-   and the left button, by default). That works only if the game is a Wayland client: start it with
-   `--display-driver wayland`, as Godot starts on X11 (XWayland) otherwise, and the log says which it is.
+   and the left button, by default). That works only if the game is a Wayland client, which it is when
+   the plugin chooses the Wayland display server because a compositor answers (see "Running without a host compositor"
+   below); with `--display-driver x11` the game is an X11 client (XWayland), and the log says which it is.
 
    A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DEBUG`
    is the one variable of the environment for debugging: a list of entries which are separated by commas, like `SIMULA_DEBUG=keys,head-yaw`. An entry is a name, or `name=value`; a value cannot hold a comma, so a list in a value is separated by plus signs (`bench-scales=1+2+4`). `keys`
-   tells in the log of every key which the engine hands over, to find out what a keyboard or an input method makes of the
-   keys. `head-yaw`, `head-pitch` and `head-walk` move the camera of the window by itself (not while a headset runs), to
+   tells in the log of every key which the engine hands over, and of every key which libinput reads from a seat (on the
+   headless display server), to find out what a keyboard or an input method makes of the keys. `head-yaw`, `head-pitch` and `head-walk` move the camera of the window by itself (not while a headset runs), to
    watch what follows the head, and to point with it. `perf` tells in the log, once a second, what the compositor costs: the frames (the average
    and the worst time, and the rate), what the compositor does in a frame, showing a window, the copies of pixels through
    the CPU (the time and the megabytes), and the DMA-BUFs shown without a copy; every line says the scale of the output. `dmabuf=copy`
@@ -164,6 +166,29 @@ the ones which are not.
    - [x] The default scale of a window (`_defaultWindowScale`): a window is shown that many times larger in the room from the
      start, with the same pixels. The popups and subsurfaces on it are as large as it is. The scale of the keys of
      `ScaleWindow` goes on from there. The output is fixed at 1920x1080.
+
+1. **Running without a host compositor** (Running Simula on a tty, with no desktop under it)
+
+   - [x] The plugin chooses the display server at start, before Godot creates one (`exportExtensionEarly` of `gdext`): the
+     Wayland display server if a compositor answers, else X11 if `DISPLAY` is set, else the headless one. It is written to
+     `display/display_server/driver.linuxbsd` at every start, and a `--display-driver` on the command line still wins.
+   - [x] The Godot of `flake.nix` (and its export template) is patched (`patches/godot-4.7-windowless-headless.patch`), so
+     that the headless display server takes `--rendering-driver vulkan` and renders without a window. Where Vulkan does not
+     start (a build sandbox without a GPU), it falls back to the dummy renderer and says so. The stock Godot cannot do this,
+     so the game on the headless display server needs the Godot of the flake.
+   - [x] The keyboards of the seat are read with `haskell/hslibinput` (libinput, which opens its devices through libseat:
+     logind, seatd or its own embedded seatd, and finds them with udev), as the headless display server hears of no key
+     from the engine. A key goes where a key of the engine goes: through the bindings of the compositor, or, if Godot has
+     no name for its code, straight to the window with the focus. If no seat can be opened (a session which another
+     compositor holds, a sandbox), the log says so and the game goes on without keys, after a wait of at most 5 seconds.
+     `HSLIBINPUT_DEBUG` in the environment turns on the log of libseat and libinput.
+   - [x] The mouse is captured from the start on the headless display server, as there is no desktop whose keys the game
+     would take, so the key bindings work at once. `Action.Quit` (`Super` + `Shift` + `Escape`) quits the game.
+   - [x] Verify by hand on a tty: the game starts there with the headset, the shortcuts and `Quit` work with the keyboard
+     of the PC, and `just smoke-gpu`, `just bench` and `just test-keys` pass.
+   - Not in this phase: the pointers and the other devices of a seat (only the keys are bound; the pointer is the head, so
+     the mouse is not needed), the host clipboard (the headless display server has none), and the game on X11, which has
+     not been tried.
 
 #### Not done
 
@@ -218,13 +243,13 @@ In the order they are to be made.
 | `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe, the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
 | `just test-keys` | The keys of a keyboard on the headless display server: a keyboard is made with `uinput`, and presses Super, Shift and Escape, which quits the game; the game has to quit with the exit code 0. It is skipped, with the reason, when `/dev/uinput` cannot be written, Python with `evdev` is missing, or no seat can be opened (a session which a compositor holds, a sandbox) | A tty with no compositor running, write access to `/dev/uinput`, and the patched Godot; not run by CI |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
-| `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop: it opens a window of the game |
-| `just bench` | What the compositor costs at every scale of the output (`_outputScale` 1, 2 and 4), by itself: the game runs with `bench` in `SIMULA_DEBUG`, starts `foot` (once drawing all the time, once printing and then stopping, to tell the cost of copying a window from the cost of showing it, once showing nothing, to tell what the picture holds from how large the window is, and four of them at once, drawing all the time and printing once, to tell what a few large windows cost together) and `vkcube`, puts their windows near, at the usual distance and far in front of the head, and a table of the frames, the GPU time of rendering and the copies is made of its log. It runs with a headset which is connected, and nobody has to do anything while it runs. `bench-scales` (`1+2+4`), `bench-xr=off` (without the headset), `bench-vsync=off` and `bench-project` are read from `SIMULA_DEBUG`, and its other entries go to the game. It is `cabal bench`, which needs the plugin to be installed | A GPU, a desktop, and `foot` and `vkcube` (`vkcube` draws at the size it is given, whatever the scale is) |
+| `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop (it opens a window of the game), or a tty with the Godot of the flake and `GODOT_ARGS="--rendering-driver vulkan"` |
+| `just bench` | What the compositor costs at every scale of the output (`_outputScale` 1, 2 and 4), by itself: the game runs with `bench` in `SIMULA_DEBUG`, starts `foot` (once drawing all the time, once printing and then stopping, to tell the cost of copying a window from the cost of showing it, once showing nothing, to tell what the picture holds from how large the window is, and four of them at once, drawing all the time and printing once, to tell what a few large windows cost together) and `vkcube`, puts their windows near, at the usual distance and far in front of the head, and a table of the frames, the GPU time of rendering and the copies is made of its log. It runs with a headset which is connected, and nobody has to do anything while it runs. `bench-scales` (`1+2+4`), `bench-xr=off` (without the headset), `bench-vsync=off` and `bench-project` are read from `SIMULA_DEBUG`, and its other entries go to the game. It is `cabal bench`, which needs the plugin to be installed | A GPU, a desktop or a tty, and `foot` and `vkcube` (`vkcube` draws at the size it is given, whatever the scale is) |
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
 `wl-clipboard`, `wev`, the plugin of the package and the imported project. `just smoke`,
-`just smoke-gpu` and `just bench` are not run by CI; the last two need a GPU. None of them runs a headset: what the headset shows, and
+`just smoke-gpu`, `just bench` and `just test-keys` are not run by CI; `just smoke-gpu` and `just bench` need a GPU, and `just test-keys` a tty. None of them runs a headset: what the headset shows, and
 the pointer and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
 ### Configuration
