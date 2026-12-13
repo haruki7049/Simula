@@ -80,7 +80,7 @@
             pkgs.wev
           ];
 
-          # C libraries of hswlroots, and of the images which Simula makes with Vulkan
+          # C libraries
           buildInputs = [
             pkgs.wlroots_0_20
             pkgs.wayland
@@ -90,6 +90,9 @@
             pkgs.pixman
             pkgs.vulkan-headers
             pkgs.vulkan-loader
+            pkgs.libinput
+            pkgs.seatd
+            pkgs.udev
           ];
 
           # Gives a package the C libraries and tools of hswlroots
@@ -186,19 +189,8 @@
               });
             packages.gdext-codegen.source = inputs.gdext-hs + /packages/gdext-codegen;
 
-            # libinput, libseat (seatd) and libudev, which hslibinput links against
-            settings.hslibinput.custom =
-              drv:
-              drv.overrideAttrs (old: {
-                nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.pkg-config ];
-                buildInputs = (old.buildInputs or [ ]) ++ [
-                  pkgs.libinput
-                  pkgs.seatd
-                  pkgs.udev
-                ];
-              });
-
             # The C libraries and tools which hswlroots, its tests and simula need at build time
+            settings.hslibinput.custom = withCLibraries;
             settings.hswlroots.custom = withCLibraries;
             settings.hswlroots-tests.custom = withCLibraries;
             settings.simula.custom = withCLibraries;
