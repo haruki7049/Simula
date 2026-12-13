@@ -23,11 +23,11 @@
     "gdext-hs": {
       "flake": false,
       "locked": {
-        "lastModified": 1796687518,
-        "narHash": "sha256-aK2UFdB77A8sjCUQVYe3aZwVDH7i4o5PEzIXVmNpxcg=",
+        "lastModified": 1797150702,
+        "narHash": "sha256-Uoc3/iEr2nbiLeMrUOqG+leobYw7IqfLB9ydWCHcRe4=",
         "owner": "haruki7049",
         "repo": "gdext-hs",
-        "rev": "849bdf1c01a712326e710b1129d2a548021e064d",
+        "rev": "1b9190f6f8c6048eaf4f5b95bf49d9c69cfcce89",
         "type": "github"
       },
       "original": {

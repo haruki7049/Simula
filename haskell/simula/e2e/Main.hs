@@ -237,7 +237,7 @@ withSimulaConfigured configuration tests = do
         ]
           ++ softwareVulkanEnvironment
           ++ clean
-      game = "exec godot --path " ++ show (root </> "godot") ++ " --display-driver wayland --xr-mode off --quit-after 100000 >" ++ show logFile ++ " 2>&1"
+      game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 100000 >" ++ show logFile ++ " 2>&1"
       stop handle = do
         group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)
         case group of

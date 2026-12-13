@@ -37,16 +37,26 @@
           ...
         }:
         let
+          patches = [
+            ./patches/godot-4.7-windowless-headless.patch
+          ];
+
           gp = pkgs.godotPackages_4_7;
           GODOT = gp.godot;
+          FIXED_GODOT = GODOT.overrideAttrs (oldAttrs: {
+            inherit patches;
+          });
           GODOT_TEMPLATE = gp.export-template;
+          FIXED_GODOT_TEMPLATE = GODOT_TEMPLATE.overrideAttrs (oldAttrs: {
+            inherit patches;
+          });
 
           platform = "linux";
           presetName = pkgs.stdenv.system;
           exportPath = "bin/simula";
 
           nativeBuildInputs = [
-            GODOT # Godot game engine
+            FIXED_GODOT # Godot game engine
             pkgs.nil # Nix LSP
             pkgs.just # Just task runner
             pkgs.pkg-config
@@ -98,7 +108,7 @@
             # Fixup would strip or patch the exported binaries and break the signature.
             dontFixup = true;
 
-            nativeBuildInputs = [ GODOT ];
+            nativeBuildInputs = [ FIXED_GODOT ];
 
             buildPhase = ''
               runHook preBuild
@@ -108,7 +118,7 @@
               # Where Godot looks for the export templates
               templates=$HOME/.local/share/godot/export_templates
               mkdir -p "$(dirname "$templates")"
-              ln -s ${GODOT_TEMPLATE}/share/godot/export_templates "$templates"
+              ln -s ${FIXED_GODOT_TEMPLATE}/share/godot/export_templates "$templates"
 
               project=$(mktemp -d)
               cp -r $src/godot/. $project
@@ -165,7 +175,7 @@
             basePackages = pkgs.haskell.packages.ghc912;
 
             packages.gdext.source = inputs.gdext-hs + /packages/gdext;
-            settings.gdext.extraBuildDepends = [ GODOT ];
+            settings.gdext.extraBuildDepends = [ FIXED_GODOT ];
             settings.gdext.custom =
               drv:
               drv.overrideAttrs (old: {
@@ -217,7 +227,7 @@
             pkgs.runCommand "simula-e2e"
               {
                 nativeBuildInputs = [
-                  GODOT
+                  FIXED_GODOT
                   pkgs.vulkan-tools
                 ]
                 ++ e2eTools;

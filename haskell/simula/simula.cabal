@@ -21,6 +21,7 @@ foreign-library simula-plugin
     , simula
     , unix
 
+  extra-libraries:  wayland-client
   other-modules:    Extension
 
 library
