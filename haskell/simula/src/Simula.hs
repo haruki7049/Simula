@@ -17,7 +17,7 @@ import Godot.Class (ClassSpec (..), Lifecycle (AtReady), Ref, extensionClass, ge
 import Godot.ClassTags (node3DClass)
 import Godot.ClassTypes (Camera3D, InputEvent, Node3DTag, NodeTag, XRCamera3D, asNode3D)
 import Godot.Classes.C (camera3DMakeCurrent, newCamera3D)
-import Godot.Classes.D (displayServerSingleton, displayServerWindowSetTitle, displayServerWindowSetVsyncMode)
+import Godot.Classes.D (displayServerGetName, displayServerSingleton, displayServerWindowSetTitle, displayServerWindowSetVsyncMode)
 import Godot.Classes.E (engineSetMaxFps, engineSingleton)
 import Godot.Classes.N
   ( node3DGetGlobalTransform,
@@ -126,6 +126,9 @@ ready root = do
       then do
         (settings, notes) <- liftIO loadSettings
         mapM_ (say . ("[CONFIG] " ++)) notes
+        displayName <- displayServerSingleton >>= displayServerGetName
+        let headless = displayName == "headless"
+        when headless $ say "[WAYLAND] The game runs on headless, where no desktop is under it: the mouse is captured from the start, and the key bindings work"
         when (_passthrough (settingsConfiguration settings)) $ case rig of
           Just eyes | launch == WithVR -> enablePassthrough eyes
           _ -> say "[PASSTHROUGH] _passthrough is on, but no headset runs; it has no effect"
@@ -133,7 +136,7 @@ ready root = do
             (keyBindings, keyNotes) = bindingsFrom shortcuts
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
         let view = _followView (settingsConfiguration settings)
-        startServer root camera (capturesMouse launch (isJust rig)) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (settingsOutputScale settings) (settingsDefaultWindowSize settings) (settingsDefaultWindowScale settings) debug
+        startServer root camera (capturesMouse launch (isJust rig) headless) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (settingsOutputScale settings) (settingsDefaultWindowSize settings) (settingsDefaultWindowScale settings) debug
       else pure Nothing
   motion <- case debugHead debug of
     Nothing -> pure Nothing

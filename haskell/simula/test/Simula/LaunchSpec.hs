@@ -23,12 +23,18 @@ spec = do
 
     describe "capturesMouse" $ do
       it "captures the mouse of a player who wears the headset" $
-        capturesMouse WithVR True `shouldBe` True
+        capturesMouse WithVR True False `shouldBe` True
       it "leaves the mouse alone when the headset did not start" $
-        capturesMouse WithVR False `shouldBe` False
+        capturesMouse WithVR False False `shouldBe` False
       it "leaves the mouse alone on the desktop and in the smoke test" $ do
-        capturesMouse DesktopOnly True `shouldBe` False
-        capturesMouse Smoke True `shouldBe` False
+        capturesMouse DesktopOnly True False `shouldBe` False
+        capturesMouse Smoke True False `shouldBe` False
+      it "captures the mouse on the headless display server, with or without a headset" $ do
+        capturesMouse WithVR False True `shouldBe` True
+        capturesMouse WithVR True True `shouldBe` True
+        capturesMouse DesktopOnly False True `shouldBe` True
+      it "does not capture it in the smoke test, which has no compositor" $
+        capturesMouse Smoke False True `shouldBe` False
 
   describe "clientEnvironment" $ do
     it "puts the display of Simula in the place of the one of the environment" $

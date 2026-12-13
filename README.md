@@ -83,7 +83,7 @@ the ones which are not.
 
    Keys of the compositor, on the physical keyboard of the PC; no client hears of them. The bindings are those of
    `_keyBindings` of the configuration, and they work only while the mouse is captured, so that the keys of a window of
-   the desktop are left alone. A binding is the modifiers (`Modifier.Meta`, `Shift`, `Alt` or `Ctrl`), the name of a key
+   the desktop are left alone. On the headless display server (a tty, say) there is no desktop, so the mouse is captured from the start and they work at once. A binding is the modifiers (`Modifier.Meta`, `Shift`, `Alt` or `Ctrl`), the name of a key
    (`"KEY_SLASH"`) and an action (`Action.TerminateWindow`); the modifiers and the actions are Dhall unions, so a name
    which does not exist is an error of types. Only the actions which are done can be named:
 
