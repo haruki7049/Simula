@@ -32,6 +32,7 @@
 #include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/xwayland.h>
 
 #include "hswlroots.h"
 
@@ -966,4 +967,94 @@ int hswlr_xdg_popup_initial_commit(struct wlr_xdg_popup *popup) {
 }
 void hswlr_xdg_popup_schedule_configure(struct wlr_xdg_popup *popup) {
   wlr_xdg_surface_schedule_configure(popup->base);
+}
+
+// Xwayland ----------------------------------------------------------------------
+
+struct wlr_xwayland *hswlr_xwayland_create(struct wl_display *display,
+                                           struct wlr_compositor *compositor,
+                                           int lazy) {
+  return wlr_xwayland_create(display, compositor, lazy != 0);
+}
+void hswlr_xwayland_set_seat(struct wlr_xwayland *xwayland,
+                             struct wlr_seat *seat) {
+  wlr_xwayland_set_seat(xwayland, seat);
+}
+const char *hswlr_xwayland_display_name(struct wlr_xwayland *xwayland) {
+  return xwayland->display_name;
+}
+struct wl_signal *hswlr_xwayland_new_surface(struct wlr_xwayland *xwayland) {
+  return &xwayland->events.new_surface;
+}
+struct wl_signal *hswlr_xwayland_ready(struct wlr_xwayland *xwayland) {
+  return &xwayland->events.ready;
+}
+
+struct wl_signal *hswlr_xwayland_surface_destroy(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.destroy;
+}
+struct wl_signal *hswlr_xwayland_surface_associate(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.associate;
+}
+struct wl_signal *hswlr_xwayland_surface_dissociate(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.dissociate;
+}
+struct wl_signal *hswlr_xwayland_surface_request_configure(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.request_configure;
+}
+struct wl_signal *hswlr_xwayland_surface_set_title(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.set_title;
+}
+struct wl_signal *hswlr_xwayland_surface_set_override_redirect(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.set_override_redirect;
+}
+struct wlr_surface *hswlr_xwayland_surface_surface(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->surface;
+}
+int hswlr_xwayland_surface_override_redirect(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->override_redirect;
+}
+int hswlr_xwayland_surface_wants_focus(struct wlr_xwayland_surface *xsurface) {
+  if (xsurface->override_redirect)
+    return wlr_xwayland_surface_override_redirect_wants_focus(xsurface);
+  return 1;
+}
+void hswlr_xwayland_surface_geometry(struct wlr_xwayland_surface *xsurface,
+                                     int *x, int *y, int *width, int *height) {
+  *x = xsurface->x;
+  *y = xsurface->y;
+  *width = xsurface->width;
+  *height = xsurface->height;
+}
+struct wlr_xwayland_surface *hswlr_xwayland_surface_parent(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->parent;
+}
+const char *hswlr_xwayland_surface_title(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->title;
+}
+const char *hswlr_xwayland_surface_class(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->class;
+}
+void hswlr_xwayland_surface_configure(struct wlr_xwayland_surface *xsurface,
+                                      int x, int y, int width, int height) {
+  wlr_xwayland_surface_configure(xsurface, x, y, width, height);
+}
+void hswlr_xwayland_surface_activate(struct wlr_xwayland_surface *xsurface, int activated) {
+  wlr_xwayland_surface_activate(xsurface, activated != 0);
+}
+void hswlr_xwayland_surface_offer_focus(struct wlr_xwayland_surface *xsurface) {
+  wlr_xwayland_surface_offer_focus(xsurface);
+}
+void hswlr_xwayland_surface_close(struct wlr_xwayland_surface *xsurface) {
+  wlr_xwayland_surface_close(xsurface);
+}
+void hswlr_xwayland_configure_event(void *data,
+                                    struct wlr_xwayland_surface **xsurface,
+                                    int *x, int *y, int *width, int *height) {
+  struct wlr_xwayland_surface_configure_event *event = data;
+  *xsurface = event->surface;
+  *x = event->x;
+  *y = event->y;
+  *width = event->width;
+  *height = event->height;
 }
