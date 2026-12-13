@@ -65,12 +65,19 @@ smoke: build
 # through the CPU. Each is recorded as a sequence of PNG files, and the pictures are
 # compared: with a window and without, and, for the clients which move, now and a
 # little later. A window which does not move has to say in the log why not.
+#
+# Without a host display (on a tty, say) the plugin starts the game on the headless
+# display server, which needs a Godot patched to take a rendering driver. Run it with
+# GODOT=<that godot> GODOT_ARGS="--rendering-driver vulkan"; the clipboard errors which
+# the headless display server logs are not counted as errors.
 smoke-gpu: build
     #!/usr/bin/env bash
     set -uo pipefail
     for tool in foot vkcube es2gears_wayland; do
       command -v "$tool" >/dev/null || { echo "smoke-gpu: $tool is not found; enter the development shell"; exit 1; }
     done
+    godot=${GODOT:-godot}
+    read -r -a godot_args <<<"${GODOT_ARGS:-}"
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     failures=0
@@ -96,11 +103,11 @@ smoke-gpu: build
       return 1
     }
     # Looks for errors of the engine in the first lines of a log
-    clean() { ! head -n "$2" "$1" | grep -qE '^(ERROR|SCRIPT ERROR)'; }
+    clean() { ! head -n "$2" "$1" | grep -v '^ERROR: Clipboard is not supported by this display server' | grep -qE '^(ERROR|SCRIPT ERROR)'; }
 
     # Without a client: starts, listens and quits on its own
     dir=$work/baseline; mkdir -p "$dir"
-    DEBUG=1 godot --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 90 >"$dir/godot.log" 2>&1
+    DEBUG=1 "$godot" "${godot_args[@]}" --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 90 >"$dir/godot.log" 2>&1
     [ $? -eq 0 ] && ok "baseline: the game quits on its own" || fail "baseline: the game does not quit with exit code 0"
     grep -q "Listening on" "$dir/godot.log" && ok "baseline: the compositor listens" || fail "baseline: the compositor does not listen"
     clean "$dir/godot.log" "$(wc -l <"$dir/godot.log")" && ok "baseline: no errors" || fail "baseline: errors in the log"
@@ -112,7 +119,7 @@ smoke-gpu: build
       shift 4
       local dir=$work/$name; mkdir -p "$dir"
       local debug=""; [ "$mode" = copy ] && debug=dmabuf=copy
-      SIMULA_DEBUG=$debug DEBUG=1 godot --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 100000 >"$dir/godot.log" 2>&1 &
+      SIMULA_DEBUG=$debug DEBUG=1 "$godot" "${godot_args[@]}" --path ./godot --xr-mode off --write-movie "$dir/frame.png" --fixed-fps 30 --quit-after 100000 >"$dir/godot.log" 2>&1 &
       local godot_pid=$!
       if ! wait_for "Listening on" "$dir/godot.log" 30; then
         fail "$name: the compositor does not listen"; kill -9 "$godot_pid" 2>/dev/null; wait "$godot_pid" 2>/dev/null; return
