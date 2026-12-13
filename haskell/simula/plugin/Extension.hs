@@ -4,9 +4,7 @@
 -- rest comes from "Godot.Extension".
 module Extension () where
 
-import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
-import Data.Maybe (isJust)
 import Foreign.C.String (CString)
 import Foreign.Ptr (Ptr, nullPtr)
 import Godot.Class (registerClass)
@@ -33,23 +31,34 @@ foreign import ccall unsafe "wl_display_connect"
 foreign import ccall unsafe "wl_display_disconnect"
   wlDisplayDisconnect :: Ptr () -> IO ()
 
--- | Whether a host display (Wayland, or X11 through DISPLAY) is reachable. Godot needs one to open a
--- window; without it the headless display server is the only one which starts.
-hostDisplayAvailable :: IO Bool
-hostDisplayAvailable = do
+-- | The display server which the game runs on: the one of the host, as it was chosen with
+-- @--display-driver@ before, or none.
+data Backend = Wayland | X11 | Headless
+
+-- | The name Godot gives the display driver.
+driverName :: Backend -> String
+driverName Wayland = "wayland"
+driverName X11 = "x11"
+driverName Headless = "headless"
+
+-- | Wayland if a compositor answers, else X11 if DISPLAY is set, else headless, as Godot needs a host
+-- display to open a window and only the headless display server starts without one.
+detectBackend :: IO Backend
+detectBackend = do
   display <- wlDisplayConnect nullPtr
   if display /= nullPtr
-    then wlDisplayDisconnect display >> pure True
-    else isJust <$> lookupEnv "DISPLAY"
+    then wlDisplayDisconnect display >> pure Wayland
+    else maybe Headless (const X11) <$> lookupEnv "DISPLAY"
 
 early :: Early
 early version = do
   settings <- projectSettingsSingleton
   before <- projectSettingsGetSetting settings "display/display_server/driver.linuxbsd" (VariantString "<unset>")
-  hasHost <- liftIO hostDisplayAvailable
-  gdPrint (VariantString "[EARLY] ran at servers level, engine") [VariantString version, VariantString "driver.linuxbsd was", before, VariantString "host display:", VariantString (if hasHost then "yes" else "no")]
-  -- With a host display the default driver stays, so the renderer and the windows work as before
-  unless hasHost $
-    projectSettingsSetSetting settings "display/display_server/driver.linuxbsd" (VariantString "headless")
+  backend <- liftIO detectBackend
+  gdPrint (VariantString "[EARLY] ran at servers level, engine") [VariantString version, VariantString "driver.linuxbsd was", before, VariantString "backend:", VariantString (driverName backend)]
+  -- Always set, not only without a host: the setting can come from the project of an export, which
+  -- was made where no host display was (a sandbox), and would keep the game headless on a desktop.
+  -- A --display-driver on the command line still wins over it.
+  projectSettingsSetSetting settings "display/display_server/driver.linuxbsd" (VariantString (driverName backend))
 
 $(exportExtensionEarly "godot_haskell_entry" 'early 'setup)
