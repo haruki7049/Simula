@@ -95,6 +95,7 @@ the ones which are not.
    | `Scroll Direction` | `Super` + `PageUp` (`Direction.Up`), `PageDown` (`Direction.Down`) | Turns the wheel by a step; `Direction.Left` and `Direction.Right` scroll sideways |
    | `MoveWindow` | `Super` + `M` | Holds the window under the pointer, which goes where the head points, turned to face you, at the same distance from you (see `_holdBehavior`) |
    | `ScaleWindow Scale` | `Super` + `=` (`Scale.Larger`), `-` (`Scale.Smaller`) | Asks the client of the window under the pointer to draw it a tenth larger or smaller, between a quarter and four times the size it had at the start (see below) |
+   | `Quit` | `Super` + `Shift` + `Escape` | Quits Simula at once, with the exit code 0, without asking |
 
    `ScaleWindow` changes the size which the client is asked to draw its window at (`xdg_toplevel` configure), counted from the
    size of the window at the start, in the units of the surface (pixels divided by the scale of the output). A window is
@@ -263,7 +264,7 @@ defaults are used in the place of the file: Simula starts anyway. What the confi
 `[CONFIG]`.
 
 Every field has an effect. Of
-`_keyBindings`, the actions `TerminateWindow`, `Shell`, `Click`, `Hold`, `Scroll`, `MoveWindow` and `ScaleWindow` are done, and they are the only ones which can be
+`_keyBindings`, the actions `TerminateWindow`, `Shell`, `Click`, `Hold`, `Scroll`, `MoveWindow`, `ScaleWindow` and `Quit` are done, and they are the only ones which can be
 named; a key which does not exist is told of in the log. An action or a modifier
 which does not exist is an error of types, and a file with an error is not read at all: the defaults are used in its
 place, as with any file which cannot be read.

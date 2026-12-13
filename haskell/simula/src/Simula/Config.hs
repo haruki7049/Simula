@@ -205,7 +205,8 @@ defaultConfiguration =
           KeyboardShortcut [Meta] "KEY_PAGEDOWN" (Scroll DirectionDown),
           KeyboardShortcut [Meta] "KEY_M" MoveWindow,
           KeyboardShortcut [Meta] "KEY_EQUAL" (ScaleWindow Larger),
-          KeyboardShortcut [Meta] "KEY_MINUS" (ScaleWindow Smaller)
+          KeyboardShortcut [Meta] "KEY_MINUS" (ScaleWindow Smaller),
+          KeyboardShortcut [Meta, Shift] "KEY_ESCAPE" Quit
         ],
       _workingDirectory = Nothing,
       _followLayers = [Bottom, Top, Overlay],
@@ -273,7 +274,7 @@ renderConfiguration configuration =
         "-- and lets it go; Action.Hold Button.Left holds it down; Action.Scroll Direction.Up (also",
         "-- Down, Left and Right) turns the wheel by a step; Action.MoveWindow holds the window under",
         "-- the pointer, which goes where your head points, at the same distance from you;",
-        "-- Action.ScaleWindow Scale.Larger (or Smaller) scales it by a tenth.",
+        "-- Action.ScaleWindow Scale.Larger (or Smaller) scales it by a tenth; Action.Quit quits Simula.",
         "--",
         "-- _holdBehavior is what the keys of Action.Hold and Action.MoveWindow do: HoldBehavior.WhileHeld",
         "-- holds while the key is down, and HoldBehavior.Toggle holds from one press to the next. It",

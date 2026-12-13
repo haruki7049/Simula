@@ -53,6 +53,9 @@ spec = do
         `shouldBe` [ Binding (Set.fromList [Meta]) KeyEnter (Do (Click ButtonLeft)),
                      Binding (Set.fromList [Meta, Shift]) KeyEnter (Do (Click ButtonRight))
                    ]
+    it "binds Super, Shift and Escape to quit by default" $
+      [Do (_keyAction k) | k <- _keyBindings defaultConfiguration, _keyModifiers k == [Meta, Shift], _key k == "KEY_ESCAPE"]
+        `shouldBe` [Do Quit]
     it "gives no two bindings of the defaults the same keys" $ do
       let keys = [(Set.fromList (_keyModifiers k), _key k) | k <- _keyBindings defaultConfiguration]
       length (nubOrd keys) `shouldBe` length keys

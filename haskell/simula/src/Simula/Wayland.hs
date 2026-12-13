@@ -77,6 +77,7 @@ import Godot.Classes.N
     node3DSetScale,
     node3DSetVisible,
     nodeAddChild,
+    nodeGetTree,
     nodeGetViewport,
     nodeQueueFree,
     nodeSetName,
@@ -88,6 +89,7 @@ import Godot.Classes.S
   ( newShader,
     newShaderMaterial,
     newSphereMesh,
+    sceneTreeQuit,
     shaderMaterialSetShader,
     shaderMaterialSetShaderParameter,
     shaderSetCode,
@@ -1515,7 +1517,16 @@ runCommand command w = case command of
   Do (Scroll direction) -> scrollPointer w direction
   Do MoveWindow -> moveWindow w
   Do (ScaleWindow scale) -> zoomHovered w (case scale of Larger -> 1; Smaller -> -1)
+  Do Quit -> quitGame w
   ToggleCapture -> toggleCapture w
+
+-- | Quits the game, with the exit code 0. The scene is freed as it is when the window of the
+-- game is closed, which stops the compositor (see 'stopServer').
+quitGame :: Server -> GodotM ()
+quitGame w = do
+  say "[WAYLAND] Quit is pressed; the game quits"
+  tree <- nodeGetTree (parent w)
+  forM_ tree $ \found -> sceneTreeQuit found 0
 
 -- | What a key of the compositor does when it is released, after it has run. A key
 -- which holds lets go with it, unless one press holds and the next lets go.
