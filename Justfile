@@ -75,7 +75,10 @@ test-keys: build
     godot=${GODOT:-godot}
     log=$(mktemp)
     game=""
-    trap '[ -z "$game" ] || kill "$game" 2>/dev/null; rm -f "$log"' EXIT
+    # The game runs in a process group of its own (set -m), which is killed as a whole: libseat
+    # forks an embedded seatd from the game, which a kill of the game alone would leave behind
+    set -m
+    trap '[ -z "$game" ] || kill -9 -- "-$game" 2>/dev/null; rm -f "$log"' EXIT
     "$godot" --display-driver headless --rendering-driver vulkan --path ./godot --xr-mode off --quit-after 100000 >"$log" 2>&1 &
     game=$!
     # Waits up to the given number of seconds for the pattern to appear in the log
