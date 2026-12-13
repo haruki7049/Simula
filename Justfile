@@ -68,7 +68,17 @@ test-keys: build
     #!/usr/bin/env bash
     set -uo pipefail
     skip() { echo "test-keys: skipped: $*"; exit 0; }
-    fail() { echo "test-keys: FAILED: $*"; echo "--- log of the game ---"; tail -n 80 "$log"; exit 1; }
+    fail() {
+      local kept=${TMPDIR:-/tmp}/simula-test-keys.log
+      cp "$log" "$kept"
+      echo "test-keys: FAILED: $*"
+      echo "--- the whole log of the game is in $kept ---"
+      echo "--- what the log says of the keyboard which the test made, and of the seat ---"
+      grep -n -F -e simula-test-keys -e "[libseat]" -e "Quit is pressed" "$kept" | tail -n 30
+      echo "--- end of the log of the game ---"
+      tail -n 15 "$kept"
+      exit 1
+    }
     [ -w /dev/uinput ] || skip "/dev/uinput cannot be written, so no keyboard can be made"
     python3 -c 'import evdev' 2>/dev/null || skip "python3 with evdev is not found; enter the development shell"
     [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || skip "a display is set (WAYLAND_DISPLAY or DISPLAY): this is a desktop, whose compositor would take the keys; run it on a tty"
