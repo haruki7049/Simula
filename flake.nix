@@ -12,7 +12,7 @@
     };
 
     # Haskell inputs
-    gdext-hs.url = "github:haruki7049/gdext-hs/feat/export-extension-early";
+    gdext-hs.url = "github:haruki7049/gdext-hs";
     gdext-hs.flake = false;
   };
 

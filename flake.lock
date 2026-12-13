@@ -23,16 +23,15 @@
     "gdext-hs": {
       "flake": false,
       "locked": {
-        "lastModified": 1797129424,
-        "narHash": "sha256-Gr+DL6v2IaJqfvL1ELtx0jsaIVjgc43PVwhhPMXSlLs=",
+        "lastModified": 1797150702,
+        "narHash": "sha256-Uoc3/iEr2nbiLeMrUOqG+leobYw7IqfLB9ydWCHcRe4=",
         "owner": "haruki7049",
         "repo": "gdext-hs",
-        "rev": "9d32ebdac038402743fc5b650c4f058050bcac9a",
+        "rev": "1b9190f6f8c6048eaf4f5b95bf49d9c69cfcce89",
         "type": "github"
       },
       "original": {
         "owner": "haruki7049",
-        "ref": "feat/export-extension-early",
         "repo": "gdext-hs",
         "type": "github"
       }
