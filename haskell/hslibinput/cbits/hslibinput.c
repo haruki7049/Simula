@@ -129,6 +129,14 @@ static void log_seat(enum libseat_log_level level, const char *format, va_list a
   fputc('\n', stderr);
 }
 
+// The same, for the log of libinput, which tells which devices it takes and which it leaves.
+static void log_input(struct libinput *input, enum libinput_log_priority priority, const char *format, va_list arguments) {
+  (void)input;
+  (void)priority;
+  fputs("[libinput] ", stderr);
+  vfprintf(stderr, format, arguments);
+}
+
 struct hslibinput *hslibinput_open(const char *seat_name) {
   if (getenv("HSLIBINPUT_DEBUG") != NULL) {
     libseat_set_log_handler(log_seat);
@@ -153,6 +161,10 @@ struct hslibinput *hslibinput_open(const char *seat_name) {
     goto failed;
   }
   const char *name = seat_name != NULL ? seat_name : libseat_seat_name(context->seat);
+  if (getenv("HSLIBINPUT_DEBUG") != NULL) {
+    libinput_log_set_handler(context->input, log_input);
+    libinput_log_set_priority(context->input, LIBINPUT_LOG_PRIORITY_DEBUG);
+  }
   if (libinput_udev_assign_seat(context->input, name) < 0) {
     errno = EINVAL;
     goto failed;

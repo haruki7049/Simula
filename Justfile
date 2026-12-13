@@ -68,7 +68,7 @@ test-keys: build
     #!/usr/bin/env bash
     set -uo pipefail
     skip() { echo "test-keys: skipped: $*"; exit 0; }
-    fail() { echo "test-keys: FAILED: $*"; echo "--- log of the game ---"; tail -n 30 "$log"; exit 1; }
+    fail() { echo "test-keys: FAILED: $*"; echo "--- log of the game ---"; tail -n 80 "$log"; exit 1; }
     [ -w /dev/uinput ] || skip "/dev/uinput cannot be written, so no keyboard can be made"
     python3 -c 'import evdev' 2>/dev/null || skip "python3 with evdev is not found; enter the development shell"
     [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || skip "a display is set (WAYLAND_DISPLAY or DISPLAY): this is a desktop, whose compositor would take the keys; run it on a tty"
@@ -79,7 +79,8 @@ test-keys: build
     # forks an embedded seatd from the game, which a kill of the game alone would leave behind
     set -m
     trap '[ -z "$game" ] || kill -9 -- "-$game" 2>/dev/null; rm -f "$log"' EXIT
-    "$godot" --display-driver headless --rendering-driver vulkan --path ./godot --xr-mode off --quit-after 100000 >"$log" 2>&1 &
+    # HSLIBINPUT_DEBUG: the log of libseat and libinput tells what became of the keyboard
+    HSLIBINPUT_DEBUG=1 "$godot" --display-driver headless --rendering-driver vulkan --path ./godot --xr-mode off --quit-after 100000 >"$log" 2>&1 &
     game=$!
     # Waits up to the given number of seconds for the pattern to appear in the log
     wait_for() {
