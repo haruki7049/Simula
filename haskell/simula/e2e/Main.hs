@@ -10,7 +10,7 @@ module Main (main) where
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, bracket, finally, try)
 import Control.Monad (forM_, void)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf, tails)
 import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -116,22 +116,11 @@ x11Display :: Simula -> IO String
 x11Display simula = do
   eventuallyLogged simula "X11 clients are served on DISPLAY="
   contents <- logOf simula
-  case [takeWhile (`notElem` ";\n") (drop (length marker) line) | line <- lines contents, Just line <- [stripFrom marker line]] of
+  case [takeWhile (`notElem` ";\n") (drop (length marker) rest) | line <- lines contents, rest <- take 1 (filter (marker `isPrefixOf`) (tails line))] of
     (display : _) -> pure display
     [] -> expectationFailure "the log does not say the display of the X server" >> pure ""
   where
     marker = "DISPLAY="
-    -- The line from the marker on
-    stripFrom needle line = case breakOn needle line of
-      (_, rest@(_ : _)) -> Just rest
-      _ -> Nothing
-    breakOn needle line = go "" line
-      where
-        go before rest
-          | needle `isPrefixOf` rest = (reverse before, rest)
-          | otherwise = case rest of
-              [] -> (reverse before, [])
-              (c : cs) -> go (c : before) cs
 
 -- | Runs the action while an X11 client is connected to the X server of Simula, and stops
 -- the client after it. @xmessage@ shows a window with a text, and stays.
