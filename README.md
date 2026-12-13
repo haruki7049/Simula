@@ -77,7 +77,7 @@ the ones which are not.
      (`keyboard-shortcuts-inhibit`; the game has to be a Wayland client), and `HYPRLAND_INSTANCE_SIGNATURE` is taken out
      of the environment of the programs which Simula starts, so that a bar does not show the workspaces of the Hyprland
      which Simula runs under.
-   - Not in this phase: `xwayland-satellite` for X11 clients (see Not done), and the clipboard (it has a phase of its own, below).
+   - Not in this phase: X11 clients (they have a phase of their own, below), and the clipboard (it has a phase of its own, below).
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
    Keys of the compositor, on the physical keyboard of the PC; no client hears of them. The bindings are those of
@@ -190,6 +190,30 @@ the ones which are not.
      the mouse is not needed), the host clipboard (the headless display server has none), and the game on X11, which has
      not been tried.
 
+1. **X11 clients** (`wlr_xwayland`, in the compositor, and not `xwayland-satellite`)
+
+   - [x] `hswlroots` binds `wlr_xwayland` (`Wlroots.Xwayland`). Simula makes it lazily, so the X server (`Xwayland`, which has to
+     be in `PATH`) starts when the first X11 client connects to its socket, and the log says the display (`[XWAYLAND]`). The
+     programs which Simula starts (`Shell`) get that `DISPLAY`, in the place of the one Simula runs under.
+   - [x] The window of an X11 client is shown like a window of a Wayland client: it gets a quad in front of the player when its
+     Wayland surface is associated and mapped (a client which has drawn before it was associated and has nothing more to draw,
+     a message box, is mapped at once), and it is not put where its X11 coordinates say. The pointer, the keyboard focus, closing
+     it (`TerminateWindow`), moving it (`MoveWindow`) and scaling it (`ScaleWindow`, which asks the X server for another size)
+     work as for any window. Its DMA-BUFs and shared memory are imported as for any window.
+   - [x] A window which the window manager leaves alone (`override_redirect`: menus, tooltips, drop-down lists) is put like a popup
+     on the window it is a transient for, else on the window with the keyboard focus, else on the latest window of an X11 client, at the
+     position which its client gave it relative to that window (both are in the coordinates of the X screen). It takes the keyboard
+     only if its type says it wants it.
+   - [x] `_xwayland` of the configuration (on by default) turns all of this off.
+   - [x] End-to-end tests (`just test`): `xmessage` shows a window on the X server of the game under `cage`, and nothing is served
+     with `_xwayland = False`. By hand with `xev` under `cage`: the window gets `FocusIn`, `EnterNotify` and `MotionNotify` from the
+     pointer, and `dmenu` is put on the window of `xmessage`. Key presses to an X11 window were not tried by hand.
+   - [ ] Verify on a headset (Quest 3 + WiVRn): not done.
+   - Not in this phase: the clipboard between X11 clients and the others (Wayland clients, the PC), drag and drop, the size which
+     `_defaultWindowResolution` names (an X11 window keeps the size of its client), the popups of X11 windows which are not
+     `override_redirect`, and `_outputScale` above 1 (how Xwayland draws then was not looked at).
+     (Original: `SimulaServer.hs`, with `xwayland-satellite`)
+
 #### Not done
 
 In the order they are to be made.
@@ -200,10 +224,6 @@ In the order they are to be made.
    - [ ] Verify on OpenXR runtimes other than WiVRn, such as Monado: the same behavior as with WiVRn.
    - [ ] Verify with the clients which are used every day (a browser, a terminal and an editor), and add them to
      `just smoke-gpu`.
-
-1. **X11 clients**
-
-   - [ ] X11 clients (`xwayland-satellite`).
 
 1. **Daily use**
 
@@ -240,7 +260,7 @@ In the order they are to be made.
 | Command | What it runs | Needs |
 | --- | --- | --- |
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
-| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe, the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
+| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 test, `Xwayland` and `xmessage`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
 | `just test-keys` | The keys of a keyboard on the headless display server: a keyboard is made with `uinput`, and presses Super, Shift and Escape, which quits the game; the game has to quit with the exit code 0. It is skipped, with the reason, when `/dev/uinput` cannot be written, Python with `evdev` is missing, or no seat can be opened (a session which a compositor holds, a sandbox) | A tty with no compositor running, write access to `/dev/uinput`, and the patched Godot; not run by CI |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop (it opens a window of the game), or a tty with the Godot of the flake and `GODOT_ARGS="--rendering-driver vulkan"` |
@@ -248,7 +268,7 @@ In the order they are to be made.
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
-`wl-clipboard`, `wev`, the plugin of the package and the imported project. `just smoke`,
+`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, the plugin of the package and the imported project. `just smoke`,
 `just smoke-gpu`, `just bench` and `just test-keys` are not run by CI; `just smoke-gpu` and `just bench` need a GPU, and `just test-keys` a tty. None of them runs a headset: what the headset shows, and
 the pointer and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
@@ -275,6 +295,7 @@ one of them is not read. `_keyBindings` is the only field the file must have. Th
 | `_outputScale` | `Natural` | Experimental. How many pixels the clients draw for every unit of their windows, the same for every window: `1` as it was, `2` twice as sharp with windows as large in the room as before (`wl_output` scale). A whole number from 1 to 4; another is held to the nearest and told of in the log. The output is 1920x1080 units, and that many more pixels by the scale. A window has as many times as many pixels in each direction, so it costs more. Without it, `1`. Tried on a Quest 3 with WiVRn: `4` is much sharper than `1` when a window is close, and the pointer and the clicks land where they should |
 | `_defaultWindowResolution` | `Optional { _width : Natural, _height : Natural }` | The size which a window starts at, in the units of its surface (its pixels divided by `_outputScale`), like `Some { _width = 900, _height = 900 }`. A client may take another size later. Both sides are between 1 and 16384; a side which is not leaves the size to the client, and the log says so. The original has it as a pair, `Some { _1 = 900, _2 = 900 }`. Without it, or with `None { _width : Natural, _height : Natural }`, the client chooses the size of its window. The lines of the log which start with `[CONFIG]` say the size |
 | `_defaultWindowScale` | `Double` | How many times larger than its size a window is shown in the room from the start, with the same pixels: `1.0` as it is, `2.0` twice as large. A number which is more than 0, with no other limit; another is taken to be `1.0`, and the log says so. Only the windows of clients are scaled, and what is on them (popups, subsurfaces) is as large as they are. Scaling a window with its keys (`ScaleWindow`) goes on from there. Without it, `1.0`. The lines of the log which start with `[CONFIG]` say the scale |
+| `_xwayland` | `Bool` | Whether the windows of X11 clients are shown: Simula runs an X server (`Xwayland`, which has to be in `PATH`) for them, started when the first connects, and the programs which Simula starts get its `DISPLAY`. Without it, `True`. The lines of the log which start with `[XWAYLAND]` say whether it is served |
 | `_followLayers` | `List Layer` | The layers of the layer shell (`Layer.Background`, `Bottom`, `Top`, `Overlay`) whose surfaces follow the head. Without it, `Bottom`, `Top` and `Overlay` |
 
 The file may leave `_workingDirectory` out. To set it, add it to the record:
