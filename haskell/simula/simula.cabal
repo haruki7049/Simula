@@ -54,6 +54,7 @@ library
     , directory
     , filepath
     , gdext
+    , hslibinput
     , hswlroots
     , lens-family-core
     , process
