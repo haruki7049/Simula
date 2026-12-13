@@ -172,7 +172,8 @@
           };
 
           haskellProjects.default = {
-            basePackages = pkgs.haskell.packages.ghc912;
+            # cabal2nix has no name for the pkg-config module libseat, which seatd provides
+            basePackages = pkgs.haskell.packages.ghc912.extend (_self: _super: { libseat = pkgs.seatd; });
 
             packages.gdext.source = inputs.gdext-hs + /packages/gdext;
             settings.gdext.extraBuildDepends = [ FIXED_GODOT ];
@@ -184,6 +185,18 @@
                 '';
               });
             packages.gdext-codegen.source = inputs.gdext-hs + /packages/gdext-codegen;
+
+            # libinput, libseat (seatd) and libudev, which hslibinput links against
+            settings.hslibinput.custom =
+              drv:
+              drv.overrideAttrs (old: {
+                nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.pkg-config ];
+                buildInputs = (old.buildInputs or [ ]) ++ [
+                  pkgs.libinput
+                  pkgs.seatd
+                  pkgs.udev
+                ];
+              });
 
             # The C libraries and tools which hswlroots, its tests and simula need at build time
             settings.hswlroots.custom = withCLibraries;
