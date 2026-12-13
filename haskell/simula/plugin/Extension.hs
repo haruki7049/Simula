@@ -6,7 +6,8 @@ module Extension () where
 
 import Control.Monad.IO.Class (liftIO)
 import Godot.Class (registerClass)
-import Godot.Extension (Setup, exportExtension)
+import Godot.Classes.P (projectSettingsGetSetting, projectSettingsSetSetting, projectSettingsSingleton)
+import Godot.Extension (Early, Setup, exportExtensionEarly)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Simula (simula)
@@ -21,4 +22,11 @@ setup _ = do
   gdPrint (VariantString "[HASKELL] Registered the Simula class.") []
   pure unregister
 
-$(exportExtension "godot_haskell_entry" 'setup)
+early :: Early
+early version = do
+  settings <- projectSettingsSingleton
+  before <- projectSettingsGetSetting settings "display/display_server/driver.linuxbsd" (VariantString "<unset>")
+  gdPrint (VariantString "[EARLY] ran at servers level, engine") [VariantString version, VariantString "driver.linuxbsd was", before]
+  projectSettingsSetSetting settings "display/display_server/driver.linuxbsd" (VariantString "headless")
+
+$(exportExtensionEarly "godot_haskell_entry" 'early 'setup)
