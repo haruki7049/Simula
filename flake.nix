@@ -73,11 +73,15 @@
 
           # What the end-to-end tests of `cabal test` (simula-e2e) need besides the smoke clients:
           # cage is a compositor without a screen (wlroots, headless backend) which the game runs
-          # on, and wl-clipboard has wl-copy and wl-paste, the clients which copy and paste
+          # on, and wl-clipboard has wl-copy and wl-paste, the clients which copy and paste;
+          # Xwayland and xmessage are the X server and the X11 client of the tests of X11
           e2eTools = [
             pkgs.cage
             pkgs.wl-clipboard
             pkgs.wev
+            # The X server which Simula starts for X11 clients, and a client of it
+            pkgs.xwayland
+            pkgs.xmessage
           ];
 
           # What `just test-keys` needs: Python with evdev, which makes a keyboard with uinput

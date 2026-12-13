@@ -964,8 +964,10 @@ associateXwayland w xsurface = do
     say ("[XWAYLAND] Window " ++ show identifier ++ " is an X11 window " ++ show (fromMaybe "" name) ++ " " ++ show (fromMaybe "" title) ++ (if override then ", which the window manager leaves alone" else "") ++ maybe "" (\p -> ", on window " ++ show p) below)
     let window = newWindow identifier (KindXwayland xsurface) below surface common
     modifyState w (\x -> x {windows = windows x ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
+    -- Xwayland maps the surface on the next commit after this, which a client with nothing more to
+    -- draw does not make: what it has drawn is shown now. Mapping emits the signal which is heard.
     mapped <- surfaceMapped surface
-    when mapped (onMap w identifier)
+    if mapped then onMap w identifier else void (surfaceMapBuffered surface)
 
 -- | The window which a window of an X11 client which the window manager leaves alone (a menu,
 -- a tooltip) sits on: the one it is a transient for, else the one with the keyboard focus, else

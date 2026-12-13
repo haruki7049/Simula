@@ -16,6 +16,7 @@ module Wlroots.Compositor
     surfaceUnmap,
     surfaceDestroy,
     surfaceMapped,
+    surfaceMapBuffered,
     surfaceSendFrameDone,
     surfaceTextureSize,
     surfaceScale,
@@ -125,6 +126,15 @@ foreign import ccall unsafe "hswlr_surface_mapped"
 
 surfaceMapped :: (MonadIO m) => Ptr Surface -> m Bool
 surfaceMapped surface = liftIO $ (/= 0) <$> c_surfaceMapped surface
+
+foreign import ccall unsafe "hswlr_surface_map_buffered"
+  c_surfaceMapBuffered :: Ptr Surface -> IO CInt
+
+-- | Maps the surface if it has a buffer and is not mapped, which emits 'surfaceMap'. Returns whether it
+-- did. A role of wlroots maps its surface on the commit which gives it a buffer; the role of an X11
+-- window is given to the surface later than that commit may come, and maps it only on the next.
+surfaceMapBuffered :: (MonadIO m) => Ptr Surface -> m Bool
+surfaceMapBuffered surface = liftIO $ (/= 0) <$> c_surfaceMapBuffered surface
 
 foreign import ccall unsafe "hswlr_surface_send_frame_done"
   c_surfaceSendFrameDone :: Ptr Surface -> IO ()

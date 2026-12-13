@@ -71,6 +71,79 @@ main = hspec $ do
             eventuallyLogged simula ": 640x480 pixels in shared memory"
             logOf simula >>= (`shouldNotSatisfy` ("starts at a scale" `isInfixOf`))
 
+  describe "the windows of X11 clients" $ do
+    -- The X server of Simula (Xwayland) and a client of it are needed besides what the rest needs
+    lacking <- runIO (maybe (missingX11 missing) (pure . Just) missing)
+    case lacking of
+      Just reason -> do
+        it "shows the window of an X11 client" $ pendingWith reason
+        it "serves no X11 client when _xwayland is off" $ pendingWith reason
+      Nothing -> do
+        aroundAll withSimula $
+          it "shows the window of an X11 client" $ \simula -> do
+            display <- x11Display simula
+            withX11Client simula display $ do
+              eventuallyLogged simula "[XWAYLAND] The X server is running"
+              eventuallyLogged simula "is an X11 window"
+              -- The window is shown with what the client drew, which Xwayland hands over as a DMA-BUF
+              -- if the GPU takes it, and in shared memory if not
+              eventuallyLoggedWhere simula "a window with pixels of the X11 client" $ \contents ->
+                any (\line -> "[WAYLAND] Window " `isPrefixOf` line && any (`isInfixOf` line) [" pixels as a DMA-BUF", " pixels in shared memory"]) (lines contents)
+        aroundAll (withSimulaConfigured (Just xwaylandOffConfiguration)) $
+          it "serves no X11 client when _xwayland is off" $ \simula -> do
+            eventuallyLogged simula "[XWAYLAND] _xwayland is off in the configuration"
+            logOf simula >>= (`shouldNotSatisfy` ("X11 clients are served on" `isInfixOf`))
+
+-- | A configuration file which turns the X server off.
+xwaylandOffConfiguration :: String
+xwaylandOffConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.Shell \"foot\" } ]",
+      ", _xwayland = False",
+      "}"
+    ]
+
+-- | What the tests of the X11 clients lack besides what the others do, if the others have all.
+missingX11 :: Maybe String -> IO (Maybe String)
+missingX11 _ = do
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["Xwayland", "xmessage"]
+  pure $ case [tool | (tool, Nothing) <- tools] of
+    [] -> Nothing
+    absent -> Just ("not found: " ++ unwords absent ++ " (enter the development shell)")
+
+-- | The display of the X server of Simula, as its log tells it (@:1@).
+x11Display :: Simula -> IO String
+x11Display simula = do
+  eventuallyLogged simula "X11 clients are served on DISPLAY="
+  contents <- logOf simula
+  case [takeWhile (`notElem` ";\n") (drop (length marker) line) | line <- lines contents, Just line <- [stripFrom marker line]] of
+    (display : _) -> pure display
+    [] -> expectationFailure "the log does not say the display of the X server" >> pure ""
+  where
+    marker = "DISPLAY="
+    -- The line from the marker on
+    stripFrom needle line = case breakOn needle line of
+      (_, rest@(_ : _)) -> Just rest
+      _ -> Nothing
+    breakOn needle line = go "" line
+      where
+        go before rest
+          | needle `isPrefixOf` rest = (reverse before, rest)
+          | otherwise = case rest of
+              [] -> (reverse before, [])
+              (c : cs) -> go (c : before) cs
+
+-- | Runs the action while an X11 client is connected to the X server of Simula, and stops
+-- the client after it. @xmessage@ shows a window with a text, and stays.
+withX11Client :: Simula -> String -> IO a -> IO a
+withX11Client simula display action = do
+  environment <- clientEnvironment simula
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  bracket
+    (createProcess (proc "xmessage" ["hello from X11"]) {env = Just (("DISPLAY", display) : filter ((/= "DISPLAY") . fst) environment), std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
+    (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle))
+    (const action)
+
 -- | A configuration file with the field which the test of the scale is about.
 scaleConfiguration :: String
 scaleConfiguration =
@@ -144,15 +217,20 @@ logOf simula = do
 
 -- | Waits until the log of the game has the text.
 eventuallyLogged :: Simula -> String -> Expectation
-eventuallyLogged simula needle = go (100 :: Int)
+eventuallyLogged simula needle = eventuallyLoggedWhere simula needle (needle `isInfixOf`)
+
+-- | Waits until the log of the game is what the test says it should be; the description is what the
+-- failure says is missing.
+eventuallyLoggedWhere :: Simula -> String -> (String -> Bool) -> Expectation
+eventuallyLoggedWhere simula description found = go (100 :: Int)
   where
     go n = do
       contents <- logOf simula
-      if needle `isInfixOf` contents
+      if found contents
         then pure ()
         else
           if n == 0
-            then expectationFailure ("the log of the game does not say: " ++ needle ++ "\n" ++ contents)
+            then expectationFailure ("the log of the game does not say: " ++ description ++ "\n" ++ contents)
             else threadDelay (200 * 1000) >> go (n - 1)
 
 -- | Runs the action while a client with a window of the program is connected to the

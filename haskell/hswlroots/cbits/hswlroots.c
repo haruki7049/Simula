@@ -1058,3 +1058,13 @@ void hswlr_xwayland_configure_event(void *data,
   *width = event->width;
   *height = event->height;
 }
+
+// Maps a surface which has a buffer and is not mapped. Xwayland maps a surface only on a commit
+// after the window is associated with it, so a window whose client committed first and has
+// nothing more to draw (a message box) would stay unmapped.
+int hswlr_surface_map_buffered(struct wlr_surface *surface) {
+  if (surface->mapped || !wlr_surface_has_buffer(surface))
+    return 0;
+  wlr_surface_map(surface);
+  return 1;
+}
