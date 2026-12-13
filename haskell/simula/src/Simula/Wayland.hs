@@ -131,6 +131,7 @@ import Wlroots.Seat
 import Wlroots.ShortcutsInhibit
 import Wlroots.Wayland
 import Wlroots.XdgShell
+import Wlroots.Xwayland
 
 -- State -----------------------------------------------------------------------
 
@@ -171,6 +172,9 @@ data Kind
   | KindPopup (Ptr Popup)
   | KindLayer (Ptr LayerSurface)
   | KindSubsurface (Ptr Subsurface)
+  | -- | A window of an X11 client, which Xwayland shows as a Wayland surface. A window which the
+    -- window manager leaves alone (a menu, a tooltip) sits on the window of its client, like a popup.
+    KindXwayland (Ptr XwaylandSurface)
 
 -- | A window of a client, or a surface on one.
 data Window = Window
@@ -269,7 +273,12 @@ data State = State
     -- that a copy is not carried back to where it came from
     sharedText :: Text,
     -- | Milliseconds of the clock at which the clipboard of the PC is looked at next
-    nextHostLook :: Word32
+    nextHostLook :: Word32,
+    -- | What is listened to on every window of an X11 client, from the moment it is heard of
+    -- (it has no Wayland surface to make a window of until it is associated with one)
+    xwaylandHooks :: [(Ptr XwaylandSurface, [Listener])],
+    -- | Hears of the windows of the X11 clients, and of the X server being ready
+    xwaylandListeners :: [Listener]
   }
 
 -- | The compositor of one node.
@@ -325,6 +334,11 @@ data Server = Server
     -- | The keyboards of the seat, read with libinput. Only on the headless display server,
     -- which hears of no key from the engine; Nothing elsewhere, or when no seat could be opened.
     deviceKeys :: IORef (Maybe (Ptr Libinput)),
+    -- | The X server and the window manager of the X11 clients. Nothing when the configuration
+    -- turns them off, or they could not be made.
+    xwayland :: Maybe (Ptr Xwayland),
+    -- | What @DISPLAY@ is for the clients which are started, if there is an X server
+    xwaylandDisplay :: Maybe String,
     state :: IORef State
   }
 
@@ -439,17 +453,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> D.Debug -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale options = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> Bool -> D.Debug -> GodotM (Maybe Server)
+startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options = do
   made <- presenterOf options
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale options presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> D.Debug -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale options presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> Bool -> D.Debug -> Presenter -> GodotM Server
+start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options presenterValue = do
   let debugging = D.debugKeys options
       benching = D.debugBench options
       measuring = D.debugPerf options || benching
@@ -472,6 +486,15 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   seatSetCapabilities seatPtr [HasPointer, HasKeyboard]
   keyboardPtr <- keyboardCreate seatPtr
   socket <- displayAddSocketAuto displayPtr
+  -- The X server, which is started when an X11 client connects to its socket
+  madeXwayland <- if withXwayland then xwaylandCreate displayPtr compositor True else pure Nothing
+  forM_ madeXwayland (`xwaylandSetSeat` seatPtr)
+  xDisplay <- maybe (pure Nothing) xwaylandDisplayName madeXwayland
+  say $ case (withXwayland, madeXwayland, xDisplay) of
+    (False, _, _) -> "[XWAYLAND] _xwayland is off in the configuration: X11 clients are not served"
+    (True, Nothing, _) -> "[XWAYLAND] Could not make the X server (Xwayland); X11 clients are not served"
+    (True, Just _, Just name) -> "[XWAYLAND] X11 clients are served on DISPLAY=" ++ name ++ "; the X server starts when the first one connects"
+    (True, Just _, Nothing) -> "[XWAYLAND] The X server has no display name; X11 clients are not served"
   loopPtr <- displayGetEventLoop displayPtr
   -- Many clients refuse to start without an output, which tells them how large the
   -- screen is.
@@ -507,8 +530,8 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  stateRef <- newIORef (State Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale deviceKeysRef stateRef
+  stateRef <- newIORef (State Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0 [] [])
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale deviceKeysRef madeXwayland xDisplay stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -517,7 +540,13 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   -- obeys, and clients which have the keyboard focus are then told of it
   selectionSignal <- seatRequestSetSelection seatPtr
   selectionHeard <- listen selectionSignal (copied created)
-  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener, selectionListener = Just selectionHeard})
+  xwaylandHeard <- case madeXwayland of
+    Nothing -> pure []
+    Just found -> do
+      surfaces <- xwaylandNewSurface found >>= \announced -> listen announced (newXwaylandSurface created)
+      ready <- on (xwaylandReady found) (say "[XWAYLAND] The X server is running")
+      pure [surfaces, ready]
+  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener, selectionListener = Just selectionHeard, xwaylandListeners = xwaylandHeard})
   setMouseMode capture
   when capture $ holdShortcuts created True
   say $ case socket of
@@ -595,6 +624,8 @@ stopServer w = do
   mapM_ unlisten (shellListener s)
   mapM_ unlisten (layerShellListener s)
   mapM_ unlisten (selectionListener s)
+  mapM_ unlisten (xwaylandListeners s)
+  forM_ (xwaylandHooks s) (mapM_ unlisten . snd)
   forM_ (windows s) $ \window -> do
     mapM_ unlisten (windowListeners window)
     dropView w (windowId window)
@@ -602,6 +633,8 @@ stopServer w = do
   -- while the buffers still have their clients
   drainGraveyard (presenter w)
   holdShortcuts w False
+  -- Stops the X server, whose windows have no listeners now
+  forM_ (xwayland w) xwaylandDestroy
   keyboardDestroy (keyboard w)
   readIORef (deviceKeys w) >>= mapM_ Libinput.close
   backendDestroy (backend w)
@@ -884,6 +917,93 @@ newSubsurface w parentId subsurface = do
   let window = newWindow identifier (KindSubsurface subsurface) (Just parentId) surface (gone : common)
   modifyState w (\s -> s {windows = windows s ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
 
+-- | An X11 client has made a window. It has no Wayland surface yet: it gets one when Xwayland
+-- has told the compositor which surface it is (the association), and is a window of the room
+-- from then on. It loses it when the surface goes (the dissociation).
+newXwaylandSurface :: Server -> Ptr XwaylandSurface -> GodotM ()
+newXwaylandSurface w xsurface = do
+  associated <- on (xwaylandSurfaceAssociate xsurface) (associateXwayland w xsurface)
+  dissociated <- on (xwaylandSurfaceDissociate xsurface) (dissociateXwayland w xsurface)
+  requested <- xwaylandSurfaceRequestConfigure xsurface >>= \signal -> listen signal (\event -> configureRequest event >>= answerConfigure)
+  gone <- on (xwaylandSurfaceDestroy xsurface) (destroyXwayland w xsurface)
+  modifyState w (\s -> s {xwaylandHooks = (xsurface, [associated, dissociated, requested, gone]) : xwaylandHooks s})
+  -- The surface may be there already
+  present <- xwaylandSurfaceSurface xsurface
+  forM_ present (const (associateXwayland w xsurface))
+
+-- | The client of an X11 window asks for a position and a size. A window which the window manager
+-- leaves alone (a menu) goes where it asks; any other keeps the position it has, as the room
+-- puts it where it is, and has the size it asks for.
+answerConfigure :: ConfigureRequest -> GodotM ()
+answerConfigure request = do
+  let xsurface = requestSurface request
+  override <- xwaylandSurfaceOverrideRedirect xsurface
+  (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
+  xwaylandSurfaceConfigure xsurface (if override then requestPosition request else (x, y)) (requestSize request)
+
+-- | The window of the room which shows the X11 window, if it has one.
+windowOfXwayland :: [Window] -> Ptr XwaylandSurface -> Maybe Window
+windowOfXwayland ws xsurface = find (\x -> case windowKind x of KindXwayland found -> found == xsurface; _ -> False) ws
+
+-- | The X11 window has its Wayland surface: it becomes a window of the room.
+associateXwayland :: Server -> Ptr XwaylandSurface -> GodotM ()
+associateXwayland w xsurface = do
+  found <- xwaylandSurfaceSurface xsurface
+  s <- readState w
+  forM_ found $ \surface -> when (isNothing (windowOfXwayland (windows s) xsurface)) $ do
+    identifier <- freshId w
+    common <- watchSurface w identifier surface
+    below <- xwaylandParent w xsurface
+    -- What it drew before it was heard of is the first thing to show
+    earlier <- surfaceTakeKept surface
+    scale <- surfaceScale surface
+    units <- surfaceUnitsOf surface
+    title <- xwaylandSurfaceTitle xsurface
+    name <- xwaylandSurfaceClass xsurface
+    override <- xwaylandSurfaceOverrideRedirect xsurface
+    say ("[XWAYLAND] Window " ++ show identifier ++ " is an X11 window " ++ show (fromMaybe "" name) ++ " " ++ show (fromMaybe "" title) ++ (if override then ", which the window manager leaves alone" else "") ++ maybe "" (\p -> ", on window " ++ show p) below)
+    let window = newWindow identifier (KindXwayland xsurface) below surface common
+    modifyState w (\x -> x {windows = windows x ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
+    mapped <- surfaceMapped surface
+    when mapped (onMap w identifier)
+
+-- | The window which a window of an X11 client which the window manager leaves alone (a menu,
+-- a tooltip) sits on: the one it is a transient for, else the one with the keyboard focus, else
+-- the latest window of an X11 client. Nothing for a window which the window manager manages,
+-- which is put in front of the player.
+xwaylandParent :: Server -> Ptr XwaylandSurface -> GodotM (Maybe WindowId)
+xwaylandParent w xsurface = do
+  override <- xwaylandSurfaceOverrideRedirect xsurface
+  if not override
+    then pure Nothing
+    else do
+      s <- readState w
+      transient <- xwaylandSurfaceParent xsurface
+      let xwindows = [x | x <- windows s, KindXwayland _ <- [windowKind x], isJust (windowShown x)]
+          byTransient = transient >>= windowOfXwayland xwindows
+          byFocus = focused s >>= (`findWindow` xwindows)
+      pure (windowId <$> (byTransient `orElse` byFocus `orElse` lastOf xwindows))
+  where
+    orElse (Just x) _ = Just x
+    orElse Nothing y = y
+    lastOf [] = Nothing
+    lastOf xs = Just (last xs)
+
+-- | The Wayland surface of the X11 window goes: so does its window of the room.
+dissociateXwayland :: Server -> Ptr XwaylandSurface -> GodotM ()
+dissociateXwayland w xsurface = do
+  s <- readState w
+  forM_ (windowOfXwayland (windows s) xsurface) $ \window -> onDestroy w (windowId window)
+
+-- | The X11 window is destroyed: nothing is listened to on it any more.
+destroyXwayland :: Server -> Ptr XwaylandSurface -> GodotM ()
+destroyXwayland w xsurface = do
+  dissociateXwayland w xsurface
+  hooks <- takeFromState w (\s -> (s {xwaylandHooks = filter ((/= xsurface) . fst) (xwaylandHooks s)}, concatMap snd (filter ((== xsurface) . fst) (xwaylandHooks s))))
+  mapM_ unlisten hooks
+  where
+    takeFromState server f = atomicModifyIORef' (state server) f
+
 -- | Lets go of what was kept of a surface which is a window, or a popup, whose
 -- commits are heard of from the start.
 letGoOfKept :: Ptr Surface -> GodotM ()
@@ -896,6 +1016,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
     KindPopup popup -> popupInitialCommit popup
     KindLayer layer -> layerSurfaceInitialCommit layer
     KindSubsurface _ -> pure False
+    KindXwayland _ -> pure False
   -- The first commit has to be answered with a configure event, or the client does
   -- not get to draw. For a window, 0 by 0 lets the client choose its size, unless the
   -- configuration names the size which a window starts with.
@@ -905,6 +1026,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
       KindPopup popup -> popupScheduleConfigure popup
       KindLayer layer -> configureLayer w layer
       KindSubsurface _ -> pure ()
+      KindXwayland _ -> pure ()
     else do
       -- A layer surface which asks for another size is told what it gets
       case windowKind window of
@@ -963,11 +1085,10 @@ onMap w identifier = withWindow w identifier $ \window -> do
           else placeInFront w node
     -- A window starts at the scale which the configuration names; what is on it (popups
     -- and subsurfaces) is on its node, and is as large as it is
-    case windowKind window of
-      KindToplevel _ -> do
-        node3DSetScale node (Vector3 (defaultWindowScaleOf w) (defaultWindowScaleOf w) (defaultWindowScaleOf w))
-        when (defaultWindowScaleOf w /= 1) $ say ("[WAYLAND] Window " ++ show identifier ++ " starts at a scale of " ++ show (defaultWindowScaleOf w))
-      _ -> pure ()
+    managed <- isManaged window
+    when managed $ do
+      node3DSetScale node (Vector3 (defaultWindowScaleOf w) (defaultWindowScaleOf w) (defaultWindowScaleOf w))
+      when (defaultWindowScaleOf w /= 1) $ say ("[WAYLAND] Window " ++ show identifier ++ " starts at a scale of " ++ show (defaultWindowScaleOf w))
     modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
     -- Which layer a layer surface is in decides whether it follows the head
     case windowKind window of
@@ -1060,7 +1181,7 @@ placeOnParent w window = case (windowParent window, windowShown window, windowVi
   (Just below, Just shown, Just view) -> do
     s <- readState w
     forM_ (findWindow below (windows s) >>= windowView) $ \underView -> do
-      offset <- offsetOnParent window
+      offset <- offsetOnParent (findWindow below (windows s)) window
       forM_ offset $ \place -> do
         let (x, y) = childCenter (viewLogical underView) place (viewLogical view) pixelsPerMeter
         node3DSetPosition (shownNode shown) (Vector3 x y layerDepth)
@@ -1068,11 +1189,18 @@ placeOnParent w window = case (windowParent window, windowShown window, windowVi
   _ -> pure ()
 
 -- | Where the top left corner of the surface of a popup or a subsurface is, in
--- pixels from that of the surface it sits on. Nothing if it sits on nothing now.
-offsetOnParent :: Window -> GodotM (Maybe (Double, Double))
-offsetOnParent window = case windowKind window of
+-- pixels from that of the surface it sits on, which is given. Nothing if it sits on nothing now.
+offsetOnParent :: Maybe Window -> Window -> GodotM (Maybe (Double, Double))
+offsetOnParent below window = case windowKind window of
   KindToplevel _ -> pure Nothing
   KindLayer _ -> pure Nothing
+  -- Both are placed in the coordinates of the X screen: the window is where it is from the other
+  KindXwayland xsurface -> case fmap windowKind below of
+    Just (KindXwayland under) -> do
+      (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
+      (underX, underY, _, _) <- xwaylandSurfaceGeometry under
+      pure (Just (fromIntegral (x - underX), fromIntegral (y - underY)))
+    _ -> pure Nothing
   -- The position of a popup is worked out from its parent, which may be gone
   KindPopup popup -> popupParent popup >>= maybe (pure Nothing) (const (Just <$> popupPosition popup))
   KindSubsurface subsurface -> do
@@ -1121,11 +1249,13 @@ focusWindow w identifier = do
       modifyState w (\x -> x {focused = Just identifier, focusHistory = identifier : filter (/= identifier) (focusHistory x)})
 
 -- | Whether the window takes the keyboard: a window of a client does, a layer surface
--- does if it asks for it, and a popup or a subsurface never does.
+-- does if it asks for it, a window of an X11 client does unless the window manager leaves it alone
+-- and its type does not say it wants it, and a popup or a subsurface never does.
 wantsFocus :: Window -> GodotM Bool
 wantsFocus window = case windowKind window of
   KindToplevel _ -> pure True
   KindLayer layer -> (/= NoKeyboard) <$> layerSurfaceKeyboardInteractivity layer
+  KindXwayland xsurface -> xwaylandSurfaceWantsFocus xsurface
   _ -> pure False
 
 -- | Tells the client whether its window has the focus. Only a window of a client has
@@ -1133,6 +1263,7 @@ wantsFocus window = case windowKind window of
 setActivated :: Window -> Bool -> GodotM ()
 setActivated window activated = case windowKind window of
   KindToplevel toplevel -> toplevelSetActivated toplevel activated
+  KindXwayland xsurface -> xwaylandSurfaceActivate xsurface activated
   _ -> pure ()
 
 -- | Gives up what the window shows: its images, the DMA-BUFs it has made images,
@@ -1666,20 +1797,24 @@ dropGrab :: Server -> GodotM ()
 dropGrab w = modifyState w (\s -> s {grab = Nothing})
 
 -- | Takes hold of the window of a client which is under the pointer. A popup, a layer
--- surface and a subsurface are not held: they are put by their clients.
+-- surface, a subsurface and a window of an X11 client which the window manager leaves alone are not
+-- held: they are put by their clients.
 startGrab :: Server -> GodotM Bool
 startGrab w = do
   ray <- headRay w
   found <- windowAt w ray
   case found of
     Just (window, distance, x, y)
-      | KindToplevel _ <- windowKind window,
-        Just shown <- windowShown window,
+      | Just shown <- windowShown window,
         Just view <- windowView window -> do
-          Vector3 scale _ _ <- node3DGetScale (shownNode shown)
-          modifyState w (\s -> s {grab = Just (Grab (windowId window) distance (grabOffset (viewLogical view) (x, y) scale))})
-          focusWindow w (windowId window)
-          pure True
+          managed <- isManaged window
+          if managed
+            then do
+              Vector3 scale _ _ <- node3DGetScale (shownNode shown)
+              modifyState w (\s -> s {grab = Just (Grab (windowId window) distance (grabOffset (viewLogical view) (x, y) scale))})
+              focusWindow w (windowId window)
+              pure True
+            else pure False
     _ -> pure False
 
 -- | Asks the client of the window under the pointer to draw it larger by the steps, or
@@ -1688,13 +1823,14 @@ startGrab w = do
 zoomHovered :: Server -> Int -> GodotM ()
 zoomHovered w steps = do
   current <- readState w
-  forM_ (hovered current >>= (`findWindow` windows current)) $ \window ->
-    case (windowKind window, windowBase window) of
-      (KindToplevel toplevel, Just base) -> do
+  forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
+    managed <- isManaged window
+    case windowBase window of
+      Just base | managed -> do
         let zoom = scaledBy steps (windowZoom window)
             (width, height) = requestedSize base zoom
         modifyWindow w (windowId window) (\x -> x {windowZoom = zoom})
-        toplevelSetSize toplevel width height
+        askForSize window width height
       _ -> pure ()
 
 -- | Keeps what a window is shown at in step with what its client does. The size of its
@@ -1704,16 +1840,47 @@ zoomHovered w steps = do
 settleZoom :: Server -> GodotM ()
 settleZoom w = do
   everyone <- windows <$> readState w
-  forM_ everyone $ \window -> case windowKind window of
-    KindToplevel toplevel -> do
-      Box _ _ width height <- toplevelGeometry toplevel
+  forM_ everyone $ \window -> do
+    size <- managedSize window
+    forM_ size $ \(width, height) ->
       case windowBase window of
         Nothing -> when (width > 0 && height > 0) $ modifyWindow w (windowId window) (\x -> x {windowBase = Just (width, height)})
         Just base -> forM_ (windowShown window) $ \shown -> do
           let scale = defaultWindowScaleOf w * displayScale (windowZoom window) (requestedSize base (windowZoom window)) (width, height)
           Vector3 now _ _ <- node3DGetScale (shownNode shown)
           when (abs (now - scale) > 1.0e-4) $ node3DSetScale (shownNode shown) (Vector3 scale scale scale)
-    _ -> pure ()
+
+-- | Whether the window is one of a client which the player moves and scales: a window of the
+-- xdg shell, or a window of an X11 client which the window manager manages, not one which it
+-- leaves alone (a menu), which its client puts.
+isManaged :: Window -> GodotM Bool
+isManaged window = case windowKind window of
+  KindToplevel _ -> pure True
+  KindXwayland xsurface -> not <$> xwaylandSurfaceOverrideRedirect xsurface
+  _ -> pure False
+
+-- | The size in units of the surface which the client of a window which 'isManaged' gives it
+-- now. For a window of an X11 client it is the size in the X screen, which is the same at the
+-- scale of 1 which Xwayland draws at.
+managedSize :: Window -> GodotM (Maybe (Int, Int))
+managedSize window = case windowKind window of
+  KindToplevel toplevel -> do
+    Box _ _ width height <- toplevelGeometry toplevel
+    pure (Just (width, height))
+  KindXwayland xsurface -> do
+    managed <- isManaged window
+    (_, _, width, height) <- xwaylandSurfaceGeometry xsurface
+    pure (if managed then Just (width, height) else Nothing)
+  _ -> pure Nothing
+
+-- | Asks the client of the window to draw it at the size.
+askForSize :: Window -> Int -> Int -> GodotM ()
+askForSize window width height = case windowKind window of
+  KindToplevel toplevel -> toplevelSetSize toplevel width height
+  KindXwayland xsurface -> do
+    (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
+    xwaylandSurfaceConfigure xsurface (x, y) (width, height)
+  _ -> pure ()
 
 -- | Gives a key to the keyboard of the seat, which hands it to the window with the focus, if
 -- there is one. The keyboard hears of every key all the same: it keeps what is held, and
@@ -1741,7 +1908,7 @@ startOnDisplay w name program arguments = case socketName w of
   Just socket -> do
     environment <- liftIO getEnvironment
     liftIO $ do
-      started <- try (createProcess (proc program arguments) {env = Just (clientEnvironment socket environment), cwd = Just (workingDirectory w)})
+      started <- try (createProcess (proc program arguments) {env = Just (clientEnvironment socket (xwaylandDisplay w) environment), cwd = Just (workingDirectory w)})
       case started of
         Left failure -> hPutStrLn stderr ("[WAYLAND] Could not start " ++ name ++ ": " ++ show (failure :: IOException))
         -- Reaps the child when it ends
@@ -1754,6 +1921,7 @@ closeFocused w = do
   forM_ (focused s >>= (`findWindow` windows s)) $ \window -> case windowKind window of
     KindToplevel toplevel -> toplevelSendClose toplevel
     KindLayer layer -> layerSurfaceClose layer
+    KindXwayland xsurface -> xwaylandSurfaceClose xsurface
     _ -> pure ()
 
 -- | Captures the mouse, or gives it back. A captured mouse moves the ball in the
