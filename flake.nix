@@ -80,6 +80,9 @@
             pkgs.wev
           ];
 
+          # What `just test-keys` needs: Python with evdev, which makes a keyboard with uinput
+          keyTools = [ (pkgs.python3.withPackages (ps: [ ps.evdev ])) ];
+
           # C libraries
           buildInputs = [
             pkgs.wlroots_0_20
@@ -206,7 +209,7 @@
               };
 
               mkShellArgs = {
-                nativeBuildInputs = nativeBuildInputs ++ smokeClients ++ e2eTools;
+                nativeBuildInputs = nativeBuildInputs ++ smokeClients ++ e2eTools ++ keyTools;
                 # wlroots brings wayland-protocols along, but not wlr-protocols
                 buildInputs = [ pkgs.wlr-protocols ];
               };
