@@ -58,6 +58,92 @@ smoke: build
     SIMULA_DEBUG=smoke godot --headless --xr-mode off --path ./godot --quit-after 1000 2>&1 | tee "$log"
     grep -qF '[SMOKE] PASS' "$log"
 
+# Checks that the keys of a keyboard reach the game on the headless display server,
+# which hears of none from the engine: a keyboard is made with uinput and presses Super,
+# Shift and Escape, which quits the game, and the game has to quit with the exit code 0.
+# It needs a seat which no compositor holds (a tty, say), write access to /dev/uinput and
+# the patched Godot (GODOT=<that godot>), and is skipped, with the reason, without them.
+# Do not run it on a desktop: the keyboard is a real one for the compositor of the desktop.
+test-keys: build
+    #!/usr/bin/env bash
+    set -uo pipefail
+    skip() { echo "test-keys: skipped: $*"; exit 0; }
+    fail() {
+      local kept=${TMPDIR:-/tmp}/simula-test-keys.log
+      cp "$log" "$kept"
+      echo "test-keys: FAILED: $*"
+      echo "--- the whole log of the game is in $kept ---"
+      echo "--- what the log says of the keyboard which the test made, and of the seat ---"
+      grep -n -F -e simula-test-keys -e "device key" -e "[libseat]" -e "Quit is pressed" "$kept" | tail -n 30
+      echo "--- end of the log of the game ---"
+      tail -n 15 "$kept"
+      exit 1
+    }
+    [ -w /dev/uinput ] || skip "/dev/uinput cannot be written, so no keyboard can be made"
+    python3 -c 'import evdev' 2>/dev/null || skip "python3 with evdev is not found; enter the development shell"
+    [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || skip "a display is set (WAYLAND_DISPLAY or DISPLAY): this is a desktop, whose compositor would take the keys; run it on a tty"
+    godot=${GODOT:-godot}
+    log=$(mktemp)
+    game=""
+    # The game runs in a process group of its own (set -m), which is killed as a whole: libseat
+    # forks an embedded seatd from the game, which a kill of the game alone would leave behind
+    set -m
+    trap '[ -z "$game" ] || kill -9 -- "-$game" 2>/dev/null; rm -f "$log"' EXIT
+    # HSLIBINPUT_DEBUG: the log of libseat and libinput tells what became of the keyboard
+    SIMULA_DEBUG=keys HSLIBINPUT_DEBUG=1 "$godot" --display-driver headless --rendering-driver vulkan --path ./godot --xr-mode off --quit-after 100000 >"$log" 2>&1 &
+    game=$!
+    # Waits up to the given number of seconds for the pattern to appear in the log
+    wait_for() {
+      local i
+      for i in $(seq 1 $(($2 * 10))); do
+        grep -qF "$1" "$log" && return 0
+        kill -0 "$game" 2>/dev/null || return 1
+        sleep 0.1
+      done
+      return 1
+    }
+    wait_for "Listening on" 30 || fail "the game does not listen"
+    grep -qF "Could not open a seat" "$log" && skip "no seat can be opened: $(grep -F 'Could not open a seat' "$log")"
+    wait_for "The keyboards of the seat are read with libinput" 5 || fail "the game does not read the keyboards of the seat"
+    python3 - "$log" <<'PY'
+    import sys
+    import time
+    from evdev import UInput, ecodes as e
+
+    keys = [e.KEY_LEFTMETA, e.KEY_LEFTSHIFT, e.KEY_ESC]
+    # udev takes a device for a keyboard (ID_INPUT_KEYBOARD), which libinput needs, only if it
+    # has the keys of a real one, not just the three which are pressed
+    with UInput({e.EV_KEY: list(range(1, 249))}, name="simula-test-keys") as keyboard:
+        # libinput hears of the new device through udev, which takes a while: wait until the log
+        # of the game says that it has the keyboard
+        for _ in range(100):
+            with open(sys.argv[1], errors="replace") as log:
+                if "simula-test-keys: device is a keyboard" in log.read():
+                    break
+            time.sleep(0.1)
+        time.sleep(0.5)
+        for key in keys:
+            keyboard.write(e.EV_KEY, key, 1)
+            keyboard.syn()
+            time.sleep(0.05)
+        for key in reversed(keys):
+            keyboard.write(e.EV_KEY, key, 0)
+            keyboard.syn()
+            time.sleep(0.05)
+        time.sleep(0.5)
+    PY
+    for _ in $(seq 1 100); do
+      kill -0 "$game" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -0 "$game" 2>/dev/null && fail "the game is still running 10 seconds after Super, Shift and Escape"
+    wait "$game"
+    status=$?
+    game=""
+    [ "$status" -eq 0 ] || fail "the game quit with the exit code $status"
+    grep -qF "Quit is pressed" "$log" || fail "the game quit, but not by Quit"
+    echo "test-keys: ok: Super, Shift and Escape quit the game with the exit code 0"
+
 # Shows the windows of real Wayland clients with a real GPU, and checks that they
 # are drawn. It opens a window of the game on the desktop and needs a GPU, so it
 # cannot run in CI. Clients: foot (shared memory), vkcube (a DMA-BUF of Vulkan),

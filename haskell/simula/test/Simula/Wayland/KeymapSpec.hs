@@ -4,7 +4,7 @@ import Data.List (nub)
 import Data.Maybe (mapMaybe)
 import Godot.Enumeration (fromRaw)
 import Godot.Enums.K (Key (..))
-import Simula.Wayland.Keymap (evdevKey)
+import Simula.Wayland.Keymap (evdevKey, keyOfEvdev, mappedKeys)
 import Test.Hspec
 
 spec :: Spec
@@ -35,3 +35,13 @@ spec = do
     it "gives every key its own code" $ do
       let codes = mapMaybe (evdevKey . fromRaw) ([32 .. 96] ++ [4194305 .. 4194343])
       length (nub codes) `shouldBe` length codes
+
+  describe "keyOfEvdev" $ do
+    it "names the key of a code which a device gives" $ do
+      keyOfEvdev 30 `shouldBe` Just KeyA
+      keyOfEvdev 1 `shouldBe` Just KeyEscape
+      keyOfEvdev 29 `shouldBe` Just KeyCtrl
+    it "knows nothing about a code it does not list" $
+      keyOfEvdev 0 `shouldBe` Nothing
+    it "gives back the code of every key which has one, whichever key of its code it names" $
+      mapM_ (\key -> ((keyOfEvdev =<< evdevKey key) >>= evdevKey) `shouldBe` evdevKey key) mappedKeys

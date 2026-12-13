@@ -46,10 +46,14 @@ startsCompositor :: Launch -> Bool
 startsCompositor launch = launch /= Smoke
 
 -- | Whether the mouse is captured from the start, given whether the headset is
--- running. A player who wears one cannot see the mouse, so it is captured then;
--- on the desktop it is left alone.
-capturesMouse :: Launch -> Bool -> Bool
-capturesMouse launch headsetRunning = launch == WithVR && headsetRunning
+-- running and whether the game runs on the headless display server. A player who
+-- wears a headset cannot see the mouse, so it is captured then; on the headless
+-- display server there is no desktop whose keys the game would take, so it is
+-- captured as well, and the key bindings work from the start. On the desktop it is
+-- left alone.
+capturesMouse :: Launch -> Bool -> Bool -> Bool
+capturesMouse launch headsetRunning headless =
+  startsCompositor launch && (headless || (launch == WithVR && headsetRunning))
 
 -- | The environment of a client which Simula starts: the environment of Simula, with
 -- the display of Simula in the place of its own, and without the variable by which a

@@ -1,4 +1,5 @@
 packages:
+  ./haskell/hslibinput
   ./haskell/hswlroots
   ./haskell/hswlroots-tests
   ./haskell/simula

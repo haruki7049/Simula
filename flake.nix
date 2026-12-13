@@ -80,7 +80,10 @@
             pkgs.wev
           ];
 
-          # C libraries of hswlroots, and of the images which Simula makes with Vulkan
+          # What `just test-keys` needs: Python with evdev, which makes a keyboard with uinput
+          keyTools = [ (pkgs.python3.withPackages (ps: [ ps.evdev ])) ];
+
+          # C libraries
           buildInputs = [
             pkgs.wlroots_0_20
             pkgs.wayland
@@ -90,6 +93,9 @@
             pkgs.pixman
             pkgs.vulkan-headers
             pkgs.vulkan-loader
+            pkgs.libinput
+            pkgs.seatd
+            pkgs.udev
           ];
 
           # Gives a package the C libraries and tools of hswlroots
@@ -172,7 +178,8 @@
           };
 
           haskellProjects.default = {
-            basePackages = pkgs.haskell.packages.ghc912;
+            # cabal2nix has no name for the pkg-config module libseat, which seatd provides
+            basePackages = pkgs.haskell.packages.ghc912.extend (_self: _super: { libseat = pkgs.seatd; });
 
             packages.gdext.source = inputs.gdext-hs + /packages/gdext;
             settings.gdext.extraBuildDepends = [ FIXED_GODOT ];
@@ -186,6 +193,7 @@
             packages.gdext-codegen.source = inputs.gdext-hs + /packages/gdext-codegen;
 
             # The C libraries and tools which hswlroots, its tests and simula need at build time
+            settings.hslibinput.custom = withCLibraries;
             settings.hswlroots.custom = withCLibraries;
             settings.hswlroots-tests.custom = withCLibraries;
             settings.simula.custom = withCLibraries;
@@ -201,7 +209,7 @@
               };
 
               mkShellArgs = {
-                nativeBuildInputs = nativeBuildInputs ++ smokeClients ++ e2eTools;
+                nativeBuildInputs = nativeBuildInputs ++ smokeClients ++ e2eTools ++ keyTools;
                 # wlroots brings wayland-protocols along, but not wlr-protocols
                 buildInputs = [ pkgs.wlr-protocols ];
               };

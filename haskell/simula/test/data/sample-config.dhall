@@ -16,6 +16,7 @@ let Action =
   | Scroll : Direction
   | MoveWindow
   | ScaleWindow : Scale
+  | Quit
   >
 
 let Configuration =

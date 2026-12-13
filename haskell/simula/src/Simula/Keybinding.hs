@@ -114,6 +114,8 @@ data Action
     MoveWindow
   | -- | Makes the window under the pointer larger or smaller by a tenth
     ScaleWindow Scale
+  | -- | Quits Simula, with the exit code 0, at once
+    Quit
   deriving (Eq, Show, Generic)
 
 instance FromDhall Action

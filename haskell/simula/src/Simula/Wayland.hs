@@ -39,6 +39,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Data.Word (Word32, Word8)
+import Foreign.C.Error (errnoToIOError)
 import Foreign.C.Types (CInt)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr (Ptr, castPtr, intPtrToPtr, nullPtr)
@@ -76,6 +77,7 @@ import Godot.Classes.N
     node3DSetScale,
     node3DSetVisible,
     nodeAddChild,
+    nodeGetTree,
     nodeGetViewport,
     nodeQueueFree,
     nodeSetName,
@@ -87,6 +89,7 @@ import Godot.Classes.S
   ( newShader,
     newShaderMaterial,
     newSphereMesh,
+    sceneTreeQuit,
     shaderMaterialSetShader,
     shaderMaterialSetShaderParameter,
     shaderSetCode,
@@ -104,11 +107,13 @@ import Godot.Enums.R (RenderingDeviceDriverResource (..), RenderingServerRenderi
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
+import Libinput (KeyEvent (KeyEvent), Libinput)
+import Libinput qualified
 import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, gridOffsets, scenario)
 import Simula.Debug qualified as D
 import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
 import Simula.Launch (clientEnvironment)
-import Simula.Wayland.Keymap (evdevKey)
+import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
 import Simula.Wayland.Perf
 import Simula.Wayland.Present
 import Simula.Wayland.Stack
@@ -317,6 +322,9 @@ data Server = Server
     defaultWindowSize :: Maybe (Int, Int),
     -- | How many times larger than its size a window is shown, from the start
     defaultWindowScaleOf :: Float,
+    -- | The keyboards of the seat, read with libinput. Only on the headless display server,
+    -- which hears of no key from the engine; Nothing elsewhere, or when no seat could be opened.
+    deviceKeys :: IORef (Maybe (Ptr Libinput)),
     state :: IORef State
   }
 
@@ -484,6 +492,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   nodeAddChild object ball False NodeInternalModeDisabled
   node3DSetVisible ball False
   held <- keepShortcutsAway
+  deviceKeysRef <- openDeviceKeys >>= newIORef
   when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
   benchRef <- if benching then Just <$> liftIO (newIORef (begin scenario)) else pure Nothing
   when benching $ say "[BENCH] bench in SIMULA_DEBUG: clients are started by themselves and measured, and the game is to be stopped when the log says done"
@@ -499,7 +508,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
   stateRef <- newIORef (State Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale deviceKeysRef stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -594,6 +603,7 @@ stopServer w = do
   drainGraveyard (presenter w)
   holdShortcuts w False
   keyboardDestroy (keyboard w)
+  readIORef (deviceKeys w) >>= mapM_ Libinput.close
   backendDestroy (backend w)
   displayDestroyClients (display w)
   displayDestroy (display w)
@@ -614,6 +624,7 @@ processFrame :: Double -> Server -> GodotM ()
 processFrame delta w = do
   modifyState w (\s -> s {clock = clock s + round (delta * 1000)})
   _ <- eventLoopDispatch (loop w) 0
+  pollDeviceKeys w
   ws <- windows <$> readState w
   forM_ ws $ \window -> do
     mapped <- surfaceMapped (windowSurface window)
@@ -1419,24 +1430,84 @@ serverInput event w = do
       code <- inputEventKeyGetPhysicalKeycode key
       pressed <- inputEventIsPressed key
       echo <- inputEventIsEcho key
-      current <- readState w
       when (debugKeys w) $ do
         keycode <- inputEventKeyGetKeycode key
         label <- inputEventKeyGetKeyLabel key
         unicode <- inputEventKeyGetUnicode key
         say ("[DEBUG] key physical=" ++ show code ++ " keycode=" ++ show keycode ++ " label=" ++ show label ++ " unicode=" ++ show unicode ++ " pressed=" ++ show pressed ++ " echo=" ++ show echo ++ " evdev=" ++ show (evdevKey code))
-      let (route, keyState') = routeKey (bindings w) (captured current) code pressed echo (keyState current)
-      modifyState w (\s -> s {keyState = keyState'})
-      case route of
-        RunCommand command -> runCommand command w >> pure True
-        Released command -> releaseCommand command w >> pure True
-        Swallow -> pure True
-        Ignore -> pure True
-        ToClient -> keyPressed w time code pressed >> pure True
+      routeKeyPress w time code pressed echo
+      pure True
     _ -> pure False
   -- What the clients are to hear of this goes out now, not with the next frame
   displayFlushClients (display w)
   pure consumed
+
+-- | Sends a key where the bindings say: a command of the compositor, or the window with the
+-- keyboard focus.
+routeKeyPress :: Server -> Word32 -> Key -> Bool -> Bool -> GodotM ()
+routeKeyPress w time code pressed echo = do
+  current <- readState w
+  let (route, keyState') = routeKey (bindings w) (captured current) code pressed echo (keyState current)
+  modifyState w (\s -> s {keyState = keyState'})
+  case route of
+    RunCommand command -> runCommand command w
+    Released command -> releaseCommand command w
+    Swallow -> pure ()
+    Ignore -> pure ()
+    ToClient -> keyPressed w time code pressed
+
+-- Keys of the devices ---------------------------------------------------------------
+
+-- | Opens the seat for its keyboards, if the game runs on the headless display server, which
+-- hears of no key from the engine. Without a seat (a sandbox, or a session which another
+-- compositor holds) the game goes on without keys, and the log says why.
+openDeviceKeys :: GodotM (Maybe (Ptr Libinput))
+openDeviceKeys = do
+  server <- displayServerSingleton
+  name <- displayServerGetName server
+  if name /= "headless"
+    then pure Nothing
+    else do
+      opened <- Libinput.open Nothing
+      case opened of
+        Left errno -> do
+          say ("[WAYLAND] Could not open a seat to read the keyboards, so the game hears of no key: " ++ show (errnoToIOError "seat" errno Nothing Nothing))
+          pure Nothing
+        Right input -> do
+          say "[WAYLAND] The keyboards of the seat are read with libinput"
+          pure (Just input)
+
+-- | Hands the keys which the devices gave since the last frame to the compositor. A seat which
+-- fails is closed, and the game goes on without keys.
+pollDeviceKeys :: Server -> GodotM ()
+pollDeviceKeys w = do
+  opened <- readIORef (deviceKeys w)
+  forM_ opened $ \input -> do
+    dispatched <- Libinput.dispatch input
+    case dispatched of
+      Left errno -> do
+        say ("[WAYLAND] Reading the keyboards failed, so the game hears of no key any more: " ++ show (errnoToIOError "libinput" errno Nothing Nothing))
+        Libinput.close input
+        writeIORef (deviceKeys w) Nothing
+      Right () -> drainDeviceKeys w input
+
+drainDeviceKeys :: Server -> Ptr Libinput -> GodotM ()
+drainDeviceKeys w input = do
+  event <- Libinput.nextKey input
+  forM_ event $ \key -> do
+    deviceKey w key
+    drainDeviceKeys w input
+
+-- | A key of a device. Libinput does not repeat keys, as the clients do it themselves. A key
+-- which Godot has no name for goes to the client without the bindings.
+deviceKey :: Server -> KeyEvent -> GodotM ()
+deviceKey w (KeyEvent code pressed _) = do
+  time <- clock <$> readState w
+  when (debugKeys w) $
+    say ("[DEBUG] device key code=" ++ show code ++ " pressed=" ++ show pressed ++ " key=" ++ show (keyOfEvdev code))
+  case keyOfEvdev code of
+    Nothing -> keyboardKey (keyboard w) time code pressed
+    Just key -> routeKeyPress w time key pressed False
 
 -- | Does what a key of the compositor itself says. No client hears of these keys.
 runCommand :: Command -> Server -> GodotM ()
@@ -1448,7 +1519,16 @@ runCommand command w = case command of
   Do (Scroll direction) -> scrollPointer w direction
   Do MoveWindow -> moveWindow w
   Do (ScaleWindow scale) -> zoomHovered w (case scale of Larger -> 1; Smaller -> -1)
+  Do Quit -> quitGame w
   ToggleCapture -> toggleCapture w
+
+-- | Quits the game, with the exit code 0. The scene is freed as it is when the window of the
+-- game is closed, which stops the compositor (see 'stopServer').
+quitGame :: Server -> GodotM ()
+quitGame w = do
+  say "[WAYLAND] Quit is pressed; the game quits"
+  tree <- nodeGetTree (parent w)
+  forM_ tree $ \found -> sceneTreeQuit found 0
 
 -- | What a key of the compositor does when it is released, after it has run. A key
 -- which holds lets go with it, unless one press holds and the next lets go.
