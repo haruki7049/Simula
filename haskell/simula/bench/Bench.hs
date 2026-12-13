@@ -82,7 +82,7 @@ run debug root scale = do
       forGame = intercalate "," ("bench" : [maybe name (\v -> name ++ "=" ++ v) given | (name, given) <- entries debug, not ("bench" `isPrefixOf` name)])
   environment <- getEnvironment
   let arguments =
-        ["--path", project, "--display-driver", "wayland"]
+        ["--path", project]
           ++ concat [["--xr-mode", "off"] | xr == Just "off"]
           ++ ["--disable-vsync" | vsync == Just "off"]
   (reading, writing) <- createPipe

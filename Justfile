@@ -11,7 +11,7 @@ install-plugin:
 
 # Build and run the game.
 run: build
-    godot --path ./godot --display-driver wayland
+    godot --path ./godot
 
 # Build and open the Godot editor.
 editor: build
