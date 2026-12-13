@@ -1,4 +1,5 @@
 | `just test-keys` | The keys of a keyboard on the headless display server: a keyboard is made with `uinput`, and presses Super, Shift and Escape, which quits the game; the game has to quit with the exit code 0. It is skipped, with the reason, when `/dev/uinput` cannot be written, Python with `evdev` is missing, or no seat can be opened (a session which a compositor holds, a sandbox) | A tty with no compositor running, write access to `/dev/uinput`, and the patched Godot; not run by CI |
+
 ## SimulaVR/Simula fork by @haruki7049
 
 This is a fork repository from [SimulaVR/Simula](https://github.com/SimulaVR/Simula). Check it out for the latest
