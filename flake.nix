@@ -56,7 +56,7 @@
           exportPath = "bin/simula";
 
           nativeBuildInputs = [
-            GODOT # Godot game engine
+            FIXED_GODOT # Godot game engine
             pkgs.nil # Nix LSP
             pkgs.just # Just task runner
             pkgs.pkg-config
