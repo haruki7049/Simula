@@ -99,7 +99,9 @@ test-keys: build
     from evdev import UInput, ecodes as e
 
     keys = [e.KEY_LEFTMETA, e.KEY_LEFTSHIFT, e.KEY_ESC]
-    with UInput({e.EV_KEY: keys}, name="simula-test-keys") as keyboard:
+    # udev takes a device for a keyboard (ID_INPUT_KEYBOARD), which libinput needs, only if it
+    # has the keys of a real one, not just the three which are pressed
+    with UInput({e.EV_KEY: list(range(1, 249))}, name="simula-test-keys") as keyboard:
         time.sleep(2)  # libinput hears of the new device through udev
         for key in keys:
             keyboard.write(e.EV_KEY, key, 1)
