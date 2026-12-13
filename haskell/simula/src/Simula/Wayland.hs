@@ -1503,6 +1503,8 @@ drainDeviceKeys w input = do
 deviceKey :: Server -> KeyEvent -> GodotM ()
 deviceKey w (KeyEvent code pressed _) = do
   time <- clock <$> readState w
+  when (debugKeys w) $
+    say ("[DEBUG] device key code=" ++ show code ++ " pressed=" ++ show pressed ++ " key=" ++ show (keyOfEvdev code))
   case keyOfEvdev code of
     Nothing -> keyboardKey (keyboard w) time code pressed
     Just key -> routeKeyPress w time key pressed False

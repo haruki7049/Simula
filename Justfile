@@ -74,7 +74,7 @@ test-keys: build
       echo "test-keys: FAILED: $*"
       echo "--- the whole log of the game is in $kept ---"
       echo "--- what the log says of the keyboard which the test made, and of the seat ---"
-      grep -n -F -e simula-test-keys -e "[libseat]" -e "Quit is pressed" "$kept" | tail -n 30
+      grep -n -F -e simula-test-keys -e "device key" -e "[libseat]" -e "Quit is pressed" "$kept" | tail -n 30
       echo "--- end of the log of the game ---"
       tail -n 15 "$kept"
       exit 1
@@ -90,7 +90,7 @@ test-keys: build
     set -m
     trap '[ -z "$game" ] || kill -9 -- "-$game" 2>/dev/null; rm -f "$log"' EXIT
     # HSLIBINPUT_DEBUG: the log of libseat and libinput tells what became of the keyboard
-    HSLIBINPUT_DEBUG=1 "$godot" --display-driver headless --rendering-driver vulkan --path ./godot --xr-mode off --quit-after 100000 >"$log" 2>&1 &
+    SIMULA_DEBUG=keys HSLIBINPUT_DEBUG=1 "$godot" --display-driver headless --rendering-driver vulkan --path ./godot --xr-mode off --quit-after 100000 >"$log" 2>&1 &
     game=$!
     # Waits up to the given number of seconds for the pattern to appear in the log
     wait_for() {
@@ -105,7 +105,8 @@ test-keys: build
     wait_for "Listening on" 30 || fail "the game does not listen"
     grep -qF "Could not open a seat" "$log" && skip "no seat can be opened: $(grep -F 'Could not open a seat' "$log")"
     wait_for "The keyboards of the seat are read with libinput" 5 || fail "the game does not read the keyboards of the seat"
-    python3 - <<'PY'
+    python3 - "$log" <<'PY'
+    import sys
     import time
     from evdev import UInput, ecodes as e
 
@@ -113,7 +114,14 @@ test-keys: build
     # udev takes a device for a keyboard (ID_INPUT_KEYBOARD), which libinput needs, only if it
     # has the keys of a real one, not just the three which are pressed
     with UInput({e.EV_KEY: list(range(1, 249))}, name="simula-test-keys") as keyboard:
-        time.sleep(2)  # libinput hears of the new device through udev
+        # libinput hears of the new device through udev, which takes a while: wait until the log
+        # of the game says that it has the keyboard
+        for _ in range(100):
+            with open(sys.argv[1], errors="replace") as log:
+                if "simula-test-keys: device is a keyboard" in log.read():
+                    break
+            time.sleep(0.1)
+        time.sleep(0.5)
         for key in keys:
             keyboard.write(e.EV_KEY, key, 1)
             keyboard.syn()
