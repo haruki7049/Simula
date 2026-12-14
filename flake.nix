@@ -243,8 +243,16 @@
                 nativeBuildInputs = [
                   FIXED_GODOT
                   pkgs.vulkan-tools
+                  # What builds the client of the tests of drag and drop (`e2e/dnd-client.c`)
+                  pkgs.gcc
+                  pkgs.pkg-config
+                  pkgs.wayland-scanner
                 ]
                 ++ e2eTools;
+                buildInputs = [
+                  pkgs.wayland
+                  pkgs.wayland-protocols
+                ];
                 # The Vulkan driver which runs on the CPU; the test looks for it with `vulkaninfo`
                 VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
               }
@@ -255,7 +263,8 @@
 
                 # The test takes the root of the repository for `../..` of its directory
                 root=$(mktemp -d)
-                mkdir -p $root/haskell/simula $root/godot
+                mkdir -p $root/haskell/simula/e2e $root/godot
+                cp ${./haskell/simula/e2e/dnd-client.c} $root/haskell/simula/e2e/dnd-client.c
                 cp -r ${./godot}/. $root/godot
                 chmod -R u+w $root/godot
                 mkdir -p $root/godot/bin/${platform} $root/godot/.godot
