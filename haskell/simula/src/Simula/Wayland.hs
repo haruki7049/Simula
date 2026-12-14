@@ -111,7 +111,7 @@ import Libinput (KeyEvent (KeyEvent), Libinput)
 import Libinput qualified
 import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, gridOffsets, scenario)
 import Simula.Debug qualified as D
-import Simula.Keybinding (Action (..), Binding, Button, Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
+import Simula.Keybinding (Action (..), Binding, Button (..), Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
 import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
 import Simula.Wayland.Perf
@@ -240,6 +240,8 @@ data State = State
     layerShellListener :: Maybe Listener,
     -- | Obeys the clients which copy
     selectionListener :: Maybe Listener,
+    -- | Starts the drags which clients ask for
+    dragListener :: Maybe Listener,
     -- | The windows, the oldest first
     windows :: [Window],
     nextId :: WindowId,
@@ -278,7 +280,15 @@ data State = State
     -- (it has no Wayland surface to make a window of until it is associated with one)
     xwaylandHooks :: [(Ptr XwaylandSurface, [Listener])],
     -- | Hears of the windows of the X11 clients, and of the X server being ready
-    xwaylandListeners :: [Listener]
+    xwaylandListeners :: [Listener],
+    -- | What the debugging entry @button@ has yet to do: the milliseconds after 'scriptBase' at which
+    -- the left button is pressed (True) or let go of (False), the first first
+    scriptedButton :: [(Word32, Bool)],
+    -- | The milliseconds of the clock at which the pointer first entered a window, which the times of
+    -- 'scriptedButton' are counted from
+    scriptBase :: Maybe Word32,
+    -- | Whether a drag was going on when the pointer was last looked at
+    dragging :: Bool
   }
 
 -- | The compositor of one node.
@@ -530,7 +540,10 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  stateRef <- newIORef (State Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0 [] [])
+  let scripted = case D.debugButton options of
+        Just (pressed, released) -> [(fromIntegral pressed, True), (fromIntegral released, False)]
+        Nothing -> []
+  stateRef <- newIORef (State Nothing Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0 [] [] scripted Nothing False)
   let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale deviceKeysRef madeXwayland xDisplay stateRef
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
@@ -540,13 +553,16 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   -- obeys, and clients which have the keyboard focus are then told of it
   selectionSignal <- seatRequestSetSelection seatPtr
   selectionHeard <- listen selectionSignal (copied created)
+  -- A client which starts a drag asks for it with the button it holds down
+  dragSignal <- seatRequestStartDrag seatPtr
+  dragHeard <- listen dragSignal (dragRequested created)
   xwaylandHeard <- case madeXwayland of
     Nothing -> pure []
     Just found -> do
       surfaces <- xwaylandNewSurface found >>= \announced -> listen announced (newXwaylandSurface created)
       ready <- on (xwaylandReady found) (say "[XWAYLAND] The X server is running")
       pure [surfaces, ready]
-  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener, selectionListener = Just selectionHeard, xwaylandListeners = xwaylandHeard})
+  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener, selectionListener = Just selectionHeard, dragListener = Just dragHeard, xwaylandListeners = xwaylandHeard})
   setMouseMode capture
   when capture $ holdShortcuts created True
   say $ case socket of
@@ -624,6 +640,7 @@ stopServer w = do
   mapM_ unlisten (shellListener s)
   mapM_ unlisten (layerShellListener s)
   mapM_ unlisten (selectionListener s)
+  mapM_ unlisten (dragListener s)
   mapM_ unlisten (xwaylandListeners s)
   forM_ (xwaylandHooks s) (mapM_ unlisten . snd)
   forM_ (windows s) $ \window -> do
@@ -672,12 +689,48 @@ processFrame delta w = do
   settleZoom w
   -- The pointer is the head, which moves without any event of the engine
   updatePointer w
+  runScriptedButton w
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
   advanceFrame (presenter w)
   displayFlushClients (display w)
   -- After the flush, which is what tells a client to write the text of its copy
   carryClipboard w
+
+-- | Presses and lets go of the left button as the entry @button@ of @SIMULA_DEBUG@ says.
+runScriptedButton :: Server -> GodotM ()
+runScriptedButton w = do
+  s <- readState w
+  -- The times are counted from the first time the pointer is over a window
+  when (isNothing (scriptBase s) && not (null (scriptedButton s)) && isJust (hovered s)) $
+    modifyState w (\x -> x {scriptBase = Just (clock s)})
+  now <- readState w
+  case (scriptBase now, scriptedButton now) of
+    (Just base, (due, pressed) : rest) | clock now >= base + due -> do
+      modifyState w (\x -> x {scriptedButton = rest})
+      say ("[DEBUG] The left button is " ++ (if pressed then "pressed" else "let go of"))
+      sendButton w ButtonLeft pressed
+      runScriptedButton w
+    _ -> pure ()
+
+-- Drag and drop ---------------------------------------------------------------------
+
+-- | A client starts a drag. It is the pointer which carries it, so what the pointer does
+-- (the windows it enters, the button it lets go of) goes on as it did; the seat tells the
+-- window under the pointer what is dragged, and an X11 window is told so through the X server.
+dragRequested :: Server -> Ptr DragRequest -> GodotM ()
+dragRequested w request = do
+  started <- dragObey (seat w) request
+  say (if started then "[DRAG] A drag started" else "[DRAG] A drag was refused: its request was not made with the press of a button of the pointer")
+  -- The seat took the focus from the pointer to give it to the drag, which is offered to a window
+  -- when the pointer enters it: the one it is over has to be told it has
+  when started $ do
+    current <- readState w
+    modifyState w (\x -> x {dragging = True})
+    forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
+      let (x, y) = pointerAt current
+      pointerNotifyEnter (seat w) (windowSurface window) x y
+      pointerNotifyFrame (seat w)
 
 -- The clipboard ---------------------------------------------------------------------
 
@@ -1682,11 +1735,21 @@ headRay w = do
 -- it. It is done in every frame, as the head moves without an event of the engine.
 updatePointer :: Server -> GodotM ()
 updatePointer w = do
+  endDrag w
   current <- readState w
   ray <- headRay w
   case grab current of
     Just held -> carryWindow w held ray
     Nothing -> pointerOver w (clock current) ray
+
+-- | When a drag ends the seat leaves the pointer without a window, so the window which it is over
+-- is told that the pointer is in it once more, as it is when the pointer enters it.
+endDrag :: Server -> GodotM ()
+endDrag w = do
+  was <- dragging <$> readState w
+  when was $ do
+    going <- seatDragging (seat w)
+    unless going $ modifyState w (\x -> x {dragging = False, hovered = Nothing})
 
 -- | The window which the pointer holds goes where the head points, turned to face the
 -- player, at the distance it was held at.

@@ -960,6 +960,26 @@ int hswlr_selection_offer_text(struct wlr_seat *seat, const char *text, size_t l
   return 0;
 }
 
+// Drag and drop ------------------------------------------------------------------------
+
+struct wl_signal *hswlr_seat_request_start_drag(struct wlr_seat *seat) {
+  return &seat->events.request_start_drag;
+}
+// Starts the drag which a client asked for, if the request is from the client which holds
+// the button it was pressed with (the serial is the one of that press); else the drag is
+// refused, and its source is told that it was cancelled. Returns 1 if it started.
+int hswlr_drag_obey(struct wlr_seat *seat, struct wlr_seat_request_start_drag_event *event) {
+  if (wlr_seat_validate_pointer_grab_serial(seat, event->origin, event->serial)) {
+    wlr_seat_start_pointer_drag(seat, event->drag, event->serial);
+    return 1;
+  }
+  if (event->drag->source != NULL) wlr_data_source_destroy(event->drag->source);
+  return 0;
+}
+
+// Whether a drag is going on.
+int hswlr_seat_dragging(struct wlr_seat *seat) { return seat->drag != NULL; }
+
 // Whether the commit being handled is the first one of the popup, which the
 // compositor has to answer with a configure event.
 int hswlr_xdg_popup_initial_commit(struct wlr_xdg_popup *popup) {
