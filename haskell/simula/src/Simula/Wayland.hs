@@ -1009,9 +1009,9 @@ newXwaylandSurface w xsurface = do
 answerConfigure :: ConfigureRequest -> GodotM ()
 answerConfigure request = do
   let xsurface = requestSurface request
-  override <- xwaylandSurfaceOverrideRedirect xsurface
+  popup <- xwaylandSurfaceIsPopup xsurface
   (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
-  xwaylandSurfaceConfigure xsurface (if override then requestPosition request else (x, y)) (requestSize request)
+  xwaylandSurfaceConfigure xsurface (if popup then requestPosition request else (x, y)) (requestSize request)
 
 -- | The window of the room which shows the X11 window, if it has one.
 windowOfXwayland :: [Window] -> Ptr XwaylandSurface -> Maybe Window
@@ -1033,7 +1033,8 @@ associateXwayland w xsurface = do
     title <- xwaylandSurfaceTitle xsurface
     name <- xwaylandSurfaceClass xsurface
     override <- xwaylandSurfaceOverrideRedirect xsurface
-    say ("[XWAYLAND] Window " ++ show identifier ++ " is an X11 window " ++ show (fromMaybe "" name) ++ " " ++ show (fromMaybe "" title) ++ (if override then ", which the window manager leaves alone" else "") ++ maybe "" (\p -> ", on window " ++ show p) below)
+    popup <- xwaylandSurfaceIsPopup xsurface
+    say ("[XWAYLAND] Window " ++ show identifier ++ " is an X11 window " ++ show (fromMaybe "" name) ++ " " ++ show (fromMaybe "" title) ++ (if override then ", which the window manager leaves alone" else if popup then ", a popup by its type" else "") ++ maybe "" (\p -> ", on window " ++ show p) below)
     let window = newWindow identifier (KindXwayland xsurface) below surface common
     modifyState w (\x -> x {windows = windows x ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
     -- A window which the window manager manages starts at the size which the configuration names,
@@ -1056,8 +1057,8 @@ associateXwayland w xsurface = do
 -- which is put in front of the player.
 xwaylandParent :: Server -> Ptr XwaylandSurface -> GodotM (Maybe WindowId)
 xwaylandParent w xsurface = do
-  override <- xwaylandSurfaceOverrideRedirect xsurface
-  if not override
+  popup <- xwaylandSurfaceIsPopup xsurface
+  if not popup
     then pure Nothing
     else do
       s <- readState w
@@ -1981,7 +1982,7 @@ settleZoom w = do
 isManaged :: Window -> GodotM Bool
 isManaged window = case windowKind window of
   KindToplevel _ -> pure True
-  KindXwayland xsurface -> not <$> xwaylandSurfaceOverrideRedirect xsurface
+  KindXwayland xsurface -> not <$> xwaylandSurfaceIsPopup xsurface
   _ -> pure False
 
 -- | The size in units of the surface which the client of a window which 'isManaged' gives it

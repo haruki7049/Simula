@@ -1039,8 +1039,22 @@ struct wlr_surface *hswlr_xwayland_surface_surface(struct wlr_xwayland_surface *
 int hswlr_xwayland_surface_override_redirect(struct wlr_xwayland_surface *xsurface) {
   return xsurface->override_redirect;
 }
+// Whether the window is a popup of another window: one which the window manager leaves alone
+// (override_redirect), or one which it manages but whose type says it is a menu, a drop-down list
+// or a tooltip.
+int hswlr_xwayland_surface_is_popup(struct wlr_xwayland_surface *xsurface) {
+  if (xsurface->override_redirect) return 1;
+  static const enum wlr_xwayland_net_wm_window_type popups[] = {
+      WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU,       WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+      WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP,
+      WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO,
+  };
+  for (size_t i = 0; i < sizeof popups / sizeof *popups; i++)
+    if (wlr_xwayland_surface_has_window_type(xsurface, popups[i])) return 1;
+  return 0;
+}
 int hswlr_xwayland_surface_wants_focus(struct wlr_xwayland_surface *xsurface) {
-  if (xsurface->override_redirect)
+  if (hswlr_xwayland_surface_is_popup(xsurface))
     return wlr_xwayland_surface_override_redirect_wants_focus(xsurface);
   return 1;
 }

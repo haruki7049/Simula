@@ -22,6 +22,7 @@ module Wlroots.Xwayland
     xwaylandSurfaceSetOverrideRedirect,
     xwaylandSurfaceSurface,
     xwaylandSurfaceOverrideRedirect,
+    xwaylandSurfaceIsPopup,
     xwaylandSurfaceWantsFocus,
     xwaylandSurfaceGeometry,
     xwaylandSurfaceParent,
@@ -161,12 +162,20 @@ foreign import ccall unsafe "hswlr_xwayland_surface_override_redirect"
 xwaylandSurfaceOverrideRedirect :: (MonadIO m) => Ptr XwaylandSurface -> m Bool
 xwaylandSurfaceOverrideRedirect xsurface = liftIO $ (/= 0) <$> c_surfaceOverrideRedirect xsurface
 
+foreign import ccall unsafe "hswlr_xwayland_surface_is_popup"
+  c_surfaceIsPopup :: Ptr XwaylandSurface -> IO CInt
+
+-- | Whether the window is a popup of another window: one which the window manager leaves alone
+-- (see 'xwaylandSurfaceOverrideRedirect'), or one which it manages but whose type (@_NET_WM_WINDOW_TYPE@)
+-- is a menu, a drop-down or pop-up menu, a combo box or a tooltip. A dialog is not.
+xwaylandSurfaceIsPopup :: (MonadIO m) => Ptr XwaylandSurface -> m Bool
+xwaylandSurfaceIsPopup xsurface = liftIO $ (/= 0) <$> c_surfaceIsPopup xsurface
+
 foreign import ccall unsafe "hswlr_xwayland_surface_wants_focus"
   c_surfaceWantsFocus :: Ptr XwaylandSurface -> IO CInt
 
--- | Whether the window is to get the keyboard focus: a window which the window
--- manager manages does, and one which it leaves alone does if its type says it
--- wants it.
+-- | Whether the window is to get the keyboard focus: a window which is not a popup does, and a
+-- popup does if its type says it wants it.
 xwaylandSurfaceWantsFocus :: (MonadIO m) => Ptr XwaylandSurface -> m Bool
 xwaylandSurfaceWantsFocus xsurface = liftIO $ (/= 0) <$> c_surfaceWantsFocus xsurface
 
