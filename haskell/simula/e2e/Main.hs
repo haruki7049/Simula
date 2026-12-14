@@ -102,12 +102,16 @@ main = hspec $ do
   describe "the windows of X11 clients" $ do
     -- The X server of Simula (Xwayland) and a client of it are needed besides what the rest needs
     lacking <- runIO (maybe (missingX11 missing) (pure . Just) missing)
+    -- A client of our own, which opens a managed window of the type it is told
+    typeClient <- runIO buildX11TypeClient
     case lacking of
       Just reason -> do
         it "shows the window of an X11 client" $ pendingWith reason
         it "serves no X11 client when _xwayland is off" $ pendingWith reason
         it "starts the window of an X11 client at the size of the configuration" $ pendingWith reason
         it "leaves the size of the window of an X11 client to it without the configuration" $ pendingWith reason
+        it "puts a managed window whose type is a popup on its window" $ pendingWith reason
+        it "leaves a dialog in front of the player, as a window" $ pendingWith reason
         it "pastes in an X11 client the text which a Wayland client copied" $ pendingWith reason
         it "pastes in a Wayland client the text which an X11 client copied" $ pendingWith reason
       Nothing -> do
@@ -156,6 +160,32 @@ main = hspec $ do
               eventuallyX11Windows simula display "xmessage"
               tree <- x11Windows simula display
               tree `shouldNotSatisfy` ("800x600" `isInfixOf`)
+        case typeClient of
+          Left reason -> do
+            it "puts a managed window whose type is a popup on its window" $ pendingWith reason
+            it "leaves a dialog in front of the player, as a window" $ pendingWith reason
+          Right client -> do
+            aroundAll withSimula $
+              it "puts a managed window whose type is a popup on its window" $ \simula -> do
+                display <- x11Display simula
+                withX11Client simula display $ do
+                  eventuallyLogged simula "is an X11 window \"Xmessage\""
+                  withX11Program simula display client ["popup"] $
+                    eventuallyLoggedWhere simula "a popup by its type, on the window of the first client" $ \contents ->
+                      any (\line -> "\"typeclient\"" `isInfixOf` line && ", a popup by its type" `isInfixOf` line && ", on window " `isInfixOf` line) (lines contents)
+            aroundAll withSimula $
+              it "leaves a dialog in front of the player, as a window" $ \simula -> do
+                display <- x11Display simula
+                withX11Client simula display $ do
+                  eventuallyLogged simula "is an X11 window \"Xmessage\""
+                  withX11Program simula display client ["dialog"] $ do
+                    eventuallyLogged simula "is an X11 window \"typeclient\""
+                    contents <- logOf simula
+                    let lines' = [line | line <- lines contents, "\"typeclient\"" `isInfixOf` line, "is an X11 window" `isInfixOf` line]
+                    lines' `shouldNotSatisfy` null
+                    forM_ lines' $ \line -> do
+                      line `shouldNotSatisfy` (", a popup by its type" `isInfixOf`)
+                      line `shouldNotSatisfy` (", on window " `isInfixOf`)
         aroundAll (withSimulaConfigured (Just xwaylandOffConfiguration)) $
           it "serves no X11 client when _xwayland is off" $ \simula -> do
             eventuallyLogged simula "[XWAYLAND] _xwayland is off in the configuration"
@@ -192,11 +222,15 @@ x11Display simula = do
 -- | Runs the action while an X11 client is connected to the X server of Simula, and stops
 -- the client after it. @xmessage@ shows a window with a text, and stays.
 withX11Client :: Simula -> String -> IO a -> IO a
-withX11Client simula display action = do
+withX11Client simula display = withX11Program simula display "xmessage" ["hello from X11"]
+
+-- | The same with any program, which is stopped after the action.
+withX11Program :: Simula -> String -> FilePath -> [String] -> IO a -> IO a
+withX11Program simula display program arguments action = do
   environment <- clientEnvironment simula
   nowhere <- openFile "/dev/null" ReadWriteMode
   bracket
-    (createProcess (proc "xmessage" ["hello from X11"]) {env = Just (("DISPLAY", display) : filter ((/= "DISPLAY") . fst) environment), std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
+    (createProcess (proc program arguments) {env = Just (("DISPLAY", display) : filter ((/= "DISPLAY") . fst) environment), std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
     (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle))
     (const action)
 
@@ -428,6 +462,27 @@ buildDndClient' = do
             if header == ExitSuccess && glue == ExitSuccess && compiled == ExitSuccess
               then Right client
               else Left ("the client of the tests of drag and drop did not build: " ++ err)
+
+-- | Builds the client of the tests of the types of X11 windows (@x11-type-client.c@), which needs a C
+-- compiler and xcb; or says what it lacks.
+buildX11TypeClient :: IO (Either String FilePath)
+buildX11TypeClient = do
+  built <- try $ do
+    root <- repositoryRoot
+    tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["gcc", "pkg-config"]
+    case [tool | (tool, Nothing) <- tools] of
+      absent@(_ : _) -> pure (Left ("not found: " ++ unwords absent ++ " (enter the development shell)"))
+      [] -> do
+        temporary <- getTemporaryDirectory
+        let directory = temporary </> "simula-e2e-x11-type-client"
+            client = directory </> "x11-type-client"
+        createDirectoryIfMissing True directory
+        (_, flags, _) <- readProcessWithExitCode "pkg-config" ["--cflags", "--libs", "xcb"] ""
+        (compiled, _, err) <- readProcessWithExitCode "gcc" ([root </> "haskell" </> "simula" </> "e2e" </> "x11-type-client.c", "-o", client] ++ words flags) ""
+        pure (if compiled == ExitSuccess then Right client else Left ("the client of the tests of X11 windows did not build: " ++ err))
+  pure $ case built of
+    Right result -> result
+    Left (failure :: SomeException) -> Left ("the client of the tests of X11 windows could not be built: " ++ show failure)
 
 -- | Runs the client of drag and drop while the action runs, and gives the action what it has said so
 -- far (the latest line first).

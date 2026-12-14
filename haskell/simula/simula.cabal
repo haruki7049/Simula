@@ -6,6 +6,7 @@ category:           Game
 build-type:         Simple
 extra-source-files:
   e2e/dnd-client.c
+  e2e/x11-type-client.c
   test/data/*.dhall
 
 common warnings

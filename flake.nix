@@ -254,6 +254,8 @@
                 buildInputs = [
                   pkgs.wayland
                   pkgs.wayland-protocols
+                  # For the client of the tests of the types of X11 windows (`e2e/x11-type-client.c`)
+                  pkgs.libxcb
                 ];
                 # The Vulkan driver which runs on the CPU; the test looks for it with `vulkaninfo`
                 VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
@@ -267,6 +269,7 @@
                 root=$(mktemp -d)
                 mkdir -p $root/haskell/simula/e2e $root/godot
                 cp ${./haskell/simula/e2e/dnd-client.c} $root/haskell/simula/e2e/dnd-client.c
+                cp ${./haskell/simula/e2e/x11-type-client.c} $root/haskell/simula/e2e/x11-type-client.c
                 cp -r ${./godot}/. $root/godot
                 chmod -R u+w $root/godot
                 mkdir -p $root/godot/bin/${platform} $root/godot/.godot
