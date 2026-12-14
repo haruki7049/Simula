@@ -1036,6 +1036,15 @@ associateXwayland w xsurface = do
     say ("[XWAYLAND] Window " ++ show identifier ++ " is an X11 window " ++ show (fromMaybe "" name) ++ " " ++ show (fromMaybe "" title) ++ (if override then ", which the window manager leaves alone" else "") ++ maybe "" (\p -> ", on window " ++ show p) below)
     let window = newWindow identifier (KindXwayland xsurface) below surface common
     modifyState w (\x -> x {windows = windows x ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
+    -- A window which the window manager manages starts at the size which the configuration names,
+    -- as the window of any client does: the X server is asked for it before the window is shown. It
+    -- is the size at which the zoom of the keys counts from, whatever the client then does with it.
+    managed <- isManaged window
+    forM_ (defaultWindowSize w) $ \(width, height) -> when managed $ do
+      (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
+      xwaylandSurfaceConfigure xsurface (x, y) (width, height)
+      modifyWindow w identifier (\now -> now {windowBase = Just (width, height)})
+      say ("[XWAYLAND] Window " ++ show identifier ++ " is asked to start at " ++ show width ++ " by " ++ show height)
     -- Xwayland maps the surface on the next commit after this, which a client with nothing more to
     -- draw does not make: what it has drawn is shown now. Mapping emits the signal which is heard.
     mapped <- surfaceMapped surface
