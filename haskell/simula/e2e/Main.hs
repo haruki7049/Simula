@@ -80,7 +80,7 @@ main = hspec $ do
     case (missing, built) of
       (Just reason, _) -> it "drops text which a Wayland client drags" $ pendingWith reason
       (_, Left reason) -> it "drops text which a Wayland client drags" $ pendingWith reason
-      (Nothing, Right client) ->
+      (Nothing, Right client) -> do
         aroundAll (withSimulaEnvironment [("SIMULA_DEBUG", "button=1+3")] Nothing) $
           it "drops text which a Wayland client drags" $ \simula ->
             withDndClient simula client [] $ \output -> do
@@ -90,6 +90,15 @@ main = hspec $ do
               eventuallyOutput output "ENTERED"
               eventuallyOutput output "DROPPED dragged from a Wayland client"
               eventuallyOutput output "FINISHED"
+        aroundAll (withSimulaEnvironment [("SIMULA_DEBUG", "button=2+6")] Nothing) $
+          it "shows the icon of a drag while it goes on, and takes it away after" $ \simula ->
+            withDndClient simula client ["icon"] $ \output -> do
+              eventuallyOutput output "STARTED"
+              -- The window of the client and the icon are two windows with pixels
+              eventuallyLoggedWhere simula "two windows with pixels (the client, and the icon of the drag)" $ \contents ->
+                length (filter (\line -> "[WAYLAND] Window " `isPrefixOf` line && " pixels in shared memory" `isInfixOf` line) (lines contents)) >= 2
+              eventuallyOutput output "DROPPED dragged from a Wayland client"
+              eventuallyLogged simula "[DRAG] The icon of the drag is gone"
   describe "the windows of X11 clients" $ do
     -- The X server of Simula (Xwayland) and a client of it are needed besides what the rest needs
     lacking <- runIO (maybe (missingX11 missing) (pure . Just) missing)
