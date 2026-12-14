@@ -27,7 +27,7 @@ where
 
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
-import Control.Monad (filterM, forM, forM_, join, unless, void, when)
+import Control.Monad (filterM, forM, forM_, join, unless, void, when, (>=>))
 import Data.ByteString qualified as B
 import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Either (isRight)
@@ -924,7 +924,7 @@ newXwaylandSurface :: Server -> Ptr XwaylandSurface -> GodotM ()
 newXwaylandSurface w xsurface = do
   associated <- on (xwaylandSurfaceAssociate xsurface) (associateXwayland w xsurface)
   dissociated <- on (xwaylandSurfaceDissociate xsurface) (dissociateXwayland w xsurface)
-  requested <- xwaylandSurfaceRequestConfigure xsurface >>= \signal -> listen signal (\event -> configureRequest event >>= answerConfigure)
+  requested <- xwaylandSurfaceRequestConfigure xsurface >>= \signal -> listen signal (configureRequest >=> answerConfigure)
   gone <- on (xwaylandSurfaceDestroy xsurface) (destroyXwayland w xsurface)
   modifyState w (\s -> s {xwaylandHooks = (xsurface, [associated, dissociated, requested, gone]) : xwaylandHooks s})
   -- The surface may be there already
@@ -981,7 +981,7 @@ xwaylandParent w xsurface = do
     else do
       s <- readState w
       transient <- xwaylandSurfaceParent xsurface
-      let xwindows = [x | x <- windows s, KindXwayland _ <- [windowKind x], isJust (windowShown x)]
+      let xwindows = [x | x <- windows s, isJust (windowShown x), KindXwayland _ <- [windowKind x]]
           byTransient = transient >>= windowOfXwayland xwindows
           byFocus = focused s >>= (`findWindow` xwindows)
       pure (windowId <$> (byTransient `orElse` byFocus `orElse` lastOf xwindows))
@@ -1004,7 +1004,7 @@ destroyXwayland w xsurface = do
   hooks <- takeFromState w (\s -> (s {xwaylandHooks = filter ((/= xsurface) . fst) (xwaylandHooks s)}, concatMap snd (filter ((== xsurface) . fst) (xwaylandHooks s))))
   mapM_ unlisten hooks
   where
-    takeFromState server f = atomicModifyIORef' (state server) f
+    takeFromState server = atomicModifyIORef' (state server)
 
 -- | Lets go of what was kept of a surface which is a window, or a popup, whose
 -- commits are heard of from the start.
