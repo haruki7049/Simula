@@ -120,7 +120,7 @@ the ones which are not.
    A captured mouse cannot leave the window of the game, so the window must have the focus of the PC. `SIMULA_DEBUG`
    is the one variable of the environment for debugging: a list of entries which are separated by commas, like `SIMULA_DEBUG=keys,head-yaw`. An entry is a name, or `name=value`; a value cannot hold a comma, so a list in a value is separated by plus signs (`bench-scales=1+2+4`). `keys`
    tells in the log of every key which the engine hands over, and of every key which libinput reads from a seat (on the
-   headless display server), to find out what a keyboard or an input method makes of the keys. `head-yaw`, `head-pitch` and `head-walk` move the camera of the window by itself (not while a headset runs), to
+   headless display server), to find out what a keyboard or an input method makes of the keys. `button=1.5+4` presses the left button 1.5 seconds after the pointer first enters a window and lets go of it 4 seconds after that, as if its key were held, to try a drag without a keyboard. `head-yaw`, `head-pitch` and `head-walk` move the camera of the window by itself (not while a headset runs), to
    watch what follows the head, and to point with it. `perf` tells in the log, once a second, what the compositor costs: the frames (the average
    and the worst time, and the rate), what the compositor does in a frame, showing a window, the copies of pixels through
    the CPU (the time and the megabytes), and the DMA-BUFs shown without a copy; every line says the scale of the output. `dmabuf=copy`
@@ -133,7 +133,7 @@ the ones which are not.
      directory of the programs which `Shell` runs, the layers which follow the head, the size of the view, what the
      keys which hold do, and the passthrough. The unions it uses (`Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and
      `Layer`) are defined by Simula, so the file does not write them.
-   - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `perf`, `head-yaw`, `head-pitch`,
+   - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `perf`, `button`, `head-yaw`, `head-pitch`,
      `head-walk`, `dmabuf=copy`, `upload=direct`, `memory=device`, `smoke` and `bench`).
 
 1. **Head pointer and keyboard operation** (in place of the VR input of the original: the controllers and hand tracking
@@ -214,8 +214,18 @@ the ones which are not.
      an X11 client only while a window of an X11 client has the keyboard focus (a window which is shown takes it, as does the one
      the pointer enters); a copy of a client which has none is refused, and is not offered again. `xclip` and `wl-copy` copy and paste
      in the end-to-end tests, in both directions, with text which is not ASCII; the copy with the PC was not tried.
+   - [x] Drag and drop. A client starts a drag when the button which it is
+     pressed with is held down (the action `Hold`; a `Click` lets go at once, so no drag comes of it), and the seat carries it: the window the pointer enters is offered what is
+     dragged, and letting the button go drops it there; the client of the drag is told if it was cancelled. The icon which
+     the client gives is shown where the pointer is, turned to face the head, and goes when the drag ends (its hotspot is not
+     used, so it is centered on the pointer). While it goes on, the keyboard goes to no client (the keys of the compositor still
+     work); letting go of the button where no window takes the drop cancels it. A drag of a Wayland client
+     onto a window of an X11 client is handed to the X server by wlroots (XDND); this was not tried by hand.
+     The end-to-end test drags a text from a client of its own to its own window and reads it there, with and without an icon;
+     the left button is pressed and let go of by the game itself (`button=1+3` of `SIMULA_DEBUG`, counted from the first time
+     the pointer is over a window).
    - [ ] Verify on a headset (Quest 3 + WiVRn): not done.
-   - Not in this phase: drag and drop, the size which
+   - Not in this phase: a drag which an X11 client starts (wlroots does not carry it to the others), the size which
      `_defaultWindowResolution` names (an X11 window keeps the size of its client), the popups of X11 windows which are not
      `override_redirect`, and `_outputScale` above 1 (how Xwayland draws then was not looked at).
      (Original: `SimulaServer.hs`, with `xwayland-satellite`)
@@ -266,7 +276,7 @@ In the order they are to be made.
 | Command | What it runs | Needs |
 | --- | --- | --- |
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
-| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), `xclip` and `wl-copy` copy and paste between an X11 client and a Wayland client, and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 tests, `Xwayland`, `xmessage` and `xclip`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
+| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), `xclip` and `wl-copy` copy and paste between an X11 client and a Wayland client, a client of its own (`e2e/dnd-client.c`, which the test builds with a C compiler and the scanner of Wayland) drags a text onto its own window, with and without an icon, and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 tests, `Xwayland`, `xmessage` and `xclip`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
 | `just test-keys` | The keys of a keyboard on the headless display server: a keyboard is made with `uinput`, and presses Super, Shift and Escape, which quits the game; the game has to quit with the exit code 0. It is skipped, with the reason, when `/dev/uinput` cannot be written, Python with `evdev` is missing, or no seat can be opened (a session which a compositor holds, a sandbox) | A tty with no compositor running, write access to `/dev/uinput`, and the patched Godot; not run by CI |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop (it opens a window of the game), or a tty with the Godot of the flake and `GODOT_ARGS="--rendering-driver vulkan"` |
