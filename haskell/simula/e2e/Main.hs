@@ -7,15 +7,16 @@
 -- reason, so that `cabal test` passes on a machine which has no GPU or no desktop tools.
 module Main (main) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (SomeException, bracket, finally, try)
-import Control.Monad (forM_, void)
+import Control.Monad (forM_, unless, void)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, tails)
 import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.IO (IOMode (..), hClose, hPutStr, hSetEncoding, openFile, utf8)
+import System.IO (IOMode (..), hClose, hGetLine, hIsEOF, hPutStr, hSetEncoding, openFile, utf8)
 import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
 import System.Posix.Temp (mkdtemp)
@@ -71,6 +72,24 @@ main = hspec $ do
             eventuallyLogged simula ": 640x480 pixels in shared memory"
             logOf simula >>= (`shouldNotSatisfy` ("starts at a scale" `isInfixOf`))
 
+  describe "drag and drop" $ do
+    -- A client of our own, which drags and drops on itself, is built here. The left button is
+    -- pressed and let go of by the game itself (the entry @button@ of SIMULA_DEBUG), as there is
+    -- no device to do it, once the pointer is over the window of the client.
+    built <- runIO buildDndClient
+    case (missing, built) of
+      (Just reason, _) -> it "drops text which a Wayland client drags" $ pendingWith reason
+      (_, Left reason) -> it "drops text which a Wayland client drags" $ pendingWith reason
+      (Nothing, Right client) ->
+        aroundAll (withSimulaEnvironment [("SIMULA_DEBUG", "button=1+3")] Nothing) $
+          it "drops text which a Wayland client drags" $ \simula ->
+            withDndClient simula client [] $ \output -> do
+              eventuallyOutput output "READY"
+              eventuallyOutput output "STARTED"
+              eventuallyLogged simula "[DRAG] A drag started"
+              eventuallyOutput output "ENTERED"
+              eventuallyOutput output "DROPPED dragged from a Wayland client"
+              eventuallyOutput output "FINISHED"
   describe "the windows of X11 clients" $ do
     -- The X server of Simula (Xwayland) and a client of it are needed besides what the rest needs
     lacking <- runIO (maybe (missingX11 missing) (pure . Just) missing)
@@ -323,6 +342,69 @@ seconds = 1000000
 
 -- What is needed ---------------------------------------------------------------------
 
+-- | Builds the client of the tests of drag and drop (@dnd-client.c@), which needs a C compiler, the
+-- scanner of Wayland and its protocols; or says what it lacks.
+buildDndClient :: IO (Either String FilePath)
+buildDndClient = do
+  root <- repositoryRoot
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["gcc", "pkg-config", "wayland-scanner"]
+  case [tool | (tool, Nothing) <- tools] of
+    absent@(_ : _) -> pure (Left ("not found: " ++ unwords absent ++ " (enter the development shell)"))
+    [] -> do
+      let directory = root </> "dist-newstyle" </> "dnd-client"
+          client = directory </> "dnd-client"
+      createDirectoryIfMissing True directory
+      (code, protocols, _) <- readProcessWithExitCode "pkg-config" ["--variable=pkgdatadir", "wayland-protocols"] ""
+      (_, flags, _) <- readProcessWithExitCode "pkg-config" ["--cflags", "--libs", "wayland-client"] ""
+      let xml = filter (/= '\n') protocols </> "stable" </> "xdg-shell" </> "xdg-shell.xml"
+      found <- doesFileExist xml
+      if code /= ExitSuccess || not found
+        then pure (Left "the protocols of Wayland (wayland-protocols) were not found")
+        else do
+          (header, _, _) <- readProcessWithExitCode "wayland-scanner" ["client-header", xml, directory </> "xdg-shell-client-protocol.h"] ""
+          (glue, _, _) <- readProcessWithExitCode "wayland-scanner" ["private-code", xml, directory </> "xdg-shell-protocol.c"] ""
+          (compiled, _, err) <-
+            readProcessWithExitCode "gcc" (["-I" ++ directory, root </> "haskell" </> "simula" </> "e2e" </> "dnd-client.c", directory </> "xdg-shell-protocol.c", "-o", client] ++ words flags) ""
+          pure $
+            if header == ExitSuccess && glue == ExitSuccess && compiled == ExitSuccess
+              then Right client
+              else Left ("the client of the tests of drag and drop did not build: " ++ err)
+
+-- | Runs the client of drag and drop while the action runs, and gives the action what it has said so
+-- far (the latest line first).
+withDndClient :: Simula -> FilePath -> [String] -> (IORef [String] -> IO a) -> IO a
+withDndClient simula client arguments action = do
+  environment <- clientEnvironment simula
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  said <- newIORef []
+  bracket
+    (createProcess (proc client arguments) {env = Just environment, std_in = UseHandle nowhere, std_out = CreatePipe, std_err = UseHandle nowhere})
+    (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle))
+    ( \(_, out, _, _) -> do
+        forM_ out $ \h -> void . forkIO $ do
+          let go = do
+                finished <- hIsEOF h
+                unless finished $ do
+                  line <- hGetLine h
+                  atomicModifyIORef' said (\old -> (line : old, ()))
+                  go
+          go
+        action said
+    )
+
+-- | Waits until the client of drag and drop has said the line.
+eventuallyOutput :: IORef [String] -> String -> Expectation
+eventuallyOutput said line = go (100 :: Int)
+  where
+    go n = do
+      lines' <- readIORef said
+      if line `elem` lines'
+        then pure ()
+        else
+          if n == 0
+            then expectationFailure ("the client did not say " ++ show line ++ "; it said " ++ show (reverse lines'))
+            else threadDelay (200 * 1000) >> go (n - 1)
+
 -- | The root of the repository: the tests run in the directory of the package.
 repositoryRoot :: IO FilePath
 repositoryRoot = (</> ".." </> "..") <$> getCurrentDirectory
@@ -368,7 +450,11 @@ withSimula = withSimulaConfigured Nothing
 -- | The same, with the text of a configuration file, if there is one: Simula makes its own
 -- without it.
 withSimulaConfigured :: Maybe String -> (Simula -> IO ()) -> IO ()
-withSimulaConfigured configuration tests = do
+withSimulaConfigured = withSimulaEnvironment []
+
+-- | The same, with variables of the environment for the game besides.
+withSimulaEnvironment :: [(String, String)] -> Maybe String -> (Simula -> IO ()) -> IO ()
+withSimulaEnvironment extra configuration tests = do
   root <- repositoryRoot
   inherited <- getEnvironment
   directory <- mkdtemp "/tmp/simula-e2e"
@@ -387,8 +473,9 @@ withSimulaConfigured configuration tests = do
           ("WLR_LIBINPUT_NO_DEVICES", "1"),
           ("DEBUG", "1")
         ]
+          ++ extra
           ++ softwareVulkanEnvironment
-          ++ clean
+          ++ filter ((`notElem` map fst extra) . fst) clean
       game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 100000 >" ++ show logFile ++ " 2>&1"
       stop handle = do
         group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)

@@ -4,7 +4,9 @@ version:            0.0.0.0
 license:            MIT
 category:           Game
 build-type:         Simple
-extra-source-files: test/data/*.dhall
+extra-source-files:
+  e2e/dnd-client.c
+  test/data/*.dhall
 
 common warnings
   ghc-options: -Wall
