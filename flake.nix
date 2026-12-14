@@ -84,6 +84,8 @@
             pkgs.xmessage
             # Copies and pastes as an X11 client
             pkgs.xclip
+            # Lists the windows of the X server and their sizes
+            pkgs.xwininfo
           ];
 
           # What `just test-keys` needs: Python with evdev, which makes a keyboard with uinput

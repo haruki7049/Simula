@@ -106,6 +106,8 @@ main = hspec $ do
       Just reason -> do
         it "shows the window of an X11 client" $ pendingWith reason
         it "serves no X11 client when _xwayland is off" $ pendingWith reason
+        it "starts the window of an X11 client at the size of the configuration" $ pendingWith reason
+        it "leaves the size of the window of an X11 client to it without the configuration" $ pendingWith reason
         it "pastes in an X11 client the text which a Wayland client copied" $ pendingWith reason
         it "pastes in a Wayland client the text which an X11 client copied" $ pendingWith reason
       Nothing -> do
@@ -137,6 +139,23 @@ main = hspec $ do
               eventuallyCarried (x11Copy simula display "日本語 ünï") (paste simula) "日本語 ünï"
               copy simula "ça va ✓"
               eventuallyPastes (x11Paste simula display) "ça va ✓"
+        aroundAll (withSimulaConfigured (Just resolutionConfiguration)) $
+          it "starts the window of an X11 client at the size of the configuration" $ \simula -> do
+            display <- x11Display simula
+            withX11Client simula display $ do
+              eventuallyLogged simula "is asked to start at 800 by 600"
+              -- The X server has the window at that size, not at the one its client chose
+              eventuallyX11Windows simula display "800x600"
+        aroundAll withSimula $
+          it "leaves the size of the window of an X11 client to it without the configuration" $ \simula -> do
+            display <- x11Display simula
+            withX11Client simula display $ do
+              eventuallyLogged simula "is an X11 window"
+              logOf simula >>= (`shouldNotSatisfy` ("is asked to start at" `isInfixOf`))
+              -- It stays at the size its client chose
+              eventuallyX11Windows simula display "xmessage"
+              tree <- x11Windows simula display
+              tree `shouldNotSatisfy` ("800x600" `isInfixOf`)
         aroundAll (withSimulaConfigured (Just xwaylandOffConfiguration)) $
           it "serves no X11 client when _xwayland is off" $ \simula -> do
             eventuallyLogged simula "[XWAYLAND] _xwayland is off in the configuration"
@@ -154,7 +173,7 @@ xwaylandOffConfiguration =
 -- | What the tests of the X11 clients lack besides what the others do, if the others have all.
 missingX11 :: Maybe String -> IO (Maybe String)
 missingX11 _ = do
-  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["Xwayland", "xmessage", "xclip"]
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["Xwayland", "xmessage", "xclip", "xwininfo"]
   pure $ case [tool | (tool, Nothing) <- tools] of
     [] -> Nothing
     absent -> Just ("not found: " ++ unwords absent ++ " (enter the development shell)")
@@ -279,6 +298,28 @@ eventuallyCarried copyNow pasteNow expected = go (5 :: Int)
         Left failure
           | rounds > 1 -> go (rounds - 1)
           | otherwise -> expectationFailure ("the copy did not arrive: " ++ show failure)
+
+-- | The windows which the X server of Simula has, with their sizes, as @xwininfo@ lists them.
+x11Windows :: Simula -> String -> IO String
+x11Windows simula display = do
+  environment <- x11Environment simula display
+  result <- timeout (10 * seconds) (readCreateProcessWithExitCode (proc "xwininfo" ["-root", "-tree"]) {env = Just environment} "")
+  pure $ case result of
+    Just (ExitSuccess, out, _) -> out
+    _ -> ""
+
+-- | Waits until the text is in the list of the windows of the X server.
+eventuallyX11Windows :: Simula -> String -> String -> Expectation
+eventuallyX11Windows simula display needle = go (50 :: Int)
+  where
+    go n = do
+      tree <- x11Windows simula display
+      if needle `isInfixOf` tree
+        then pure ()
+        else
+          if n == 0
+            then expectationFailure ("the windows of the X server are not as expected (" ++ show needle ++ " is missing):\n" ++ tree)
+            else threadDelay (200 * 1000) >> go (n - 1)
 
 -- | The environment of an X11 client of the X server of Simula.
 x11Environment :: Simula -> String -> IO [(String, String)]
