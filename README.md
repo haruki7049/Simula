@@ -208,8 +208,14 @@ the ones which are not.
    - [x] End-to-end tests (`just test`): `xmessage` shows a window on the X server of the game under `cage`, and nothing is served
      with `_xwayland = False`. By hand with `xev` under `cage`: the window gets `FocusIn`, `EnterNotify` and `MotionNotify` from the
      pointer, and `dmenu` is put on the window of `xmessage`. Key presses to an X11 window were not tried by hand.
+   - [x] The clipboard between X11 clients and the others: the X server is given the seat, so what a Wayland client copies is
+     pasted by an X11 client, and what an X11 client copies is pasted by a Wayland client and is carried to the PC like any copy
+     (text only, as for the others, and the clipboard only, not the primary selection). The window manager of wlroots takes a copy of
+     an X11 client only while a window of an X11 client has the keyboard focus (a window which is shown takes it, as does the one
+     the pointer enters); a copy of a client which has none is refused, and is not offered again. `xclip` and `wl-copy` copy and paste
+     in the end-to-end tests, in both directions, with text which is not ASCII; the copy with the PC was not tried.
    - [ ] Verify on a headset (Quest 3 + WiVRn): not done.
-   - Not in this phase: the clipboard between X11 clients and the others (Wayland clients, the PC), drag and drop, the size which
+   - Not in this phase: drag and drop, the size which
      `_defaultWindowResolution` names (an X11 window keeps the size of its client), the popups of X11 windows which are not
      `override_redirect`, and `_outputScale` above 1 (how Xwayland draws then was not looked at).
      (Original: `SimulaServer.hs`, with `xwayland-satellite`)
@@ -260,7 +266,7 @@ In the order they are to be made.
 | Command | What it runs | Needs |
 | --- | --- | --- |
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
-| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 test, `Xwayland` and `xmessage`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
+| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), `xclip` and `wl-copy` copy and paste between an X11 client and a Wayland client, and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 tests, `Xwayland`, `xmessage` and `xclip`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
 | `just test-keys` | The keys of a keyboard on the headless display server: a keyboard is made with `uinput`, and presses Super, Shift and Escape, which quits the game; the game has to quit with the exit code 0. It is skipped, with the reason, when `/dev/uinput` cannot be written, Python with `evdev` is missing, or no seat can be opened (a session which a compositor holds, a sandbox) | A tty with no compositor running, write access to `/dev/uinput`, and the patched Godot; not run by CI |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop (it opens a window of the game), or a tty with the Godot of the flake and `GODOT_ARGS="--rendering-driver vulkan"` |
@@ -268,7 +274,7 @@ In the order they are to be made.
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
-`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, the plugin of the package and the imported project. `just smoke`,
+`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, the plugin of the package and the imported project. `just smoke`,
 `just smoke-gpu`, `just bench` and `just test-keys` are not run by CI; `just smoke-gpu` and `just bench` need a GPU, and `just test-keys` a tty. None of them runs a headset: what the headset shows, and
 the pointer and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
