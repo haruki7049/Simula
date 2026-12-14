@@ -45,6 +45,7 @@ module Wlroots.Seat
     DragRequest,
     seatRequestStartDrag,
     dragObey,
+    dragRequestIcon,
     seatDragging,
   )
 where
@@ -330,3 +331,13 @@ foreign import ccall unsafe "hswlr_seat_dragging"
 -- | Whether a drag is going on, which the pointer carries.
 seatDragging :: (MonadIO m) => Ptr Seat -> m Bool
 seatDragging seat = liftIO ((/= 0) <$> c_seatDragging seat)
+
+foreign import ccall unsafe "hswlr_drag_request_icon"
+  c_dragRequestIcon :: Ptr DragRequest -> IO (Ptr Surface)
+
+-- | The surface of the icon which the client of the drag gave it to be drawn at the pointer, if it
+-- gave one.
+dragRequestIcon :: (MonadIO m) => Ptr DragRequest -> m (Maybe (Ptr Surface))
+dragRequestIcon request = liftIO $ do
+  surface <- c_dragRequestIcon request
+  pure (if surface == nullPtr then Nothing else Just surface)

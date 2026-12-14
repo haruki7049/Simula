@@ -172,6 +172,9 @@ data Kind
   | KindPopup (Ptr Popup)
   | KindLayer (Ptr LayerSurface)
   | KindSubsurface (Ptr Subsurface)
+  | -- | The small picture which the client of a drag gives, to be shown at the pointer while the drag
+    -- goes on. It is not a window of a client: it takes no pointer and no keyboard.
+    KindDragIcon
   | -- | A window of an X11 client, which Xwayland shows as a Wayland surface. A window which the
     -- window manager leaves alone (a menu, a tooltip) sits on the window of its client, like a popup.
     KindXwayland (Ptr XwaylandSurface)
@@ -689,6 +692,7 @@ processFrame delta w = do
   settleZoom w
   -- The pointer is the head, which moves without any event of the engine
   updatePointer w
+  placeDragIcons w
   runScriptedButton w
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
@@ -727,6 +731,7 @@ dragRequested w request = do
   when started $ do
     current <- readState w
     modifyState w (\x -> x {dragging = True})
+    dragRequestIcon request >>= mapM_ (newDragIcon w)
     forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
       let (x, y) = pointerAt current
       pointerNotifyEnter (seat w) (windowSurface window) x y
@@ -970,6 +975,20 @@ newSubsurface w parentId subsurface = do
   let window = newWindow identifier (KindSubsurface subsurface) (Just parentId) surface (gone : common)
   modifyState w (\s -> s {windows = windows s ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
 
+-- | The client of a drag has given a picture to show at the pointer while it goes on.
+newDragIcon :: Server -> Ptr Surface -> GodotM ()
+newDragIcon w surface = do
+  identifier <- freshId w
+  common <- watchSurface w identifier surface
+  -- It has committed already, before it was heard of: that buffer is the first one to show
+  earlier <- surfaceTakeKept surface
+  scale <- surfaceScale surface
+  units <- surfaceUnitsOf surface
+  let window = newWindow identifier KindDragIcon Nothing surface common
+  modifyState w (\s -> s {windows = windows s ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
+  mapped <- surfaceMapped surface
+  when mapped $ onMap w identifier
+
 -- | An X11 client has made a window. It has no Wayland surface yet: it gets one when Xwayland
 -- has told the compositor which surface it is (the association), and is a window of the room
 -- from then on. It loses it when the surface goes (the dissociation).
@@ -1071,6 +1090,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
     KindPopup popup -> popupInitialCommit popup
     KindLayer layer -> layerSurfaceInitialCommit layer
     KindSubsurface _ -> pure False
+    KindDragIcon -> pure False
     KindXwayland _ -> pure False
   -- The first commit has to be answered with a configure event, or the client does
   -- not get to draw. For a window, 0 by 0 lets the client choose its size, unless the
@@ -1081,6 +1101,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
       KindPopup popup -> popupScheduleConfigure popup
       KindLayer layer -> configureLayer w layer
       KindSubsurface _ -> pure ()
+      KindDragIcon -> pure ()
       KindXwayland _ -> pure ()
     else do
       -- A layer surface which asks for another size is told what it gets
@@ -1128,6 +1149,9 @@ onMap w identifier = withWindow w identifier $ \window -> do
         -- Hidden until it is known how large it is and where it goes
         node3DSetVisible node False
         nodeAddChild (shownNode under) node False NodeInternalModeDisabled
+      Nothing | isDragIcon window -> do
+        nodeAddChild (parent w) node False NodeInternalModeDisabled
+        placeDragIcon w node
       Nothing -> do
         follows <- followsHead w window
         if follows
@@ -1165,6 +1189,21 @@ onMap w identifier = withWindow w identifier $ \window -> do
     forM_ [x | x <- sitting, windowParent x == Just identifier, isNothing (windowShown x)] $ \child -> do
       mapped <- surfaceMapped (windowSurface child)
       when mapped $ onMap w (windowId child)
+
+-- | The icon of a drag is shown where the pointer is, turned to face the head.
+placeDragIcon :: Server -> Node3D -> GodotM ()
+placeDragIcon w node = do
+  Transform3D _ point <- node3DGetGlobalTransform (marker w)
+  (_, yaw, pitch) <- headTarget w
+  node3DSetGlobalPosition node point
+  node3DSetRotation node (Vector3 pitch yaw 0)
+
+-- | Keeps the icons of a drag at the pointer, which moves with the head.
+placeDragIcons :: Server -> GodotM ()
+placeDragIcons w = do
+  ws <- windows <$> readState w
+  forM_ [shown | window <- ws, isDragIcon window, Just shown <- [windowShown window]] $ \shown ->
+    placeDragIcon w (shownNode shown)
 
 -- | Puts a node in front of the player, to the side of the windows which are open
 -- already.
@@ -1249,6 +1288,7 @@ offsetOnParent :: Maybe Window -> Window -> GodotM (Maybe (Double, Double))
 offsetOnParent below window = case windowKind window of
   KindToplevel _ -> pure Nothing
   KindLayer _ -> pure Nothing
+  KindDragIcon -> pure Nothing
   -- Both are placed in the coordinates of the X screen: the window is where it is from the other
   KindXwayland xsurface -> case fmap windowKind below of
     Just (KindXwayland under) -> do
@@ -1580,7 +1620,8 @@ setOpaque w identifier shown wanted = do
 windowAt :: Server -> (Vector3, Vector3) -> GodotM (Maybe (Window, Float, Double, Double))
 windowAt w (origin, direction) = do
   ws <- windows <$> readState w
-  hits <- forM ws $ \window -> case (windowShown window, windowView window) of
+  -- The icon of a drag is where the pointer is, and is not pointed at
+  hits <- forM [x | x <- ws, not (isDragIcon x)] $ \window -> case (windowShown window, windowView window) of
     (Just shown, Just view) -> do
       Transform3D (Basis rowX rowY rowZ) place <- node3DGetGlobalTransform (shownNode shown)
       -- A window which is scaled is as many times larger as the scale says, and the
@@ -1589,6 +1630,11 @@ windowAt w (origin, direction) = do
       pure [(window, distance, x, y) | Just (distance, x, y) <- [rayHit (unscaled frame) (viewLogical view) (pixelsPerMeter / scaleOfFrame frame) origin direction]]
     _ -> pure []
   pure (nearest (concat hits))
+
+isDragIcon :: Window -> Bool
+isDragIcon window = case windowKind window of
+  KindDragIcon -> True
+  _ -> False
 
 -- | The ray which the mouse at the position makes, from the camera.
 rayOf :: Server -> (Float, Float) -> GodotM (Vector3, Vector3)
@@ -1749,7 +1795,12 @@ endDrag w = do
   was <- dragging <$> readState w
   when was $ do
     going <- seatDragging (seat w)
-    unless going $ modifyState w (\x -> x {dragging = False, hovered = Nothing})
+    unless going $ do
+      modifyState w (\x -> x {dragging = False, hovered = Nothing})
+      -- The icon goes with the drag, though its client may keep the surface for a while
+      icons <- filter isDragIcon . windows <$> readState w
+      forM_ icons (onDestroy w . windowId)
+      unless (null icons) $ say "[DRAG] The icon of the drag is gone"
 
 -- | The window which the pointer holds goes where the head points, turned to face the
 -- player, at the distance it was held at.

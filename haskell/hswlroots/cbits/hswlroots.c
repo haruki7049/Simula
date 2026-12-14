@@ -977,6 +977,11 @@ int hswlr_drag_obey(struct wlr_seat *seat, struct wlr_seat_request_start_drag_ev
   return 0;
 }
 
+// The surface of the icon which the client of the drag gave it, or NULL.
+struct wlr_surface *hswlr_drag_request_icon(struct wlr_seat_request_start_drag_event *event) {
+  return event->drag->icon != NULL ? event->drag->icon->surface : NULL;
+}
+
 // Whether a drag is going on.
 int hswlr_seat_dragging(struct wlr_seat *seat) { return seat->drag != NULL; }
 
