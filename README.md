@@ -162,7 +162,7 @@ the ones which are not.
    - [x] HiDPI: the clients are told the scale of the output (`_outputScale`), so that what they draw is sharp in the headset.
    - [x] The default resolution of a window (`_defaultWindowResolution`): a window starts at that size, which the compositor
      answers the first commit of a toplevel with, in the units of the surface. Without it, the client chooses the size of its
-     window (0 by 0). Popups, subsurfaces and layer surfaces are not given it.
+     window (0 by 0). Popups, subsurfaces and layer surfaces are not given it; the windows of X11 clients are, except those which the window manager leaves alone (menus).
    - [x] The default scale of a window (`_defaultWindowScale`): a window is shown that many times larger in the room from the
      start, with the same pixels. The popups and subsurfaces on it are as large as it is. The scale of the keys of
      `ScaleWindow` goes on from there. The output is fixed at 1920x1080.
@@ -224,9 +224,13 @@ the ones which are not.
      The end-to-end test drags a text from a client of its own to its own window and reads it there, with and without an icon;
      the left button is pressed and let go of by the game itself (`button=1+3` of `SIMULA_DEBUG`, counted from the first time
      the pointer is over a window).
+   - [x] `_defaultWindowResolution` is applied to the windows of X11 clients which the window manager manages: the X server is
+     asked for that size when the window is heard of, before it is shown (the size is in pixels of the X screen, which are the units
+     of its surface, as X11 stays at a scale of 1). A window which the window manager leaves alone (a menu) is not given it. A client
+     may draw less than the window it is given (`xmessage` does), and a client whose hints fix its size was not tried. The zoom of
+     `ScaleWindow` counts from that size.
    - [ ] Verify on a headset (Quest 3 + WiVRn): not done.
-   - Not in this phase: a drag which an X11 client starts (wlroots does not carry it to the others), the size which
-     `_defaultWindowResolution` names (an X11 window keeps the size of its client), the popups of X11 windows which are not
+   - Not in this phase: a drag which an X11 client starts (wlroots does not carry it to the others), the popups of X11 windows which are not
      `override_redirect`, and `_outputScale` above 1 (how Xwayland draws then was not looked at).
      (Original: `SimulaServer.hs`, with `xwayland-satellite`)
 
@@ -276,7 +280,7 @@ In the order they are to be made.
 | Command | What it runs | Needs |
 | --- | --- | --- |
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
-| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), `xclip` and `wl-copy` copy and paste between an X11 client and a Wayland client, a client of its own (`e2e/dnd-client.c`, which the test builds with a C compiler and the scanner of Wayland) drags a text onto its own window, with and without an icon, and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 tests, `Xwayland`, `xmessage` and `xclip`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
+| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), `xclip` and `wl-copy` copy and paste between an X11 client and a Wayland client, a client of its own (`e2e/dnd-client.c`, which the test builds with a C compiler and the scanner of Wayland) drags a text onto its own window, with and without an icon, and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 tests, `Xwayland`, `xmessage`, `xclip` and `xwininfo`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
 | `just test-keys` | The keys of a keyboard on the headless display server: a keyboard is made with `uinput`, and presses Super, Shift and Escape, which quits the game; the game has to quit with the exit code 0. It is skipped, with the reason, when `/dev/uinput` cannot be written, Python with `evdev` is missing, or no seat can be opened (a session which a compositor holds, a sandbox) | A tty with no compositor running, write access to `/dev/uinput`, and the patched Godot; not run by CI |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop (it opens a window of the game), or a tty with the Godot of the flake and `GODOT_ARGS="--rendering-driver vulkan"` |
@@ -284,7 +288,7 @@ In the order they are to be made.
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
-`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, the plugin of the package and the imported project. `just smoke`,
+`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, the plugin of the package and the imported project. `just smoke`,
 `just smoke-gpu`, `just bench` and `just test-keys` are not run by CI; `just smoke-gpu` and `just bench` need a GPU, and `just test-keys` a tty. None of them runs a headset: what the headset shows, and
 the pointer and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
