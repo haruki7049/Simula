@@ -12,7 +12,7 @@ import Control.Exception (SomeException, bracket, finally, try)
 import Control.Monad (forM_, unless, void)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, tails)
-import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -355,12 +355,21 @@ seconds = 1000000
 -- scanner of Wayland and its protocols; or says what it lacks.
 buildDndClient :: IO (Either String FilePath)
 buildDndClient = do
+  built <- try buildDndClient'
+  pure $ case built of
+    Right result -> result
+    Left (failure :: SomeException) -> Left ("the client of the tests of drag and drop could not be built: " ++ show failure)
+
+buildDndClient' :: IO (Either String FilePath)
+buildDndClient' = do
   root <- repositoryRoot
   tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["gcc", "pkg-config", "wayland-scanner"]
   case [tool | (tool, Nothing) <- tools] of
     absent@(_ : _) -> pure (Left ("not found: " ++ unwords absent ++ " (enter the development shell)"))
     [] -> do
-      let directory = root </> "dist-newstyle" </> "dnd-client"
+      temporary <- getTemporaryDirectory
+      -- Out of the repository, which may not be written (the sandbox of Nix)
+      let directory = temporary </> "simula-e2e-dnd-client"
           client = directory </> "dnd-client"
       createDirectoryIfMissing True directory
       (code, protocols, _) <- readProcessWithExitCode "pkg-config" ["--variable=pkgdatadir", "wayland-protocols"] ""
