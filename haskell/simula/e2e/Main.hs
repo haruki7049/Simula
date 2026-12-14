@@ -15,7 +15,7 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.IO (IOMode (..), hClose, hPutStr, openFile)
+import System.IO (IOMode (..), hClose, hPutStr, hSetEncoding, openFile, utf8)
 import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
 import System.Posix.Temp (mkdtemp)
@@ -78,6 +78,8 @@ main = hspec $ do
       Just reason -> do
         it "shows the window of an X11 client" $ pendingWith reason
         it "serves no X11 client when _xwayland is off" $ pendingWith reason
+        it "pastes in an X11 client the text which a Wayland client copied" $ pendingWith reason
+        it "pastes in a Wayland client the text which an X11 client copied" $ pendingWith reason
       Nothing -> do
         aroundAll withSimula $
           it "shows the window of an X11 client" $ \simula -> do
@@ -89,6 +91,24 @@ main = hspec $ do
               -- if the GPU takes it, and in shared memory if not
               eventuallyLoggedWhere simula "a window with pixels of the X11 client" $ \contents ->
                 any (\line -> "[WAYLAND] Window " `isPrefixOf` line && any (`isInfixOf` line) [" pixels as a DMA-BUF", " pixels in shared memory"]) (lines contents)
+        aroundAll withSimula $ do
+          -- The X server starts when the first client connects, and its window manager takes
+          -- the selections a moment later; a copy is looked at for a while before it is given up on
+          it "pastes in an X11 client the text which a Wayland client copied" $ \simula -> do
+            display <- x11Display simula
+            withX11Server simula display $ do
+              copy simula "from a Wayland client"
+              eventuallyPastes (x11Paste simula display) "from a Wayland client"
+          it "pastes in a Wayland client the text which an X11 client copied" $ \simula -> do
+            display <- x11Display simula
+            withX11Server simula display $ do
+              eventuallyCarried (x11Copy simula display "from an X11 client") (paste simula) "from an X11 client"
+          it "keeps the characters which are not ASCII between the two" $ \simula -> do
+            display <- x11Display simula
+            withX11Server simula display $ do
+              eventuallyCarried (x11Copy simula display "日本語 ünï") (paste simula) "日本語 ünï"
+              copy simula "ça va ✓"
+              eventuallyPastes (x11Paste simula display) "ça va ✓"
         aroundAll (withSimulaConfigured (Just xwaylandOffConfiguration)) $
           it "serves no X11 client when _xwayland is off" $ \simula -> do
             eventuallyLogged simula "[XWAYLAND] _xwayland is off in the configuration"
@@ -106,7 +126,7 @@ xwaylandOffConfiguration =
 -- | What the tests of the X11 clients lack besides what the others do, if the others have all.
 missingX11 :: Maybe String -> IO (Maybe String)
 missingX11 _ = do
-  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["Xwayland", "xmessage"]
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["Xwayland", "xmessage", "xclip"]
   pure $ case [tool | (tool, Nothing) <- tools] of
     [] -> Nothing
     absent -> Just ("not found: " ++ unwords absent ++ " (enter the development shell)")
@@ -196,6 +216,71 @@ roundTrip :: Simula -> String -> Expectation
 roundTrip simula text = do
   copy simula text
   paste simula >>= (`shouldBe` text)
+
+-- | Runs the action once the X server of Simula is running, which a client has to start.
+withX11Server :: Simula -> String -> IO a -> IO a
+withX11Server simula display action =
+  withX11Client simula display (eventuallyLogged simula "[XWAYLAND] The X server is running" >> action)
+
+-- | Pastes until what comes is the text, for at most ten seconds: a copy takes a moment to
+-- cross from one side to the other.
+eventuallyPastes :: IO String -> String -> Expectation
+eventuallyPastes pasteNow expected = go (12 :: Int)
+  where
+    go left = do
+      -- A paste which fails is tried again, too; the last one is the one which tells
+      got <- try pasteNow :: IO (Either SomeException String)
+      case got of
+        Right text | text == expected -> pure ()
+        _ | left > 0 -> threadDelay 250000 >> go (left - 1)
+        Right text -> text `shouldBe` expected
+        Left failure -> expectationFailure (show failure)
+
+-- | Copies, and pastes until what comes is the text; if it does not come, copies again, a few
+-- times. The window manager takes a copy of an X11 client only while a window of an X11 client
+-- has the focus, which a window which has only just been shown does not have at once, and a
+-- copy which was refused is not offered again.
+eventuallyCarried :: IO () -> IO String -> String -> Expectation
+eventuallyCarried copyNow pasteNow expected = go (5 :: Int)
+  where
+    go rounds = do
+      copyNow
+      got <- try (eventuallyPastes pasteNow expected) :: IO (Either SomeException ())
+      case got of
+        Right () -> pure ()
+        Left failure
+          | rounds > 1 -> go (rounds - 1)
+          | otherwise -> expectationFailure ("the copy did not arrive: " ++ show failure)
+
+-- | The environment of an X11 client of the X server of Simula.
+x11Environment :: Simula -> String -> IO [(String, String)]
+x11Environment simula display = do
+  environment <- clientEnvironment simula
+  pure (("DISPLAY", display) : filter ((/= "DISPLAY") . fst) environment)
+
+-- | Copies the text with @xclip@, as an X11 client does. It stays in the background, which
+-- owns the selection, until another copy replaces it.
+x11Copy :: Simula -> String -> String -> IO ()
+x11Copy simula display text = do
+  environment <- x11Environment simula display
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  (Just input, _, _, handle) <-
+    createProcess (proc "xclip" ["-selection", "clipboard", "-in", "-target", "UTF8_STRING"]) {env = Just environment, std_in = CreatePipe, std_out = UseHandle nowhere, std_err = UseHandle nowhere}
+  hSetEncoding input utf8
+  hPutStr input text
+  hClose input
+  finished <- timeout (10 * seconds) (waitForProcess handle)
+  finished `shouldBe` Just ExitSuccess
+
+-- | Pastes with @xclip@, and gives what it printed.
+x11Paste :: Simula -> String -> IO String
+x11Paste simula display = do
+  environment <- x11Environment simula display
+  result <- timeout (10 * seconds) (readCreateProcessWithExitCode (proc "xclip" ["-selection", "clipboard", "-out", "-target", "UTF8_STRING"]) {env = Just environment} "")
+  case result of
+    Just (ExitSuccess, out, _) -> pure out
+    Just (code, _, err) -> expectationFailure ("xclip failed: " ++ show code ++ " " ++ err) >> pure ""
+    Nothing -> expectationFailure "xclip did not finish in 10 seconds" >> pure ""
 
 -- | The log of the game so far.
 logOf :: Simula -> IO String

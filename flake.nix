@@ -82,6 +82,8 @@
             # The X server which Simula starts for X11 clients, and a client of it
             pkgs.xwayland
             pkgs.xmessage
+            # Copies and pastes as an X11 client
+            pkgs.xclip
           ];
 
           # What `just test-keys` needs: Python with evdev, which makes a keyboard with uinput
