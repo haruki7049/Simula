@@ -40,6 +40,13 @@ module Wlroots.Seat
     selectionReadChunk,
     selectionClose,
     selectionOfferText,
+
+    -- * Drag and drop
+    DragRequest,
+    seatRequestStartDrag,
+    dragObey,
+    dragRequestIcon,
+    seatDragging,
   )
 where
 
@@ -293,3 +300,44 @@ foreign import ccall unsafe "hswlr_selection_offer_text"
 selectionOfferText :: (MonadIO m) => Ptr Seat -> CStringLen -> m Bool
 selectionOfferText seat (text, size) =
   liftIO $ (== 0) <$> c_selectionOfferText seat (castPtr text) (fromIntegral size)
+
+-- Drag and drop ----------------------------------------------------------------------
+
+-- | @struct wlr_seat_request_start_drag_event@, the request of a client to start a drag
+-- with the button which it holds down.
+data DragRequest
+
+foreign import ccall unsafe "hswlr_seat_request_start_drag"
+  c_seatRequestStartDrag :: Ptr Seat -> IO (Ptr (Signal DragRequest))
+
+-- | Emitted with a 'DragRequest' when a client starts a drag. Nothing is dragged until the
+-- compositor obeys it with 'dragObey'.
+seatRequestStartDrag :: (MonadIO m) => Ptr Seat -> m (Ptr (Signal DragRequest))
+seatRequestStartDrag a = liftIO (c_seatRequestStartDrag a)
+
+foreign import ccall unsafe "hswlr_drag_obey"
+  c_dragObey :: Ptr Seat -> Ptr DragRequest -> IO CInt
+
+-- | Starts the drag, and tells whether it started. It does only if the client asks with the
+-- serial of a press of a button which it was sent; any other request is refused, and the
+-- source of the drag is told that it was cancelled. From then on the pointer carries the
+-- drag: the windows it enters are offered what is dragged, and letting go of the button drops it.
+dragObey :: (MonadIO m) => Ptr Seat -> Ptr DragRequest -> m Bool
+dragObey seat request = liftIO ((/= 0) <$> c_dragObey seat request)
+
+foreign import ccall unsafe "hswlr_seat_dragging"
+  c_seatDragging :: Ptr Seat -> IO CInt
+
+-- | Whether a drag is going on, which the pointer carries.
+seatDragging :: (MonadIO m) => Ptr Seat -> m Bool
+seatDragging seat = liftIO ((/= 0) <$> c_seatDragging seat)
+
+foreign import ccall unsafe "hswlr_drag_request_icon"
+  c_dragRequestIcon :: Ptr DragRequest -> IO (Ptr Surface)
+
+-- | The surface of the icon which the client of the drag gave it to be drawn at the pointer, if it
+-- gave one.
+dragRequestIcon :: (MonadIO m) => Ptr DragRequest -> m (Maybe (Ptr Surface))
+dragRequestIcon request = liftIO $ do
+  surface <- c_dragRequestIcon request
+  pure (if surface == nullPtr then Nothing else Just surface)

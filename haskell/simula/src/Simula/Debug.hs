@@ -13,6 +13,9 @@
 --   GPU into a texture of its own.
 -- * @memory=device@: the images of a window are put in the memory of the GPU which the CPU can
 --   write, if there is some.
+-- * @button=1.5+4@: the left button of the pointer is pressed 1.5 seconds after the pointer first
+--   enters a window, and let go of 4 seconds after that, as if its key were held, so that a drag can
+--   be tried without a keyboard (the pointer is the head, as always).
 -- * @smoke@: builds the scene without a headset, checks it and quits.
 -- * @bench@: runs the benchmark scenario by itself (see "Simula.Bench"). The driver of
 --   @just bench@ is told what to do by @bench-scales@ (like @1+2+4@), @bench-xr=off@,
@@ -44,6 +47,8 @@ data Debug = Debug
     debugDirectUpload :: Bool,
     -- | Whether the images of a window are put in the memory of the GPU which the CPU can write
     debugDeviceMemory :: Bool,
+    -- | When the left button is pressed and let go of, in milliseconds after the pointer first enters a window
+    debugButton :: Maybe (Int, Int),
     -- | Whether the game is the smoke test
     debugSmoke :: Bool,
     -- | Whether the game runs the benchmark scenario
@@ -53,7 +58,7 @@ data Debug = Debug
 
 -- | Nothing turned on.
 noDebug :: Debug
-noDebug = Debug False False Nothing False False False False False
+noDebug = Debug False False Nothing False False False Nothing False False
 
 -- | The entries of the value, as names and their values: @a,b=c@ is @a@ and @b@ with @c@. The
 -- value is what follows the first @=@.
@@ -82,6 +87,10 @@ parseDebug = foldl step (noDebug, []) . entries
       | name == "perf", Nothing <- given = (current {debugPerf = True}, notes)
       | name == "smoke", Nothing <- given = (current {debugSmoke = True}, notes)
       | name == "bench", Nothing <- given = (current {debugBench = True}, notes)
+      | name == "button",
+        Just value <- given = case parseButton value of
+          Just times -> (current {debugButton = Just times}, notes)
+          Nothing -> (current, notes ++ ["SIMULA_DEBUG has " ++ show (render name given) ++ ", which is not known; button takes two numbers of seconds, like button=1.5+4, with the second after the first"])
       | name == "dmabuf" = valued "copy" (\x -> x {debugCopyDmabuf = True})
       | name == "upload" = valued "direct" (\x -> x {debugDirectUpload = True})
       | name == "memory" = valued "device" (\x -> x {debugDeviceMemory = True})
@@ -100,7 +109,21 @@ parseDebug = foldl step (noDebug, []) . entries
           | otherwise = (current, notes ++ ["SIMULA_DEBUG has " ++ show (render name given) ++ ", which is not known; " ++ name ++ " takes " ++ wanted])
 
     render name = maybe name (\v -> name ++ "=" ++ v)
-    known = "keys, perf, head-yaw, head-pitch, head-walk, dmabuf=copy, upload=direct, memory=device, smoke, bench, bench-scales=, bench-xr=, bench-vsync= and bench-project="
+    known = "keys, perf, head-yaw, head-pitch, head-walk, button=, dmabuf=copy, upload=direct, memory=device, smoke, bench, bench-scales=, bench-xr=, bench-vsync= and bench-project="
+
+-- | The seconds at which the button is pressed and let go of, as milliseconds: @1.5+4@ is
+-- @(1500, 4000)@. The second is after the first.
+parseButton :: String -> Maybe (Int, Int)
+parseButton value = case splitOn '+' value of
+  [from, to] -> do
+    pressed <- seconds from
+    released <- seconds to
+    if released > pressed then Just (pressed, released) else Nothing
+  _ -> Nothing
+  where
+    seconds text = case reads text :: [(Double, String)] of
+      [(found, "")] | found >= 0 -> Just (round (found * 1000))
+      _ -> Nothing
 
 splitOn :: Char -> String -> [String]
 splitOn separator text = case break (== separator) text of

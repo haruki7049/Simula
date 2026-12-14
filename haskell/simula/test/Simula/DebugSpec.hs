@@ -15,6 +15,11 @@ spec = do
       parseDebug (Just "keys") `shouldBe` (noDebug {debugKeys = True}, [])
     it "turns the log of what the compositor costs on" $
       parseDebug (Just "perf") `shouldBe` (noDebug {debugPerf = True}, [])
+    it "reads the times at which the button is pressed and let go of" $ do
+      parseDebug (Just "button=1.5+4") `shouldBe` (noDebug {debugButton = Just (1500, 4000)}, [])
+      parseDebug (Just "button=0+1") `shouldBe` (noDebug {debugButton = Just (0, 1000)}, [])
+    it "tells of times for the button which are not in order, or not numbers" $
+      map (null . snd . parseDebug . Just) ["button=4+1", "button=2+2", "button=x+3", "button=3", "button"] `shouldBe` replicate 5 False
     it "turns a motion of the head on" $
       map (debugHead . fst . parseDebug . Just) ["head-yaw", "head-pitch", "head-walk"]
         `shouldBe` [Just Yaw, Just Pitch, Just Walk]

@@ -153,7 +153,10 @@ data Configuration = Configuration
     _defaultWindowResolution :: Maybe WindowResolution,
     -- | How many times larger than its size a window is shown in the room, from the start:
     -- 1 is as it is. A number which is more than 0. The original has it too, as 1.
-    _defaultWindowScale :: Double
+    _defaultWindowScale :: Double,
+    -- | Whether the windows of X11 clients are served, by an X server (Xwayland) which is started
+    -- when the first of them connects. On by default. Not in the original.
+    _xwayland :: Bool
   }
   deriving (Eq, Generic, Show)
 
@@ -215,7 +218,8 @@ defaultConfiguration =
       _passthrough = False,
       _outputScale = 1,
       _defaultWindowResolution = Nothing,
-      _defaultWindowScale = 1
+      _defaultWindowScale = 1,
+      _xwayland = True
     }
 
 -- Where it is -----------------------------------------------------------------
@@ -299,6 +303,10 @@ renderConfiguration configuration =
         "-- from the start: 1.0 is as it is, and 2.0 makes it twice as large without more pixels. It is a",
         "-- number which is more than 0. Scaling a window with its keys goes on from there.",
         "--",
+        "-- _xwayland is whether the windows of X11 clients are shown: Simula runs an X server (Xwayland) for",
+        "-- them, which is started when the first one connects, and tells the programs which it starts",
+        "-- (DISPLAY). It is True by default. It is not in the original.",
+        "--",
         "-- _followView is the view which those surfaces are put in, in degrees from the center of",
         "-- your view. _height is the angle to its top and to its bottom: a bar anchored to the top is",
         "-- put at that angle above the center. Make it smaller to bring the bars nearer to the",
@@ -335,13 +343,13 @@ generateConfiguration directory = do
 -- The fields of the file take the place of the defaults, so a file which has no
 -- @_workingDirectory@ is taken to have @None Text@, and one which has no
 -- @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@, @_outputScale@,
--- @_defaultWindowResolution@ or @_defaultWindowScale@ is taken to have those of
+-- @_defaultWindowResolution@, @_defaultWindowScale@ or @_xwayland@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ ", _defaultWindowResolution = None { _width : Natural, _height : Natural }, _defaultWindowScale = " ++ show (_defaultWindowScale defaultConfiguration) ++ " }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ ", _defaultWindowResolution = None { _width : Natural, _height : Natural }, _defaultWindowScale = " ++ show (_defaultWindowScale defaultConfiguration) ++ ", _xwayland = " ++ (if _xwayland defaultConfiguration then "True" else "False") ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"

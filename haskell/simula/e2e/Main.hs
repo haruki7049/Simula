@@ -7,15 +7,16 @@
 -- reason, so that `cabal test` passes on a machine which has no GPU or no desktop tools.
 module Main (main) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (SomeException, bracket, finally, try)
-import Control.Monad (forM_, void)
-import Data.List (isInfixOf, isPrefixOf)
-import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, removeDirectoryRecursive)
+import Control.Monad (forM_, unless, void)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.List (isInfixOf, isPrefixOf, tails)
+import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.IO (IOMode (..), hClose, hPutStr, openFile)
+import System.IO (IOMode (..), hClose, hGetLine, hIsEOF, hPutStr, hSetEncoding, openFile, utf8)
 import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
 import System.Posix.Temp (mkdtemp)
@@ -70,6 +71,168 @@ main = hspec $ do
           withClient "wev" simula $ do
             eventuallyLogged simula ": 640x480 pixels in shared memory"
             logOf simula >>= (`shouldNotSatisfy` ("starts at a scale" `isInfixOf`))
+
+  describe "drag and drop" $ do
+    -- A client of our own, which drags and drops on itself, is built here. The left button is
+    -- pressed and let go of by the game itself (the entry @button@ of SIMULA_DEBUG), as there is
+    -- no device to do it, once the pointer is over the window of the client.
+    built <- runIO buildDndClient
+    case (missing, built) of
+      (Just reason, _) -> it "drops text which a Wayland client drags" $ pendingWith reason
+      (_, Left reason) -> it "drops text which a Wayland client drags" $ pendingWith reason
+      (Nothing, Right client) -> do
+        aroundAll (withSimulaEnvironment [("SIMULA_DEBUG", "button=1+3")] Nothing) $
+          it "drops text which a Wayland client drags" $ \simula ->
+            withDndClient simula client [] $ \output -> do
+              eventuallyOutput output "READY"
+              eventuallyOutput output "STARTED"
+              eventuallyLogged simula "[DRAG] A drag started"
+              eventuallyOutput output "ENTERED"
+              eventuallyOutput output "DROPPED dragged from a Wayland client"
+              eventuallyOutput output "FINISHED"
+        aroundAll (withSimulaEnvironment [("SIMULA_DEBUG", "button=2+6")] Nothing) $
+          it "shows the icon of a drag while it goes on, and takes it away after" $ \simula ->
+            withDndClient simula client ["icon"] $ \output -> do
+              eventuallyOutput output "STARTED"
+              -- The window of the client and the icon are two windows with pixels
+              eventuallyLoggedWhere simula "two windows with pixels (the client, and the icon of the drag)" $ \contents ->
+                length (filter (\line -> "[WAYLAND] Window " `isPrefixOf` line && " pixels in shared memory" `isInfixOf` line) (lines contents)) >= 2
+              eventuallyOutput output "DROPPED dragged from a Wayland client"
+              eventuallyLogged simula "[DRAG] The icon of the drag is gone"
+  describe "the windows of X11 clients" $ do
+    -- The X server of Simula (Xwayland) and a client of it are needed besides what the rest needs
+    lacking <- runIO (maybe (missingX11 missing) (pure . Just) missing)
+    -- A client of our own, which opens a managed window of the type it is told
+    typeClient <- runIO buildX11TypeClient
+    case lacking of
+      Just reason -> do
+        it "shows the window of an X11 client" $ pendingWith reason
+        it "serves no X11 client when _xwayland is off" $ pendingWith reason
+        it "starts the window of an X11 client at the size of the configuration" $ pendingWith reason
+        it "leaves the size of the window of an X11 client to it without the configuration" $ pendingWith reason
+        it "puts a managed window whose type is a popup on its window" $ pendingWith reason
+        it "leaves a dialog in front of the player, as a window" $ pendingWith reason
+        it "pastes in an X11 client the text which a Wayland client copied" $ pendingWith reason
+        it "pastes in a Wayland client the text which an X11 client copied" $ pendingWith reason
+      Nothing -> do
+        aroundAll withSimula $
+          it "shows the window of an X11 client" $ \simula -> do
+            display <- x11Display simula
+            withX11Client simula display $ do
+              eventuallyLogged simula "[XWAYLAND] The X server is running"
+              eventuallyLogged simula "is an X11 window"
+              -- The window is shown with what the client drew, which Xwayland hands over as a DMA-BUF
+              -- if the GPU takes it, and in shared memory if not
+              eventuallyLoggedWhere simula "a window with pixels of the X11 client" $ \contents ->
+                any (\line -> "[WAYLAND] Window " `isPrefixOf` line && any (`isInfixOf` line) [" pixels as a DMA-BUF", " pixels in shared memory"]) (lines contents)
+        aroundAll withSimula $ do
+          -- The X server starts when the first client connects, and its window manager takes
+          -- the selections a moment later; a copy is looked at for a while before it is given up on
+          it "pastes in an X11 client the text which a Wayland client copied" $ \simula -> do
+            display <- x11Display simula
+            withX11Server simula display $ do
+              copy simula "from a Wayland client"
+              eventuallyPastes (x11Paste simula display) "from a Wayland client"
+          it "pastes in a Wayland client the text which an X11 client copied" $ \simula -> do
+            display <- x11Display simula
+            withX11Server simula display $ do
+              eventuallyCarried (x11Copy simula display "from an X11 client") (paste simula) "from an X11 client"
+          it "keeps the characters which are not ASCII between the two" $ \simula -> do
+            display <- x11Display simula
+            withX11Server simula display $ do
+              eventuallyCarried (x11Copy simula display "日本語 ünï") (paste simula) "日本語 ünï"
+              copy simula "ça va ✓"
+              eventuallyPastes (x11Paste simula display) "ça va ✓"
+        aroundAll (withSimulaConfigured (Just resolutionConfiguration)) $
+          it "starts the window of an X11 client at the size of the configuration" $ \simula -> do
+            display <- x11Display simula
+            withX11Client simula display $ do
+              eventuallyLogged simula "is asked to start at 800 by 600"
+              -- The X server has the window at that size, not at the one its client chose
+              eventuallyX11Windows simula display "800x600"
+        aroundAll withSimula $
+          it "leaves the size of the window of an X11 client to it without the configuration" $ \simula -> do
+            display <- x11Display simula
+            withX11Client simula display $ do
+              eventuallyLogged simula "is an X11 window"
+              logOf simula >>= (`shouldNotSatisfy` ("is asked to start at" `isInfixOf`))
+              -- It stays at the size its client chose
+              eventuallyX11Windows simula display "xmessage"
+              tree <- x11Windows simula display
+              tree `shouldNotSatisfy` ("800x600" `isInfixOf`)
+        case typeClient of
+          Left reason -> do
+            it "puts a managed window whose type is a popup on its window" $ pendingWith reason
+            it "leaves a dialog in front of the player, as a window" $ pendingWith reason
+          Right client -> do
+            aroundAll withSimula $
+              it "puts a managed window whose type is a popup on its window" $ \simula -> do
+                display <- x11Display simula
+                withX11Client simula display $ do
+                  eventuallyLogged simula "is an X11 window \"Xmessage\""
+                  withX11Program simula display client ["popup"] $
+                    eventuallyLoggedWhere simula "a popup by its type, on the window of the first client" $ \contents ->
+                      any (\line -> "\"typeclient\"" `isInfixOf` line && ", a popup by its type" `isInfixOf` line && ", on window " `isInfixOf` line) (lines contents)
+            aroundAll withSimula $
+              it "leaves a dialog in front of the player, as a window" $ \simula -> do
+                display <- x11Display simula
+                withX11Client simula display $ do
+                  eventuallyLogged simula "is an X11 window \"Xmessage\""
+                  withX11Program simula display client ["dialog"] $ do
+                    eventuallyLogged simula "is an X11 window \"typeclient\""
+                    contents <- logOf simula
+                    let lines' = [line | line <- lines contents, "\"typeclient\"" `isInfixOf` line, "is an X11 window" `isInfixOf` line]
+                    lines' `shouldNotSatisfy` null
+                    forM_ lines' $ \line -> do
+                      line `shouldNotSatisfy` (", a popup by its type" `isInfixOf`)
+                      line `shouldNotSatisfy` (", on window " `isInfixOf`)
+        aroundAll (withSimulaConfigured (Just xwaylandOffConfiguration)) $
+          it "serves no X11 client when _xwayland is off" $ \simula -> do
+            eventuallyLogged simula "[XWAYLAND] _xwayland is off in the configuration"
+            logOf simula >>= (`shouldNotSatisfy` ("X11 clients are served on" `isInfixOf`))
+
+-- | A configuration file which turns the X server off.
+xwaylandOffConfiguration :: String
+xwaylandOffConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.Shell \"foot\" } ]",
+      ", _xwayland = False",
+      "}"
+    ]
+
+-- | What the tests of the X11 clients lack besides what the others do, if the others have all.
+missingX11 :: Maybe String -> IO (Maybe String)
+missingX11 _ = do
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["Xwayland", "xmessage", "xclip", "xwininfo"]
+  pure $ case [tool | (tool, Nothing) <- tools] of
+    [] -> Nothing
+    absent -> Just ("not found: " ++ unwords absent ++ " (enter the development shell)")
+
+-- | The display of the X server of Simula, as its log tells it (@:1@).
+x11Display :: Simula -> IO String
+x11Display simula = do
+  eventuallyLogged simula "X11 clients are served on DISPLAY="
+  contents <- logOf simula
+  case [takeWhile (`notElem` ";\n") (drop (length marker) rest) | line <- lines contents, rest <- take 1 (filter (marker `isPrefixOf`) (tails line))] of
+    (display : _) -> pure display
+    [] -> expectationFailure "the log does not say the display of the X server" >> pure ""
+  where
+    marker = "DISPLAY="
+
+-- | Runs the action while an X11 client is connected to the X server of Simula, and stops
+-- the client after it. @xmessage@ shows a window with a text, and stays.
+withX11Client :: Simula -> String -> IO a -> IO a
+withX11Client simula display = withX11Program simula display "xmessage" ["hello from X11"]
+
+-- | The same with any program, which is stopped after the action.
+withX11Program :: Simula -> String -> FilePath -> [String] -> IO a -> IO a
+withX11Program simula display program arguments action = do
+  environment <- clientEnvironment simula
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  bracket
+    (createProcess (proc program arguments) {env = Just (("DISPLAY", display) : filter ((/= "DISPLAY") . fst) environment), std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
+    (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle))
+    (const action)
 
 -- | A configuration file with the field which the test of the scale is about.
 scaleConfiguration :: String
@@ -135,6 +298,93 @@ roundTrip simula text = do
   copy simula text
   paste simula >>= (`shouldBe` text)
 
+-- | Runs the action once the X server of Simula is running, which a client has to start.
+withX11Server :: Simula -> String -> IO a -> IO a
+withX11Server simula display action =
+  withX11Client simula display (eventuallyLogged simula "[XWAYLAND] The X server is running" >> action)
+
+-- | Pastes until what comes is the text, for at most ten seconds: a copy takes a moment to
+-- cross from one side to the other.
+eventuallyPastes :: IO String -> String -> Expectation
+eventuallyPastes pasteNow expected = go (12 :: Int)
+  where
+    go left = do
+      -- A paste which fails is tried again, too; the last one is the one which tells
+      got <- try pasteNow :: IO (Either SomeException String)
+      case got of
+        Right text | text == expected -> pure ()
+        _ | left > 0 -> threadDelay 250000 >> go (left - 1)
+        Right text -> text `shouldBe` expected
+        Left failure -> expectationFailure (show failure)
+
+-- | Copies, and pastes until what comes is the text; if it does not come, copies again, a few
+-- times. The window manager takes a copy of an X11 client only while a window of an X11 client
+-- has the focus, which a window which has only just been shown does not have at once, and a
+-- copy which was refused is not offered again.
+eventuallyCarried :: IO () -> IO String -> String -> Expectation
+eventuallyCarried copyNow pasteNow expected = go (5 :: Int)
+  where
+    go rounds = do
+      copyNow
+      got <- try (eventuallyPastes pasteNow expected) :: IO (Either SomeException ())
+      case got of
+        Right () -> pure ()
+        Left failure
+          | rounds > 1 -> go (rounds - 1)
+          | otherwise -> expectationFailure ("the copy did not arrive: " ++ show failure)
+
+-- | The windows which the X server of Simula has, with their sizes, as @xwininfo@ lists them.
+x11Windows :: Simula -> String -> IO String
+x11Windows simula display = do
+  environment <- x11Environment simula display
+  result <- timeout (10 * seconds) (readCreateProcessWithExitCode (proc "xwininfo" ["-root", "-tree"]) {env = Just environment} "")
+  pure $ case result of
+    Just (ExitSuccess, out, _) -> out
+    _ -> ""
+
+-- | Waits until the text is in the list of the windows of the X server.
+eventuallyX11Windows :: Simula -> String -> String -> Expectation
+eventuallyX11Windows simula display needle = go (50 :: Int)
+  where
+    go n = do
+      tree <- x11Windows simula display
+      if needle `isInfixOf` tree
+        then pure ()
+        else
+          if n == 0
+            then expectationFailure ("the windows of the X server are not as expected (" ++ show needle ++ " is missing):\n" ++ tree)
+            else threadDelay (200 * 1000) >> go (n - 1)
+
+-- | The environment of an X11 client of the X server of Simula.
+x11Environment :: Simula -> String -> IO [(String, String)]
+x11Environment simula display = do
+  environment <- clientEnvironment simula
+  pure (("DISPLAY", display) : filter ((/= "DISPLAY") . fst) environment)
+
+-- | Copies the text with @xclip@, as an X11 client does. It stays in the background, which
+-- owns the selection, until another copy replaces it.
+x11Copy :: Simula -> String -> String -> IO ()
+x11Copy simula display text = do
+  environment <- x11Environment simula display
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  (Just input, _, _, handle) <-
+    createProcess (proc "xclip" ["-selection", "clipboard", "-in", "-target", "UTF8_STRING"]) {env = Just environment, std_in = CreatePipe, std_out = UseHandle nowhere, std_err = UseHandle nowhere}
+  hSetEncoding input utf8
+  hPutStr input text
+  hClose input
+  finished <- timeout (10 * seconds) (waitForProcess handle)
+  finished `shouldBe` Just ExitSuccess
+
+-- | Pastes with @xclip@, and gives what it printed.
+x11Paste :: Simula -> String -> IO String
+x11Paste simula display = do
+  environment <- x11Environment simula display
+  result <- timeout (10 * seconds) (readCreateProcessWithExitCode (proc "xclip" ["-selection", "clipboard", "-out", "-target", "UTF8_STRING"]) {env = Just environment} "")
+  case result of
+    Just (ExitSuccess, out, _) -> pure out
+    Just (code, _, err) -> expectationFailure ("xclip failed: " ++ show code ++ " " ++ err) >> pure ""
+    Nothing -> expectationFailure "xclip did not finish in 10 seconds" >> pure ""
+
 -- | The log of the game so far.
 logOf :: Simula -> IO String
 logOf simula = do
@@ -144,15 +394,20 @@ logOf simula = do
 
 -- | Waits until the log of the game has the text.
 eventuallyLogged :: Simula -> String -> Expectation
-eventuallyLogged simula needle = go (100 :: Int)
+eventuallyLogged simula needle = eventuallyLoggedWhere simula needle (needle `isInfixOf`)
+
+-- | Waits until the log of the game is what the test says it should be; the description is what the
+-- failure says is missing.
+eventuallyLoggedWhere :: Simula -> String -> (String -> Bool) -> Expectation
+eventuallyLoggedWhere simula description found = go (100 :: Int)
   where
     go n = do
       contents <- logOf simula
-      if needle `isInfixOf` contents
+      if found contents
         then pure ()
         else
           if n == 0
-            then expectationFailure ("the log of the game does not say: " ++ needle ++ "\n" ++ contents)
+            then expectationFailure ("the log of the game does not say: " ++ description ++ "\n" ++ contents)
             else threadDelay (200 * 1000) >> go (n - 1)
 
 -- | Runs the action while a client with a window of the program is connected to the
@@ -170,6 +425,99 @@ seconds :: Int
 seconds = 1000000
 
 -- What is needed ---------------------------------------------------------------------
+
+-- | Builds the client of the tests of drag and drop (@dnd-client.c@), which needs a C compiler, the
+-- scanner of Wayland and its protocols; or says what it lacks.
+buildDndClient :: IO (Either String FilePath)
+buildDndClient = do
+  built <- try buildDndClient'
+  pure $ case built of
+    Right result -> result
+    Left (failure :: SomeException) -> Left ("the client of the tests of drag and drop could not be built: " ++ show failure)
+
+buildDndClient' :: IO (Either String FilePath)
+buildDndClient' = do
+  root <- repositoryRoot
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["gcc", "pkg-config", "wayland-scanner"]
+  case [tool | (tool, Nothing) <- tools] of
+    absent@(_ : _) -> pure (Left ("not found: " ++ unwords absent ++ " (enter the development shell)"))
+    [] -> do
+      temporary <- getTemporaryDirectory
+      -- Out of the repository, which may not be written (the sandbox of Nix)
+      let directory = temporary </> "simula-e2e-dnd-client"
+          client = directory </> "dnd-client"
+      createDirectoryIfMissing True directory
+      (code, protocols, _) <- readProcessWithExitCode "pkg-config" ["--variable=pkgdatadir", "wayland-protocols"] ""
+      (_, flags, _) <- readProcessWithExitCode "pkg-config" ["--cflags", "--libs", "wayland-client"] ""
+      let xml = filter (/= '\n') protocols </> "stable" </> "xdg-shell" </> "xdg-shell.xml"
+      found <- doesFileExist xml
+      if code /= ExitSuccess || not found
+        then pure (Left "the protocols of Wayland (wayland-protocols) were not found")
+        else do
+          (header, _, _) <- readProcessWithExitCode "wayland-scanner" ["client-header", xml, directory </> "xdg-shell-client-protocol.h"] ""
+          (glue, _, _) <- readProcessWithExitCode "wayland-scanner" ["private-code", xml, directory </> "xdg-shell-protocol.c"] ""
+          (compiled, _, err) <-
+            readProcessWithExitCode "gcc" (["-I" ++ directory, root </> "haskell" </> "simula" </> "e2e" </> "dnd-client.c", directory </> "xdg-shell-protocol.c", "-o", client] ++ words flags) ""
+          pure $
+            if header == ExitSuccess && glue == ExitSuccess && compiled == ExitSuccess
+              then Right client
+              else Left ("the client of the tests of drag and drop did not build: " ++ err)
+
+-- | Builds the client of the tests of the types of X11 windows (@x11-type-client.c@), which needs a C
+-- compiler and xcb; or says what it lacks.
+buildX11TypeClient :: IO (Either String FilePath)
+buildX11TypeClient = do
+  built <- try $ do
+    root <- repositoryRoot
+    tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["gcc", "pkg-config"]
+    case [tool | (tool, Nothing) <- tools] of
+      absent@(_ : _) -> pure (Left ("not found: " ++ unwords absent ++ " (enter the development shell)"))
+      [] -> do
+        temporary <- getTemporaryDirectory
+        let directory = temporary </> "simula-e2e-x11-type-client"
+            client = directory </> "x11-type-client"
+        createDirectoryIfMissing True directory
+        (_, flags, _) <- readProcessWithExitCode "pkg-config" ["--cflags", "--libs", "xcb"] ""
+        (compiled, _, err) <- readProcessWithExitCode "gcc" ([root </> "haskell" </> "simula" </> "e2e" </> "x11-type-client.c", "-o", client] ++ words flags) ""
+        pure (if compiled == ExitSuccess then Right client else Left ("the client of the tests of X11 windows did not build: " ++ err))
+  pure $ case built of
+    Right result -> result
+    Left (failure :: SomeException) -> Left ("the client of the tests of X11 windows could not be built: " ++ show failure)
+
+-- | Runs the client of drag and drop while the action runs, and gives the action what it has said so
+-- far (the latest line first).
+withDndClient :: Simula -> FilePath -> [String] -> (IORef [String] -> IO a) -> IO a
+withDndClient simula client arguments action = do
+  environment <- clientEnvironment simula
+  nowhere <- openFile "/dev/null" ReadWriteMode
+  said <- newIORef []
+  bracket
+    (createProcess (proc client arguments) {env = Just environment, std_in = UseHandle nowhere, std_out = CreatePipe, std_err = UseHandle nowhere})
+    (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle))
+    ( \(_, out, _, _) -> do
+        forM_ out $ \h -> void . forkIO $ do
+          let go = do
+                finished <- hIsEOF h
+                unless finished $ do
+                  line <- hGetLine h
+                  atomicModifyIORef' said (\old -> (line : old, ()))
+                  go
+          go
+        action said
+    )
+
+-- | Waits until the client of drag and drop has said the line.
+eventuallyOutput :: IORef [String] -> String -> Expectation
+eventuallyOutput said line = go (100 :: Int)
+  where
+    go n = do
+      lines' <- readIORef said
+      if line `elem` lines'
+        then pure ()
+        else
+          if n == 0
+            then expectationFailure ("the client did not say " ++ show line ++ "; it said " ++ show (reverse lines'))
+            else threadDelay (200 * 1000) >> go (n - 1)
 
 -- | The root of the repository: the tests run in the directory of the package.
 repositoryRoot :: IO FilePath
@@ -216,7 +564,11 @@ withSimula = withSimulaConfigured Nothing
 -- | The same, with the text of a configuration file, if there is one: Simula makes its own
 -- without it.
 withSimulaConfigured :: Maybe String -> (Simula -> IO ()) -> IO ()
-withSimulaConfigured configuration tests = do
+withSimulaConfigured = withSimulaEnvironment []
+
+-- | The same, with variables of the environment for the game besides.
+withSimulaEnvironment :: [(String, String)] -> Maybe String -> (Simula -> IO ()) -> IO ()
+withSimulaEnvironment extra configuration tests = do
   root <- repositoryRoot
   inherited <- getEnvironment
   directory <- mkdtemp "/tmp/simula-e2e"
@@ -235,8 +587,9 @@ withSimulaConfigured configuration tests = do
           ("WLR_LIBINPUT_NO_DEVICES", "1"),
           ("DEBUG", "1")
         ]
+          ++ extra
           ++ softwareVulkanEnvironment
-          ++ clean
+          ++ filter ((`notElem` map fst extra) . fst) clean
       game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 100000 >" ++ show logFile ++ " 2>&1"
       stop handle = do
         group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)

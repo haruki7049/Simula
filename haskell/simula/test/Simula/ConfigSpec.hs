@@ -210,6 +210,20 @@ spec = do
       text <- sample
       found <- parseConfiguration "." (withField "_passthrough = \"yes\"" text)
       found `shouldSatisfy` either (const True) (const False)
+    it "takes a file without _xwayland to have it on" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _xwayland found `shouldBe` Right True
+    it "reads _xwayland" $ do
+      text <- sample
+      let named = withField "_xwayland = False" text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _xwayland found `shouldBe` Right False
+    it "does not take an _xwayland which is not a Bool" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_xwayland = \"yes\"" text)
+      found `shouldSatisfy` either (const True) (const False)
     it "takes a file without the scale of the output to have 1" $ do
       text <- sample
       found <- parseConfiguration "." text

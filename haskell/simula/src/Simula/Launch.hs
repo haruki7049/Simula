@@ -62,10 +62,13 @@ capturesMouse launch headsetRunning headless =
 clientEnvironment ::
   -- | The name of the socket of Simula
   String ->
+  -- | The display of the X server of Simula (@:1@), if it has one; an X11 client then finds it, and
+  -- not the X server which Simula may be running under
+  Maybe String ->
   -- | The environment of Simula
   [(String, String)] ->
   [(String, String)]
-clientEnvironment socket environment =
-  ("WAYLAND_DISPLAY", socket) : filter (\(name, _) -> name `notElem` hidden) environment
+clientEnvironment socket xDisplay environment =
+  ("WAYLAND_DISPLAY", socket) : maybe id (\display -> (("DISPLAY", display) :)) xDisplay (filter (\(name, _) -> name `notElem` hidden) environment)
   where
-    hidden = ["WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"]
+    hidden = ["WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"] ++ ["DISPLAY" | Just _ <- [xDisplay]]

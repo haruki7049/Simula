@@ -32,6 +32,7 @@
 #include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/xwayland.h>
 
 #include "hswlroots.h"
 
@@ -959,6 +960,31 @@ int hswlr_selection_offer_text(struct wlr_seat *seat, const char *text, size_t l
   return 0;
 }
 
+// Drag and drop ------------------------------------------------------------------------
+
+struct wl_signal *hswlr_seat_request_start_drag(struct wlr_seat *seat) {
+  return &seat->events.request_start_drag;
+}
+// Starts the drag which a client asked for, if the request is from the client which holds
+// the button it was pressed with (the serial is the one of that press); else the drag is
+// refused, and its source is told that it was cancelled. Returns 1 if it started.
+int hswlr_drag_obey(struct wlr_seat *seat, struct wlr_seat_request_start_drag_event *event) {
+  if (wlr_seat_validate_pointer_grab_serial(seat, event->origin, event->serial)) {
+    wlr_seat_start_pointer_drag(seat, event->drag, event->serial);
+    return 1;
+  }
+  if (event->drag->source != NULL) wlr_data_source_destroy(event->drag->source);
+  return 0;
+}
+
+// The surface of the icon which the client of the drag gave it, or NULL.
+struct wlr_surface *hswlr_drag_request_icon(struct wlr_seat_request_start_drag_event *event) {
+  return event->drag->icon != NULL ? event->drag->icon->surface : NULL;
+}
+
+// Whether a drag is going on.
+int hswlr_seat_dragging(struct wlr_seat *seat) { return seat->drag != NULL; }
+
 // Whether the commit being handled is the first one of the popup, which the
 // compositor has to answer with a configure event.
 int hswlr_xdg_popup_initial_commit(struct wlr_xdg_popup *popup) {
@@ -966,4 +992,118 @@ int hswlr_xdg_popup_initial_commit(struct wlr_xdg_popup *popup) {
 }
 void hswlr_xdg_popup_schedule_configure(struct wlr_xdg_popup *popup) {
   wlr_xdg_surface_schedule_configure(popup->base);
+}
+
+// Xwayland ----------------------------------------------------------------------
+
+struct wlr_xwayland *hswlr_xwayland_create(struct wl_display *display,
+                                           struct wlr_compositor *compositor,
+                                           int lazy) {
+  return wlr_xwayland_create(display, compositor, lazy != 0);
+}
+void hswlr_xwayland_set_seat(struct wlr_xwayland *xwayland,
+                             struct wlr_seat *seat) {
+  wlr_xwayland_set_seat(xwayland, seat);
+}
+const char *hswlr_xwayland_display_name(struct wlr_xwayland *xwayland) {
+  return xwayland->display_name;
+}
+struct wl_signal *hswlr_xwayland_new_surface(struct wlr_xwayland *xwayland) {
+  return &xwayland->events.new_surface;
+}
+struct wl_signal *hswlr_xwayland_ready(struct wlr_xwayland *xwayland) {
+  return &xwayland->events.ready;
+}
+
+struct wl_signal *hswlr_xwayland_surface_destroy(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.destroy;
+}
+struct wl_signal *hswlr_xwayland_surface_associate(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.associate;
+}
+struct wl_signal *hswlr_xwayland_surface_dissociate(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.dissociate;
+}
+struct wl_signal *hswlr_xwayland_surface_request_configure(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.request_configure;
+}
+struct wl_signal *hswlr_xwayland_surface_set_title(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.set_title;
+}
+struct wl_signal *hswlr_xwayland_surface_set_override_redirect(struct wlr_xwayland_surface *xsurface) {
+  return &xsurface->events.set_override_redirect;
+}
+struct wlr_surface *hswlr_xwayland_surface_surface(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->surface;
+}
+int hswlr_xwayland_surface_override_redirect(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->override_redirect;
+}
+// Whether the window is a popup of another window: one which the window manager leaves alone
+// (override_redirect), or one which it manages but whose type says it is a menu, a drop-down list
+// or a tooltip.
+int hswlr_xwayland_surface_is_popup(struct wlr_xwayland_surface *xsurface) {
+  if (xsurface->override_redirect) return 1;
+  static const enum wlr_xwayland_net_wm_window_type popups[] = {
+      WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU,       WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+      WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP,
+      WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO,
+  };
+  for (size_t i = 0; i < sizeof popups / sizeof *popups; i++)
+    if (wlr_xwayland_surface_has_window_type(xsurface, popups[i])) return 1;
+  return 0;
+}
+int hswlr_xwayland_surface_wants_focus(struct wlr_xwayland_surface *xsurface) {
+  if (hswlr_xwayland_surface_is_popup(xsurface))
+    return wlr_xwayland_surface_override_redirect_wants_focus(xsurface);
+  return 1;
+}
+void hswlr_xwayland_surface_geometry(struct wlr_xwayland_surface *xsurface,
+                                     int *x, int *y, int *width, int *height) {
+  *x = xsurface->x;
+  *y = xsurface->y;
+  *width = xsurface->width;
+  *height = xsurface->height;
+}
+struct wlr_xwayland_surface *hswlr_xwayland_surface_parent(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->parent;
+}
+const char *hswlr_xwayland_surface_title(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->title;
+}
+const char *hswlr_xwayland_surface_class(struct wlr_xwayland_surface *xsurface) {
+  return xsurface->class;
+}
+void hswlr_xwayland_surface_configure(struct wlr_xwayland_surface *xsurface,
+                                      int x, int y, int width, int height) {
+  wlr_xwayland_surface_configure(xsurface, x, y, width, height);
+}
+void hswlr_xwayland_surface_activate(struct wlr_xwayland_surface *xsurface, int activated) {
+  wlr_xwayland_surface_activate(xsurface, activated != 0);
+}
+void hswlr_xwayland_surface_offer_focus(struct wlr_xwayland_surface *xsurface) {
+  wlr_xwayland_surface_offer_focus(xsurface);
+}
+void hswlr_xwayland_surface_close(struct wlr_xwayland_surface *xsurface) {
+  wlr_xwayland_surface_close(xsurface);
+}
+void hswlr_xwayland_configure_event(void *data,
+                                    struct wlr_xwayland_surface **xsurface,
+                                    int *x, int *y, int *width, int *height) {
+  struct wlr_xwayland_surface_configure_event *event = data;
+  *xsurface = event->surface;
+  *x = event->x;
+  *y = event->y;
+  *width = event->width;
+  *height = event->height;
+}
+
+// Maps a surface which has a buffer and is not mapped. Xwayland maps a surface only on a commit
+// after the window is associated with it, so a window whose client committed first and has
+// nothing more to draw (a message box) would stay unmapped.
+int hswlr_surface_map_buffered(struct wlr_surface *surface) {
+  if (surface->mapped || !wlr_surface_has_buffer(surface))
+    return 0;
+  wlr_surface_map(surface);
+  return 1;
 }

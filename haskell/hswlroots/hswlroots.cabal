@@ -42,6 +42,7 @@ library
     Wlroots.ShortcutsInhibit
     Wlroots.Wayland
     Wlroots.XdgShell
+    Wlroots.Xwayland
 
   autogen-modules:   Wlroots.Generated
   other-modules:     Wlroots.Generated
