@@ -23,11 +23,11 @@
     "gdext-hs": {
       "flake": false,
       "locked": {
-        "lastModified": 1797150702,
-        "narHash": "sha256-Uoc3/iEr2nbiLeMrUOqG+leobYw7IqfLB9ydWCHcRe4=",
+        "lastModified": 1797346043,
+        "narHash": "sha256-fnokOkQ2mWdzucnIfK2/o8JS5rFLOYT0qx9MzkdAIGI=",
         "owner": "haruki7049",
         "repo": "gdext-hs",
-        "rev": "1b9190f6f8c6048eaf4f5b95bf49d9c69cfcce89",
+        "rev": "9dff8dfeb79562a417e9893d37134604af3748ba",
         "type": "github"
       },
       "original": {
@@ -53,11 +53,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1796307004,
-        "narHash": "sha256-sIqF3AGEo0BfrfsKxVQ5jdtEAwMInffjfJ5QCdL83lw=",
+        "lastModified": 1797256537,
+        "narHash": "sha256-QIzgOLs/p0uKpRZtU7d/7knPZcySQOLh6c7C5qun2bg=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "9166c1c574e359658c018c4a8a852ded7e553a18",
+        "rev": "898d20eb25585b8c1943adfe41b3da52a14f4575",
         "type": "github"
       },
       "original": {
