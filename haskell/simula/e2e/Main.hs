@@ -426,8 +426,8 @@ seconds = 1000000
 
 -- What is needed ---------------------------------------------------------------------
 
--- | Builds the client of the tests of drag and drop (@dnd-client.c@), which needs a C compiler, the
--- scanner of Wayland and its protocols; or says what it lacks.
+-- | Builds the client of the tests of drag and drop (@DndClient.hsc@), which needs hsc2hs and ghc,
+-- the scanner of Wayland and its protocols; or says what it lacks.
 buildDndClient :: IO (Either String FilePath)
 buildDndClient = do
   built <- try buildDndClient'
@@ -437,18 +437,15 @@ buildDndClient = do
 
 buildDndClient' :: IO (Either String FilePath)
 buildDndClient' = do
-  root <- repositoryRoot
-  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["gcc", "pkg-config", "wayland-scanner"]
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["ghc", "hsc2hs", "pkg-config", "wayland-scanner"]
   case [tool | (tool, Nothing) <- tools] of
     absent@(_ : _) -> pure (Left ("not found: " ++ unwords absent ++ " (enter the development shell)"))
     [] -> do
       temporary <- getTemporaryDirectory
       -- Out of the repository, which may not be written (the sandbox of Nix)
       let directory = temporary </> "simula-e2e-dnd-client"
-          client = directory </> "dnd-client"
       createDirectoryIfMissing True directory
       (code, protocols, _) <- readProcessWithExitCode "pkg-config" ["--variable=pkgdatadir", "wayland-protocols"] ""
-      (_, flags, _) <- readProcessWithExitCode "pkg-config" ["--cflags", "--libs", "wayland-client"] ""
       let xml = filter (/= '\n') protocols </> "stable" </> "xdg-shell" </> "xdg-shell.xml"
       found <- doesFileExist xml
       if code /= ExitSuccess || not found
@@ -456,33 +453,50 @@ buildDndClient' = do
         else do
           (header, _, _) <- readProcessWithExitCode "wayland-scanner" ["client-header", xml, directory </> "xdg-shell-client-protocol.h"] ""
           (glue, _, _) <- readProcessWithExitCode "wayland-scanner" ["private-code", xml, directory </> "xdg-shell-protocol.c"] ""
-          (compiled, _, err) <-
-            readProcessWithExitCode "gcc" (["-I" ++ directory, root </> "haskell" </> "simula" </> "e2e" </> "dnd-client.c", directory </> "xdg-shell-protocol.c", "-o", client] ++ words flags) ""
-          pure $
-            if header == ExitSuccess && glue == ExitSuccess && compiled == ExitSuccess
-              then Right client
-              else Left ("the client of the tests of drag and drop did not build: " ++ err)
+          if header /= ExitSuccess || glue /= ExitSuccess
+            then pure (Left "wayland-scanner failed on xdg-shell.xml")
+            else buildHaskellClient directory "DndClient" "wayland-client" [directory </> "xdg-shell-protocol.c"]
 
--- | Builds the client of the tests of the types of X11 windows (@x11-type-client.c@), which needs a C
--- compiler and xcb; or says what it lacks.
+-- | Builds the client of the tests of the types of X11 windows (@X11TypeClient.hsc@), which needs hsc2hs
+-- and ghc and xcb; or says what it lacks.
 buildX11TypeClient :: IO (Either String FilePath)
 buildX11TypeClient = do
   built <- try $ do
-    root <- repositoryRoot
-    tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["gcc", "pkg-config"]
+    tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["ghc", "hsc2hs", "pkg-config"]
     case [tool | (tool, Nothing) <- tools] of
       absent@(_ : _) -> pure (Left ("not found: " ++ unwords absent ++ " (enter the development shell)"))
       [] -> do
         temporary <- getTemporaryDirectory
         let directory = temporary </> "simula-e2e-x11-type-client"
-            client = directory </> "x11-type-client"
         createDirectoryIfMissing True directory
-        (_, flags, _) <- readProcessWithExitCode "pkg-config" ["--cflags", "--libs", "xcb"] ""
-        (compiled, _, err) <- readProcessWithExitCode "gcc" ([root </> "haskell" </> "simula" </> "e2e" </> "x11-type-client.c", "-o", client] ++ words flags) ""
-        pure (if compiled == ExitSuccess then Right client else Left ("the client of the tests of X11 windows did not build: " ++ err))
+        buildHaskellClient directory "X11TypeClient" "xcb" []
   pure $ case built of
     Right result -> result
     Left (failure :: SomeException) -> Left ("the client of the tests of X11 windows could not be built: " ++ show failure)
+
+-- | Makes @e2e/<name>.hsc@ into a program in the directory: hsc2hs reads the layouts of the structs from
+-- the headers of the library (which pkg-config finds), and ghc compiles the result with the C files, if there
+-- are any, and links the library. The directory is on the path of the headers, for what the scanner made
+-- in it. The package environment of the user is left out, so that only the libraries of ghc are seen.
+buildHaskellClient :: FilePath -> String -> String -> [FilePath] -> IO (Either String FilePath)
+buildHaskellClient directory name library cSources = do
+  root <- repositoryRoot
+  (_, cflags, _) <- readProcessWithExitCode "pkg-config" ["--cflags", library] ""
+  (_, libs, _) <- readProcessWithExitCode "pkg-config" ["--libs", library] ""
+  let flags = words cflags ++ ["-I" ++ directory]
+      generated = directory </> (name ++ ".hs")
+      client = directory </> name
+  (preprocessed, _, preprocessError) <-
+    readProcessWithExitCode "hsc2hs" (["--cflag=" ++ flag | flag <- flags] ++ [root </> "haskell" </> "simula" </> "e2e" </> (name ++ ".hsc"), "-o", generated]) ""
+  if preprocessed /= ExitSuccess
+    then pure (Left ("hsc2hs failed on " ++ name ++ ": " ++ preprocessError))
+    else do
+      (compiled, _, err) <-
+        readProcessWithExitCode "ghc" (["-package-env", "-", "-O0", "-outputdir", directory </> "objects", generated] ++ cSources ++ ["-o", client, "-optc-Wno-discarded-qualifiers"] ++ ["-optc" ++ flag | flag <- flags] ++ ["-optl" ++ flag | flag <- words libs]) ""
+      pure $
+        if compiled == ExitSuccess
+          then Right client
+          else Left ("the client " ++ name ++ " did not build: " ++ err)
 
 -- | Runs the client of drag and drop while the action runs, and gives the action what it has said so
 -- far (the latest line first).

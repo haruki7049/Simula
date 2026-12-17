@@ -186,8 +186,14 @@
           };
 
           haskellProjects.default = {
-            # cabal2nix has no name for the pkg-config module libseat, which seatd provides
-            basePackages = pkgs.haskell.packages.ghc912.extend (_self: _super: { libseat = pkgs.seatd; });
+            # cabal2nix has no name for the pkg-config module libseat, which seatd provides, nor
+            # for gbm, which the benchmark of the pixel copies of hswlroots-tests uses (libgbm)
+            basePackages = pkgs.haskell.packages.ghc912.extend (
+              _self: _super: {
+                libseat = pkgs.seatd;
+                gbm = pkgs.libgbm;
+              }
+            );
 
             packages.gdext.source = inputs.gdext-hs + /packages/gdext;
             settings.gdext.extraBuildDepends = [ FIXED_GODOT ];
@@ -245,7 +251,9 @@
                 nativeBuildInputs = [
                   FIXED_GODOT
                   pkgs.vulkan-tools
-                  # What builds the client of the tests of drag and drop (`e2e/dnd-client.c`)
+                  # What builds the clients of the tests (`e2e/DndClient.hsc`, `e2e/X11TypeClient.hsc`):
+                  # ghc and hsc2hs, which comes with it, and a C compiler for the stubs of capi
+                  pkgs.haskell.packages.ghc912.ghc
                   pkgs.gcc
                   pkgs.pkg-config
                   pkgs.wayland-scanner
@@ -254,7 +262,7 @@
                 buildInputs = [
                   pkgs.wayland
                   pkgs.wayland-protocols
-                  # For the client of the tests of the types of X11 windows (`e2e/x11-type-client.c`)
+                  # For the client of the tests of the types of X11 windows (`e2e/X11TypeClient.hsc`)
                   pkgs.libxcb
                 ];
                 # The Vulkan driver which runs on the CPU; the test looks for it with `vulkaninfo`
@@ -268,8 +276,8 @@
                 # The test takes the root of the repository for `../..` of its directory
                 root=$(mktemp -d)
                 mkdir -p $root/haskell/simula/e2e $root/godot
-                cp ${./haskell/simula/e2e/dnd-client.c} $root/haskell/simula/e2e/dnd-client.c
-                cp ${./haskell/simula/e2e/x11-type-client.c} $root/haskell/simula/e2e/x11-type-client.c
+                cp ${./haskell/simula/e2e/DndClient.hsc} $root/haskell/simula/e2e/DndClient.hsc
+                cp ${./haskell/simula/e2e/X11TypeClient.hsc} $root/haskell/simula/e2e/X11TypeClient.hsc
                 cp -r ${./godot}/. $root/godot
                 chmod -R u+w $root/godot
                 mkdir -p $root/godot/bin/${platform} $root/godot/.godot

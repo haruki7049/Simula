@@ -1,3 +1,4 @@
+{-# LANGUAGE CApiFFI #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
 
 -- | The renderer of wlroots. A compositor which never draws on an output only
@@ -10,6 +11,9 @@ module Wlroots.Render
   )
 where
 
+#include <wlr/render/pixman.h>
+#include <wlr/render/wlr_renderer.h>
+
 import Control.Monad.IO.Class (MonadIO (..))
 import Foreign.C.Types (CBool (..))
 import Foreign.Ptr (Ptr)
@@ -18,7 +22,7 @@ import Wlroots.Wayland (Display)
 -- | @struct wlr_renderer@
 data Renderer
 
-foreign import ccall unsafe "hswlr_pixman_renderer_create"
+foreign import capi unsafe "wlr/render/pixman.h wlr_pixman_renderer_create"
   c_pixmanRendererCreate :: IO (Ptr Renderer)
 
 -- | A renderer which draws with the CPU, so that no GPU is needed.
