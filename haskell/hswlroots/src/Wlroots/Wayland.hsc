@@ -1,3 +1,4 @@
+{-# LANGUAGE CApiFFI #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
 {-# LANGUAGE TupleSections #-}
 
@@ -32,15 +33,17 @@ module Wlroots.Wayland
   )
 where
 
-import Control.Exception (SomeException, try)
-import Control.Monad (unless)
+#include <wayland-server-core.h>
+
 import Control.Monad.IO.Unlift (MonadIO (..), MonadUnliftIO (..))
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Foreign.C.String (CString, peekCString)
 import Foreign.C.Types (CInt (..))
-import Foreign.Ptr (FunPtr, Ptr, castPtr, freeHaskellFunPtr, nullPtr)
-import System.IO (hPutStrLn, stderr)
+import Foreign.Marshal.Alloc (callocBytes, free)
+import Foreign.Ptr (FunPtr, Ptr, castPtr, freeHaskellFunPtr, nullPtr, plusPtr)
+import Foreign.Storable (pokeByteOff)
 import System.IO.Unsafe (unsafePerformIO)
+import Wlroots.Internal (guarded)
 
 -- | @struct wl_display@
 data Display
@@ -108,24 +111,33 @@ eventLoopDispatch loop timeout = liftIO $ do
 
 -- Listeners -------------------------------------------------------------------
 
-type Callback = Ptr () -> Ptr () -> IO ()
+-- | What libwayland calls when a signal is emitted: @wl_notify_func_t@.
+type Notify = Ptr () -> Ptr () -> IO ()
 
 foreign import ccall "wrapper"
-  wrapCallback :: Callback -> IO (FunPtr Callback)
+  wrapNotify :: Notify -> IO (FunPtr Notify)
 
-foreign import ccall unsafe "hswlr_listen"
-  c_listen :: Ptr (Signal a) -> FunPtr Callback -> Ptr () -> IO (Ptr ())
+foreign import capi unsafe "wayland-server-core.h wl_signal_add"
+  c_signalAdd :: Ptr (Signal a) -> Ptr () -> IO ()
 
-foreign import ccall unsafe "hswlr_unlisten"
-  c_unlisten :: Ptr () -> IO ()
+foreign import capi unsafe "wayland-server-core.h wl_signal_init"
+  c_signalInit :: Ptr (Signal a) -> IO ()
 
--- | A function which hears a signal, until it is removed with 'unlisten'.
-data Listener = Listener (Ptr ()) (FunPtr Callback)
+-- Safe, as the listeners of the signal are Haskell.
+foreign import capi safe "wayland-server-core.h wl_signal_emit"
+  c_signalEmit :: Ptr (Signal a) -> Ptr () -> IO ()
+
+foreign import capi unsafe "wayland-server-core.h wl_list_remove"
+  c_listRemove :: Ptr () -> IO ()
+
+-- | A function which hears a signal, until it is removed with 'unlisten'. The pointer is a
+-- @struct wl_listener@ which is linked into the signal, and whose @notify@ is the callback.
+data Listener = Listener (Ptr ()) (FunPtr Notify)
 
 -- | The callbacks which are no longer needed. They are freed after the dispatch
 -- which ran them, not while they run.
 {-# NOINLINE unusedCallbacks #-}
-unusedCallbacks :: IORef [FunPtr Callback]
+unusedCallbacks :: IORef [FunPtr Notify]
 unusedCallbacks = unsafePerformIO (newIORef [])
 
 releaseCallbacks :: IO ()
@@ -139,38 +151,33 @@ releaseCallbacks = do
 -- could not cross into C.
 listen :: (MonadUnliftIO m) => Ptr (Signal a) -> (Ptr a -> m ()) -> m Listener
 listen signal action = withRunInIO $ \run -> do
-  callback <- wrapCallback $ \_ payload -> do
-    result <- try (run (action (castPtr payload)))
-    case result of
-      Left exception -> hPutStrLn stderr ("[hswlroots] listener failed: " ++ show (exception :: SomeException))
-      Right () -> pure ()
-  raw <- c_listen signal callback nullPtr
-  unless (raw /= nullPtr) $ ioError (userError "hswlroots: out of memory")
+  callback <- wrapNotify $ \_ payload -> guarded "listener" () (run (action (castPtr payload)))
+  raw <- callocBytes #{size struct wl_listener}
+  #{poke struct wl_listener, notify} raw callback
+  c_signalAdd signal raw
   pure (Listener raw callback)
 
--- | Stops listening. Allowed inside of the action of the listener itself.
+-- | Stops listening. Allowed inside of the action of the listener itself: a signal goes
+-- through its listeners in a way which allows one to remove itself, and the memory of the
+-- listener is freed after the callback has returned to libwayland only in so far as
+-- libwayland has already taken the next listener, which it does before it calls this one.
 unlisten :: (MonadIO m) => Listener -> m ()
 unlisten (Listener raw callback) = liftIO $ do
-  c_unlisten raw
+  c_listRemove (raw `plusPtr` #{offset struct wl_listener, link})
+  free raw
   atomicModifyIORef' unusedCallbacks (\old -> (callback : old, ()))
 
 -- Signals of our own, which have no owner in wlroots ----------------------------
 
-foreign import ccall unsafe "hswlr_signal_new"
-  c_newSignal :: IO (Ptr (Signal a))
-
 newSignal :: (MonadIO m) => m (Ptr (Signal a))
-newSignal = liftIO c_newSignal
-
-foreign import ccall safe "hswlr_signal_emit"
-  c_emitSignal :: Ptr (Signal a) -> Ptr () -> IO ()
-
-foreign import ccall unsafe "hswlr_signal_free"
-  c_freeSignal :: Ptr (Signal a) -> IO ()
+newSignal = liftIO $ do
+  signal <- callocBytes #{size struct wl_signal}
+  c_signalInit signal
+  pure signal
 
 freeSignal :: (MonadIO m) => Ptr (Signal a) -> m ()
-freeSignal a = liftIO (c_freeSignal a)
+freeSignal a = liftIO (free a)
 
 -- | Emits the signal, with the pointer as its data.
 emitSignal :: (MonadIO m) => Ptr (Signal a) -> Ptr a -> m ()
-emitSignal signal payload = liftIO $ c_emitSignal signal (castPtr payload) >> releaseCallbacks
+emitSignal signal payload = liftIO $ c_signalEmit signal (castPtr payload) >> releaseCallbacks

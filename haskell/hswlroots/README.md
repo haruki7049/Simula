@@ -81,10 +81,22 @@ release it with `bufferUnlock` when it has been replaced and is no longer read.
 - Remove the listeners on an object before it is destroyed: on the signal of its
   destruction, which comes first. wlroots asserts that a surface has none left
   when it goes.
-- `cbits/hswlroots.c` holds what Haskell cannot express: the `wl_listener`
-  glue, access to the fields of structs, and a keyboard whose keys the
-  compositor feeds in. Functions of wlroots which only take plain arguments are
-  imported directly.
+- The bindings are written in Haskell, with `hsc2hs` for the layout of the structs of wlroots and
+  `foreign import capi` for what is a macro or an inline function in C (`.hsc` files in `src/Wlroots`).
+  What is not: `cbits/hswlroots.c` has the copies of pixels out of the buffers of the clients (for now), and
+  `cbits/shortcuts_inhibit.c` only compiles the code which `wayland-scanner` makes of
+  `keyboard-shortcuts-inhibit`. The listeners, the keyboard whose keys the compositor feeds in, the
+  first buffer which is kept of a surface, the text which is offered as a copy, the walk over the tree of a
+  surface and the client of `keyboard-shortcuts-inhibit` are Haskell, so the functions of C which call
+  them are imported `safe`.
+- A foreign call which can reach Haskell again, because it emits a signal which a listener hears or
+  destroys what has one, is `safe`: an `unsafe` call must not enter Haskell, and the RTS stops with
+  `schedule: re-entered unsafely` or hangs. That is every call which changes the state of wlroots
+  (the seat, the keyboard, the selection, drags, the destruction of buffers and of surfaces, mapping,
+  Xwayland), and `wl_display_roundtrip_queue`. Only constructors of globals, the readers of what is in a
+  struct, the calls which schedule an event of their own and plain C functions are `unsafe`.
+  Everything which Haskell hands to C as a callback is made once and never freed, or
+  (`listen`) freed after the dispatch which ran it.
 - A copy of pixels says why it failed, with `bufferTryCopyBgra` and `dmabufTryCopyBgra` (`bufferCopyBgra` and
   `dmabufCopyBgra` only say that it did). The memory of a DMA-BUF which the driver does not let the CPU map, as RADV does
   not for the buffers of Vulkan, is one of the reasons: the error of `mmap` comes with it.

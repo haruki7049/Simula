@@ -45,7 +45,10 @@ library
     Wlroots.Xwayland
 
   autogen-modules:   Wlroots.Generated
-  other-modules:     Wlroots.Generated
+  other-modules:
+    Wlroots.Generated
+    Wlroots.Internal
+    Wlroots.Keeper
   build-depends:
     , base
     , unliftio-core

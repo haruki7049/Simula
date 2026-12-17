@@ -1,3 +1,4 @@
+{-# LANGUAGE CApiFFI #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
 
 -- | The compositor global and the surfaces of the clients.
@@ -33,13 +34,23 @@ module Wlroots.Compositor
   )
 where
 
+#include <time.h>
+#include <wlr/render/wlr_texture.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_subcompositor.h>
+
 import Control.Monad.IO.Class (MonadIO (..))
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Word (Word32, Word8)
-import Foreign.C.Types (CInt (..), CSize (..))
-import Foreign.Marshal.Alloc (alloca)
-import Foreign.Marshal.Array (allocaArray, peekArray)
-import Foreign.Ptr (Ptr)
-import Foreign.Storable (peek)
+import Foreign.C.Types (CBool (..), CInt (..))
+import Foreign.Marshal.Alloc (allocaBytes)
+import Foreign.Marshal.Utils (fillBytes)
+import Foreign.Ptr (FunPtr, Ptr, castPtr, nullPtr, plusPtr)
+import Foreign.StablePtr (castPtrToStablePtr, castStablePtrToPtr, deRefStablePtr, freeStablePtr, newStablePtr)
+import Foreign.Storable (peekByteOff, pokeByteOff)
+import System.IO.Unsafe (unsafePerformIO)
+import Wlroots.Internal (guarded)
+import Wlroots.Keeper (keepBuffers)
 import Wlroots.Render (Renderer)
 import Wlroots.Wayland (Display, Signal)
 
@@ -57,16 +68,13 @@ foreign import ccall unsafe "wlr_compositor_create"
 compositorCreate :: (MonadIO m) => Ptr Display -> Word32 -> Ptr Renderer -> m (Ptr Compositor)
 compositorCreate a b c = liftIO (c_compositorCreate a b c)
 
-foreign import ccall unsafe "hswlr_compositor_keep_buffers"
-  c_compositorKeepBuffers :: Ptr Compositor -> IO CInt
-
 -- | Keeps the latest buffer of every surface from the moment it is made, until the
 -- compositor takes it with 'surfaceTakeKept'. Without a renderer, a buffer lives
 -- only while the listeners of its commit run, and wlroots tells of a subsurface
 -- after it has committed its first buffer: only a surface which is kept from the
 -- start can show what it drew before it was heard of. Returns whether it worked.
 compositorKeepBuffers :: (MonadIO m) => Ptr Compositor -> m Bool
-compositorKeepBuffers compositor = liftIO $ (== 0) <$> c_compositorKeepBuffers compositor
+compositorKeepBuffers compositor = liftIO (keepBuffers (castPtr compositor))
 
 foreign import ccall unsafe "wlr_subcompositor_create"
   c_subcompositorCreate :: Ptr Display -> IO (Ptr ())
@@ -93,105 +101,108 @@ foreign import ccall unsafe "wlr_data_device_manager_create"
 dataDeviceManagerCreate :: (MonadIO m) => Ptr Display -> m (Ptr ())
 dataDeviceManagerCreate a = liftIO (c_dataDeviceManagerCreate a)
 
-foreign import ccall unsafe "hswlr_surface_commit"
-  c_surfaceCommit :: Ptr Surface -> IO (Ptr (Signal ()))
-
 -- | Emitted when a commit has been applied.
 surfaceCommit :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
-surfaceCommit a = liftIO (c_surfaceCommit a)
-
-foreign import ccall unsafe "hswlr_surface_map"
-  c_surfaceMap :: Ptr Surface -> IO (Ptr (Signal ()))
+surfaceCommit surface = pure (surface `plusPtr` #{offset struct wlr_surface, events.commit})
 
 -- | Emitted when the surface is ready to be displayed.
 surfaceMap :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
-surfaceMap a = liftIO (c_surfaceMap a)
-
-foreign import ccall unsafe "hswlr_surface_unmap"
-  c_surfaceUnmap :: Ptr Surface -> IO (Ptr (Signal ()))
+surfaceMap surface = pure (surface `plusPtr` #{offset struct wlr_surface, events.map})
 
 -- | Emitted when the surface must no longer be displayed.
 surfaceUnmap :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
-surfaceUnmap a = liftIO (c_surfaceUnmap a)
-
-foreign import ccall unsafe "hswlr_surface_destroy"
-  c_surfaceDestroy :: Ptr Surface -> IO (Ptr (Signal ()))
+surfaceUnmap surface = pure (surface `plusPtr` #{offset struct wlr_surface, events.unmap})
 
 -- | Emitted when the surface is destroyed.
 surfaceDestroy :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal ()))
-surfaceDestroy a = liftIO (c_surfaceDestroy a)
-
-foreign import ccall unsafe "hswlr_surface_mapped"
-  c_surfaceMapped :: Ptr Surface -> IO CInt
+surfaceDestroy surface = pure (surface `plusPtr` #{offset struct wlr_surface, events.destroy})
 
 surfaceMapped :: (MonadIO m) => Ptr Surface -> m Bool
-surfaceMapped surface = liftIO $ (/= 0) <$> c_surfaceMapped surface
+surfaceMapped surface = liftIO $ (/= 0) <$> (peekByteOff surface #{offset struct wlr_surface, mapped} :: IO CBool)
+
+foreign import capi unsafe "wlr/types/wlr_compositor.h wlr_surface_has_buffer"
+  c_surfaceHasBuffer :: Ptr Surface -> IO CBool
 
 -- Safe, because mapping emits the signal of the map, whose listeners are Haskell: a call which is
 -- unsafe must not enter Haskell again (the RTS aborts, or hangs once a listener collects garbage).
-foreign import ccall safe "hswlr_surface_map_buffered"
-  c_surfaceMapBuffered :: Ptr Surface -> IO CInt
+foreign import capi safe "wlr/types/wlr_compositor.h wlr_surface_map"
+  c_surfaceMap :: Ptr Surface -> IO ()
 
 -- | Maps the surface if it has a buffer and is not mapped, which emits 'surfaceMap'. Returns whether it
 -- did. A role of wlroots maps its surface on the commit which gives it a buffer; the role of an X11
 -- window is given to the surface later than that commit may come, and maps it only on the next.
+-- Xwayland maps a surface only on a commit after the window is associated with it, so a window
+-- whose client committed first and has nothing more to draw (a message box) would stay unmapped.
 surfaceMapBuffered :: (MonadIO m) => Ptr Surface -> m Bool
-surfaceMapBuffered surface = liftIO $ (/= 0) <$> c_surfaceMapBuffered surface
+surfaceMapBuffered surface = liftIO $ do
+  mapped <- surfaceMapped surface
+  hasBuffer <- (/= 0) <$> c_surfaceHasBuffer surface
+  if mapped || not hasBuffer
+    then pure False
+    else c_surfaceMap surface >> pure True
 
-foreign import ccall unsafe "hswlr_surface_send_frame_done"
-  c_surfaceSendFrameDone :: Ptr Surface -> IO ()
+foreign import capi unsafe "time.h clock_gettime"
+  c_clockGettime :: CInt -> Ptr () -> IO CInt
+
+-- Safe: it answers the frame callbacks of the client, which destroys their resources.
+foreign import capi safe "wlr/types/wlr_compositor.h wlr_surface_send_frame_done"
+  c_surfaceSendFrameDone :: Ptr Surface -> Ptr () -> IO ()
 
 -- | Tells the client that it may draw the next frame.
 surfaceSendFrameDone :: (MonadIO m) => Ptr Surface -> m ()
-surfaceSendFrameDone a = liftIO (c_surfaceSendFrameDone a)
+surfaceSendFrameDone surface = liftIO $
+  allocaBytes #{size struct timespec} $ \now -> do
+    _ <- c_clockGettime #{const CLOCK_MONOTONIC} now
+    c_surfaceSendFrameDone surface now
 
-foreign import ccall unsafe "hswlr_surface_texture_size"
-  c_surfaceTextureSize :: Ptr Surface -> Ptr Word32 -> Ptr Word32 -> IO CInt
+foreign import capi unsafe "wlr/types/wlr_compositor.h wlr_surface_get_texture"
+  c_surfaceGetTexture :: Ptr Surface -> IO (Ptr ())
 
 -- | The size in pixels of the committed buffer, if there is one.
 surfaceTextureSize :: (MonadIO m) => Ptr Surface -> m (Maybe (Int, Int))
-surfaceTextureSize surface = liftIO $
-  alloca $ \width -> alloca $ \height -> do
-    found <- c_surfaceTextureSize surface width height
-    if found == 0
-      then pure Nothing
-      else do
-        w <- peek width
-        h <- peek height
-        pure (Just (fromIntegral w, fromIntegral h))
-
-foreign import ccall unsafe "hswlr_surface_scale"
-  c_surfaceScale :: Ptr Surface -> IO CInt
+surfaceTextureSize surface = liftIO $ do
+  texture <- c_surfaceGetTexture surface
+  if texture == nullPtr
+    then pure Nothing
+    else do
+      width <- peekByteOff texture #{offset struct wlr_texture, width} :: IO Word32
+      height <- peekByteOff texture #{offset struct wlr_texture, height} :: IO Word32
+      pure (Just (fromIntegral width, fromIntegral height))
 
 -- | The scale of the buffer of the latest commit (@wl_surface.set_buffer_scale@):
 -- how many pixels of the buffer make one unit of the surface. A client which is
 -- told nothing of a scale draws at 1.
 surfaceScale :: (MonadIO m) => Ptr Surface -> m Int
-surfaceScale surface = liftIO (fromIntegral <$> c_surfaceScale surface)
-
-foreign import ccall unsafe "hswlr_surface_size"
-  c_surfaceSize :: Ptr Surface -> Ptr CInt -> Ptr CInt -> IO ()
+surfaceScale surface = liftIO $ fromIntegral <$> (peekByteOff surface #{offset struct wlr_surface, current.scale} :: IO CInt)
 
 -- | The size of the surface in its own units as of the latest commit, which is the
 -- size of its buffer divided by the scale of the buffer.
 surfaceSize :: (MonadIO m) => Ptr Surface -> m (Int, Int)
-surfaceSize surface = liftIO $
-  alloca $ \width -> alloca $ \height -> do
-    c_surfaceSize surface width height
-    w <- peek width
-    h <- peek height
-    pure (fromIntegral w, fromIntegral h)
+surfaceSize surface = liftIO $ do
+  width <- peekByteOff surface #{offset struct wlr_surface, current.width} :: IO CInt
+  height <- peekByteOff surface #{offset struct wlr_surface, current.height} :: IO CInt
+  pure (fromIntegral width, fromIntegral height)
 
-foreign import ccall unsafe "hswlr_surface_read_rgba"
-  c_surfaceReadRgba :: Ptr Surface -> Ptr Word8 -> Word32 -> IO CInt
+-- Safe for the same reason as every call which reads from a renderer: it can reach a listener
+-- through the destruction of a buffer.
+foreign import capi safe "wlr/render/wlr_texture.h wlr_texture_read_pixels"
+  c_textureReadPixels :: Ptr () -> Ptr () -> IO CBool
 
 -- | Copies the pixels of the committed buffer as the bytes R, G, B, A, row after
 -- row, with the given stride in bytes. The memory has to hold the height of
 -- 'surfaceTextureSize' rows.
 surfaceReadRgba :: (MonadIO m) => Ptr Surface -> Ptr Word8 -> Int -> m Bool
-surfaceReadRgba surface destination stride =
-  liftIO $
-    (/= 0) <$> c_surfaceReadRgba surface destination (fromIntegral stride)
+surfaceReadRgba surface destination stride = liftIO $ do
+  texture <- c_surfaceGetTexture surface
+  if texture == nullPtr
+    then pure False
+    else allocaBytes #{size struct wlr_texture_read_pixels_options} $ \options -> do
+      fillBytes options 0 #{size struct wlr_texture_read_pixels_options}
+      pokeByteOff options #{offset struct wlr_texture_read_pixels_options, data} destination
+      -- DRM_FORMAT_ABGR8888, which is the bytes R, G, B, A in memory
+      pokeByteOff options #{offset struct wlr_texture_read_pixels_options, format} (0x34324241 :: Word32)
+      pokeByteOff options #{offset struct wlr_texture_read_pixels_options, stride} (fromIntegral stride :: Word32)
+      (/= 0) <$> c_textureReadPixels texture options
 
 -- Subsurfaces -------------------------------------------------------------------
 
@@ -199,51 +210,50 @@ surfaceReadRgba surface destination stride =
 -- draw a part of its window on its own.
 data Subsurface
 
-foreign import ccall unsafe "hswlr_surface_new_subsurface"
-  c_surfaceNewSubsurface :: Ptr Surface -> IO (Ptr (Signal Subsurface))
-
 -- | Emitted with a 'Subsurface' when a subsurface is added to the surface.
 surfaceNewSubsurface :: (MonadIO m) => Ptr Surface -> m (Ptr (Signal Subsurface))
-surfaceNewSubsurface a = liftIO (c_surfaceNewSubsurface a)
-
-foreign import ccall unsafe "hswlr_subsurface_destroy"
-  c_subsurfaceDestroy :: Ptr Subsurface -> IO (Ptr (Signal ()))
+surfaceNewSubsurface surface = pure (surface `plusPtr` #{offset struct wlr_surface, events.new_subsurface})
 
 -- | Emitted when the subsurface is destroyed. Remove every listener on it, and on
 -- its surface, by then.
 subsurfaceDestroy :: (MonadIO m) => Ptr Subsurface -> m (Ptr (Signal ()))
-subsurfaceDestroy a = liftIO (c_subsurfaceDestroy a)
-
-foreign import ccall unsafe "hswlr_subsurface_surface"
-  c_subsurfaceSurface :: Ptr Subsurface -> IO (Ptr Surface)
+subsurfaceDestroy subsurface = pure (subsurface `plusPtr` #{offset struct wlr_subsurface, events.destroy})
 
 subsurfaceSurface :: (MonadIO m) => Ptr Subsurface -> m (Ptr Surface)
-subsurfaceSurface a = liftIO (c_subsurfaceSurface a)
-
-foreign import ccall unsafe "hswlr_subsurface_position"
-  c_subsurfacePosition :: Ptr Subsurface -> Ptr CInt -> Ptr CInt -> IO ()
+subsurfaceSurface subsurface = liftIO (peekByteOff subsurface #{offset struct wlr_subsurface, surface})
 
 -- | Where the subsurface is, in the coordinates of its parent surface.
 subsurfacePosition :: (MonadIO m) => Ptr Subsurface -> m (Int, Int)
-subsurfacePosition subsurface = liftIO $ alloca $ \x -> alloca $ \y -> do
-  c_subsurfacePosition subsurface x y
-  px <- peek x
-  py <- peek y
-  pure (fromIntegral px, fromIntegral py)
+subsurfacePosition subsurface = liftIO $ do
+  x <- peekByteOff subsurface #{offset struct wlr_subsurface, current.x} :: IO CInt
+  y <- peekByteOff subsurface #{offset struct wlr_subsurface, current.y} :: IO CInt
+  pure (fromIntegral x, fromIntegral y)
 
-foreign import ccall unsafe "hswlr_surface_tree_count"
-  c_surfaceTreeCount :: Ptr Surface -> IO CSize
+-- | @wlr_surface_iterator_func_t@
+type Visit = Ptr Surface -> CInt -> CInt -> Ptr () -> IO ()
 
-foreign import ccall unsafe "hswlr_surface_tree_fill"
-  c_surfaceTreeFill :: Ptr Surface -> Ptr (Ptr Surface) -> Ptr CInt -> Ptr CInt -> CSize -> IO CSize
+foreign import ccall "wrapper"
+  wrapVisit :: Visit -> IO (FunPtr Visit)
+
+-- Safe: the iterator is Haskell.
+foreign import capi safe "wlr/types/wlr_compositor.h wlr_surface_for_each_surface"
+  c_surfaceForEachSurface :: Ptr Surface -> FunPtr Visit -> Ptr () -> IO ()
+
+-- | Adds what it is given to the list which the pointer (a stable pointer to a reference) names.
+-- Made once, and never freed.
+{-# NOINLINE visit #-}
+visit :: FunPtr Visit
+visit = unsafePerformIO $ wrapVisit $ \surface x y collected -> guarded "surface tree" () $ do
+  found <- deRefStablePtr (castPtrToStablePtr collected) :: IO (IORef [(Ptr Surface, Int, Int)])
+  atomicModifyIORef' found (\old -> ((surface, fromIntegral x, fromIntegral y) : old, ()))
 
 -- | The mapped surfaces of the tree of a surface, which is the surface itself and
 -- its subsurfaces, from the root to the leaves, which is the order to draw them
 -- in. Each comes with its position relative to the root surface.
 surfaceTree :: (MonadIO m) => Ptr Surface -> m [(Ptr Surface, Int, Int)]
 surfaceTree surface = liftIO $ do
-  count <- fromIntegral <$> c_surfaceTreeCount surface
-  allocaArray count $ \surfaces -> allocaArray count $ \xs -> allocaArray count $ \ys -> do
-    found <- fromIntegral <$> c_surfaceTreeFill surface surfaces xs ys (fromIntegral count)
-    let n = min count found
-    zip3 <$> peekArray n surfaces <*> (map fromIntegral <$> peekArray n xs) <*> (map fromIntegral <$> peekArray n ys)
+  found <- newIORef []
+  stable <- newStablePtr found
+  c_surfaceForEachSurface surface visit (castStablePtrToPtr stable)
+  freeStablePtr stable
+  reverse <$> readIORef found

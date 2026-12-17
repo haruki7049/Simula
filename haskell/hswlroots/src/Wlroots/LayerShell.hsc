@@ -1,3 +1,4 @@
+{-# LANGUAGE CApiFFI #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
 
 -- | The @wlr-layer-shell@ protocol, through which clients get surfaces which are
@@ -26,15 +27,16 @@ module Wlroots.LayerShell
   )
 where
 
+#include <wlr/types/wlr_layer_shell_v1.h>
+
 import Control.Monad (void)
 import Control.Monad.IO.Class (MonadIO (..))
 import Data.Bits ((.&.))
 import Data.Word (Word32)
 import Foreign.C.String (CString, peekCString)
-import Foreign.C.Types (CInt (..))
-import Foreign.Marshal.Alloc (alloca)
-import Foreign.Ptr (Ptr, nullPtr)
-import Foreign.Storable (peek)
+import Foreign.C.Types (CBool (..), CInt (..))
+import Foreign.Ptr (Ptr, nullPtr, plusPtr)
+import Foreign.Storable (peekByteOff)
 import Wlroots.Compositor (Surface)
 import Wlroots.Wayland (Display, Signal)
 import Wlroots.XdgShell (Popup)
@@ -45,92 +47,66 @@ data LayerShell
 -- | @struct wlr_layer_surface_v1@
 data LayerSurface
 
-foreign import ccall unsafe "hswlr_layer_shell_create"
+foreign import capi unsafe "wlr/types/wlr_layer_shell_v1.h wlr_layer_shell_v1_create"
   c_layerShellCreate :: Ptr Display -> Word32 -> IO (Ptr LayerShell)
 
 -- | Creates the @zwlr_layer_shell_v1@ global.
 layerShellCreate :: (MonadIO m) => Ptr Display -> Word32 -> m (Ptr LayerShell)
 layerShellCreate a b = liftIO (c_layerShellCreate a b)
 
-foreign import ccall unsafe "hswlr_layer_shell_new_surface"
-  c_layerShellNewSurface :: Ptr LayerShell -> IO (Ptr (Signal LayerSurface))
-
 -- | Emitted with a 'LayerSurface' when a client makes one. It is not mapped yet, and
 -- has to be configured once it has made its first commit.
 layerShellNewSurface :: (MonadIO m) => Ptr LayerShell -> m (Ptr (Signal LayerSurface))
-layerShellNewSurface a = liftIO (c_layerShellNewSurface a)
-
-foreign import ccall unsafe "hswlr_layer_surface_surface"
-  c_layerSurfaceSurface :: Ptr LayerSurface -> IO (Ptr Surface)
+layerShellNewSurface shell = pure (shell `plusPtr` #{offset struct wlr_layer_shell_v1, events.new_surface})
 
 layerSurfaceSurface :: (MonadIO m) => Ptr LayerSurface -> m (Ptr Surface)
-layerSurfaceSurface a = liftIO (c_layerSurfaceSurface a)
-
-foreign import ccall unsafe "hswlr_layer_surface_destroy"
-  c_layerSurfaceDestroy :: Ptr LayerSurface -> IO (Ptr (Signal ()))
+layerSurfaceSurface layer = liftIO (peekByteOff layer #{offset struct wlr_layer_surface_v1, surface})
 
 -- | Emitted when the surface is destroyed. Remove every listener on it, and on its
 -- surface, by then.
 layerSurfaceDestroy :: (MonadIO m) => Ptr LayerSurface -> m (Ptr (Signal ()))
-layerSurfaceDestroy a = liftIO (c_layerSurfaceDestroy a)
-
-foreign import ccall unsafe "hswlr_layer_surface_new_popup"
-  c_layerSurfaceNewPopup :: Ptr LayerSurface -> IO (Ptr (Signal Popup))
+layerSurfaceDestroy layer = pure (layer `plusPtr` #{offset struct wlr_layer_surface_v1, events.destroy})
 
 -- | Emitted with a 'Popup' when the surface gets one, a menu of a bar for instance.
 layerSurfaceNewPopup :: (MonadIO m) => Ptr LayerSurface -> m (Ptr (Signal Popup))
-layerSurfaceNewPopup a = liftIO (c_layerSurfaceNewPopup a)
-
-foreign import ccall unsafe "hswlr_layer_surface_initial_commit"
-  c_layerSurfaceInitialCommit :: Ptr LayerSurface -> IO CInt
+layerSurfaceNewPopup layer = pure (layer `plusPtr` #{offset struct wlr_layer_surface_v1, events.new_popup})
 
 -- | Whether the commit being handled is the first one of the surface, which the
 -- compositor has to answer with 'layerSurfaceConfigure'.
 layerSurfaceInitialCommit :: (MonadIO m) => Ptr LayerSurface -> m Bool
-layerSurfaceInitialCommit layer = liftIO $ (/= 0) <$> c_layerSurfaceInitialCommit layer
-
-foreign import ccall unsafe "hswlr_layer_surface_desired_size"
-  c_layerSurfaceDesiredSize :: Ptr LayerSurface -> Ptr Word32 -> Ptr Word32 -> IO ()
+layerSurfaceInitialCommit layer = liftIO $ (/= 0) <$> (peekByteOff layer #{offset struct wlr_layer_surface_v1, initial_commit} :: IO CBool)
 
 -- | The size which the client asks for. 0 in a direction means as much as there is,
 -- which a client which is anchored to both edges of that direction asks for.
 layerSurfaceDesiredSize :: (MonadIO m) => Ptr LayerSurface -> m (Int, Int)
-layerSurfaceDesiredSize layer = liftIO $ alloca $ \width -> alloca $ \height -> do
-  c_layerSurfaceDesiredSize layer width height
-  w <- peek width
-  h <- peek height
+layerSurfaceDesiredSize layer = liftIO $ do
+  w <- peekByteOff layer #{offset struct wlr_layer_surface_v1, current.desired_width} :: IO Word32
+  h <- peekByteOff layer #{offset struct wlr_layer_surface_v1, current.desired_height} :: IO Word32
   pure (fromIntegral w, fromIntegral h)
-
-foreign import ccall unsafe "hswlr_layer_surface_size_changed"
-  c_layerSurfaceSizeChanged :: Ptr LayerSurface -> IO CInt
 
 -- | Whether the commit being handled has changed the size which the client asks for.
 layerSurfaceSizeChanged :: (MonadIO m) => Ptr LayerSurface -> m Bool
-layerSurfaceSizeChanged layer = liftIO $ (/= 0) <$> c_layerSurfaceSizeChanged layer
+layerSurfaceSizeChanged layer = liftIO $ do
+  committed <- peekByteOff layer #{offset struct wlr_layer_surface_v1, current.committed} :: IO Word32
+  pure (committed .&. #{const WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE} /= 0)
 
 -- | An edge of the screen which a surface may be anchored to.
 data Edge = EdgeTop | EdgeBottom | EdgeLeft | EdgeRight
   deriving (Eq, Show)
 
-foreign import ccall unsafe "hswlr_layer_surface_anchor"
-  c_layerSurfaceAnchor :: Ptr LayerSurface -> IO Word32
-
 -- | The edges which the client anchors the surface to.
 layerSurfaceAnchors :: (MonadIO m) => Ptr LayerSurface -> m [Edge]
 layerSurfaceAnchors layer = liftIO $ do
-  anchor <- c_layerSurfaceAnchor layer
+  anchor <- peekByteOff layer #{offset struct wlr_layer_surface_v1, current.anchor} :: IO Word32
   pure [edge | (bit, edge) <- [(1, EdgeTop), (2, EdgeBottom), (4, EdgeLeft), (8, EdgeRight)], anchor .&. bit /= 0]
 
 -- | The layer a surface asks to be in, from the farthest to the nearest.
 data Layer = Background | Bottom | Top | Overlay
   deriving (Eq, Show)
 
-foreign import ccall unsafe "hswlr_layer_surface_layer"
-  c_layerSurfaceLayer :: Ptr LayerSurface -> IO CInt
-
 layerSurfaceLayer :: (MonadIO m) => Ptr LayerSurface -> m Layer
 layerSurfaceLayer layer = liftIO $ do
-  value <- c_layerSurfaceLayer layer
+  value <- peekByteOff layer #{offset struct wlr_layer_surface_v1, current.layer} :: IO CInt
   pure $ case value of
     0 -> Background
     1 -> Bottom
@@ -147,18 +123,15 @@ data KeyboardInteractivity
     KeyboardOnDemand
   deriving (Eq, Show)
 
-foreign import ccall unsafe "hswlr_layer_surface_keyboard_interactivity"
-  c_layerSurfaceKeyboardInteractivity :: Ptr LayerSurface -> IO CInt
-
 layerSurfaceKeyboardInteractivity :: (MonadIO m) => Ptr LayerSurface -> m KeyboardInteractivity
 layerSurfaceKeyboardInteractivity layer = liftIO $ do
-  value <- c_layerSurfaceKeyboardInteractivity layer
+  value <- peekByteOff layer #{offset struct wlr_layer_surface_v1, current.keyboard_interactive} :: IO CInt
   pure $ case value of
     1 -> ExclusiveKeyboard
     2 -> KeyboardOnDemand
     _ -> NoKeyboard
 
-foreign import ccall unsafe "hswlr_layer_surface_configure"
+foreign import capi unsafe "wlr/types/wlr_layer_shell_v1.h wlr_layer_surface_v1_configure"
   c_layerSurfaceConfigure :: Ptr LayerSurface -> Word32 -> Word32 -> IO Word32
 
 -- | Tells the client how large its surface is. The surface is shown once the client
@@ -168,18 +141,15 @@ layerSurfaceConfigure layer width height =
   liftIO $ void (c_layerSurfaceConfigure layer (fromIntegral width) (fromIntegral height))
 
 -- Safe: the destruction of the surface emits signals, which Haskell listeners hear.
-foreign import ccall safe "hswlr_layer_surface_close"
+foreign import capi safe "wlr/types/wlr_layer_shell_v1.h wlr_layer_surface_v1_destroy"
   c_layerSurfaceClose :: Ptr LayerSurface -> IO ()
 
 -- | Tells the client that its surface is closed, and destroys it.
 layerSurfaceClose :: (MonadIO m) => Ptr LayerSurface -> m ()
 layerSurfaceClose a = liftIO (c_layerSurfaceClose a)
 
-foreign import ccall unsafe "hswlr_layer_surface_namespace"
-  c_layerSurfaceNamespace :: Ptr LayerSurface -> IO CString
-
 -- | The name which the client gives the purpose of the surface, such as @launcher@.
 layerSurfaceNamespace :: (MonadIO m) => Ptr LayerSurface -> m (Maybe String)
 layerSurfaceNamespace layer = liftIO $ do
-  name <- c_layerSurfaceNamespace layer
+  name <- peekByteOff layer #{offset struct wlr_layer_surface_v1, namespace} :: IO CString
   if name == nullPtr then pure Nothing else Just <$> peekCString name
