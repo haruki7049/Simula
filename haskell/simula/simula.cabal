@@ -5,8 +5,8 @@ license:            MIT
 category:           Game
 build-type:         Simple
 extra-source-files:
-  e2e/dnd-client.c
-  e2e/x11-type-client.c
+  e2e/DndClient.hsc
+  e2e/X11TypeClient.hsc
   test/data/*.dhall
 
 common warnings
