@@ -180,7 +180,7 @@ perfNumbers perf =
 -- hundredth of the frames are slower than), the nearest rank; 0 when there are none.
 percentile :: Double -> [Double] -> Double
 percentile _ [] = 0
-percentile share values = sort values !! (max 0 (ceiling (share * fromIntegral (length values)) - 1))
+percentile share values = sort values !! max 0 (ceiling (share * fromIntegral (length values)) - 1)
 
 -- | The line of the log for what has been counted, given the scale of the output.
 describePerf :: Int -> Perf -> String

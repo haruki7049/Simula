@@ -133,7 +133,7 @@ run debug root scale = do
 -- | What the game is told about its runtime system: what is in @GHCRTS@ already, and @-T@, which makes
 -- the runtime system count (the game tells what it counted, at the end).
 rtsOptions :: [(String, String)] -> String
-rtsOptions environment = unwords (filter (not . null) [maybe "" id (lookup "GHCRTS" environment), "-T"])
+rtsOptions environment = unwords (filter (not . null) [fromMaybe "" (lookup "GHCRTS" environment), "-T"])
 
 -- | What the system says of the process of the game: the seconds it used the processor, in the
 -- program and in the system, the page faults, and how often it was put aside. Nothing when it
