@@ -21,6 +21,9 @@ module Wlroots.Wayland
     -- * Event loop
     EventLoop,
     eventLoopDispatch,
+    FdSource,
+    addReadable,
+    removeSource,
 
     -- * Signals
     Signal,
@@ -38,6 +41,7 @@ where
 import Control.Monad.IO.Unlift (MonadIO (..), MonadUnliftIO (..))
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Foreign.C.String (CString, peekCString)
+import Data.Word (Word32)
 import Foreign.C.Types (CInt (..))
 import Foreign.Marshal.Alloc (callocBytes, free)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, freeHaskellFunPtr, nullPtr, plusPtr)
@@ -109,6 +113,46 @@ eventLoopDispatch loop timeout = liftIO $ do
   releaseCallbacks
   pure (fromIntegral result)
 
+-- File descriptors ------------------------------------------------------------
+
+-- | @wl_event_loop_fd_func_t@
+type FdNotify = CInt -> Word32 -> Ptr () -> IO CInt
+
+foreign import ccall "wrapper"
+  wrapFdNotify :: FdNotify -> IO (FunPtr FdNotify)
+
+foreign import capi unsafe "wayland-server-core.h wl_event_loop_add_fd"
+  c_eventLoopAddFd :: Ptr EventLoop -> CInt -> Word32 -> FunPtr FdNotify -> Ptr () -> IO (Ptr ())
+
+foreign import capi unsafe "wayland-server-core.h wl_event_source_remove"
+  c_eventSourceRemove :: Ptr () -> IO CInt
+
+-- | A descriptor which the event loop watches, until it is removed with 'removeSource'.
+data FdSource = FdSource (Ptr ()) (FunPtr FdNotify)
+
+{-# NOINLINE unusedFdCallbacks #-}
+unusedFdCallbacks :: IORef [FunPtr FdNotify]
+unusedFdCallbacks = unsafePerformIO (newIORef [])
+
+-- | Runs the action, once the event loop which dispatches it has a descriptor which can be read
+-- (a sync file can, when its fence is signalled), and every time after that until the source is
+-- removed, which the action is allowed to do itself. Nothing if the loop does not take the
+-- descriptor. A Haskell exception in the action is reported and dropped.
+addReadable :: (MonadUnliftIO m) => Ptr EventLoop -> Int -> m () -> m (Maybe FdSource)
+addReadable loop fd action = withRunInIO $ \run -> do
+  callback <- wrapFdNotify $ \_ _ _ -> guarded "fd source" 0 (run action >> pure 0)
+  source <- c_eventLoopAddFd loop (fromIntegral fd) #{const WL_EVENT_READABLE} callback nullPtr
+  if source == nullPtr
+    then freeHaskellFunPtr callback >> pure Nothing
+    else pure (Just (FdSource source callback))
+
+-- | Stops watching. Allowed inside of the action of the source itself; the callback is freed after
+-- the dispatch which ran it.
+removeSource :: (MonadIO m) => FdSource -> m ()
+removeSource (FdSource source callback) = liftIO $ do
+  _ <- c_eventSourceRemove source
+  atomicModifyIORef' unusedFdCallbacks (\old -> (callback : old, ()))
+
 -- Listeners -------------------------------------------------------------------
 
 -- | What libwayland calls when a signal is emitted: @wl_notify_func_t@.
@@ -144,6 +188,8 @@ releaseCallbacks :: IO ()
 releaseCallbacks = do
   callbacks <- atomicModifyIORef' unusedCallbacks ([],)
   mapM_ freeHaskellFunPtr callbacks
+  fdCallbacks <- atomicModifyIORef' unusedFdCallbacks ([],)
+  mapM_ freeHaskellFunPtr fdCallbacks
 
 -- | Runs the action with the data of the signal every time the signal is
 -- emitted, in the monad of the caller, which has to allow running it from the
