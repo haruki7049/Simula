@@ -47,3 +47,21 @@ spec = describe "Perf" $ do
       line `shouldSatisfy` ("copies 0," `isInfixOf`)
       line `shouldSatisfy` ("presents 0;" `isInfixOf`)
       line `shouldSatisfy` ("fps 0.0" `isInfixOf`)
+
+  describe "perfNumbers" $ do
+    it "tells the frame which a hundredth of the frames are slower than" $ do
+      let perf = foldr noteFrame emptyPerf (replicate 98 0.01 ++ [0.05, 0.09])
+      lookup "frame_p99_ms" (perfNumbers perf) `shouldBe` Just 50
+      lookup "frame_p95_ms" (perfNumbers perf) `shouldBe` Just 10
+    it "tells 0 for the percentiles when there is no frame" $
+      lookup "frame_p99_ms" (perfNumbers emptyPerf) `shouldBe` Just 0
+    it "tells nothing of the collector when the runtime system does not count" $
+      lookup "gc_ms" (perfNumbers second) `shouldBe` Nothing
+    it "tells what the collector took and what was allocated since the start" $ do
+      let perf = noteRts (Rts 5000000 7 (3 * 1048576)) (noteRts (Rts 1000000 5 1048576) emptyPerf)
+      lookup "gc_ms" (perfNumbers perf) `shouldBe` Just 4
+      lookup "gcs" (perfNumbers perf) `shouldBe` Just 2
+      lookup "alloc_mib" (perfNumbers perf) `shouldBe` Just 2
+    it "goes on from where the runtime system was when it starts again" $ do
+      let perf = restart (noteRts (Rts 5000000 7 1048576) (noteRts (Rts 1000000 5 1048576) emptyPerf))
+      lookup "gc_ms" (perfNumbers (noteRts (Rts 6000000 8 2097152) perf)) `shouldBe` Just 1

@@ -31,11 +31,16 @@ module Simula.Bench
     doneLine,
     Sample (..),
     parseSample,
+    describeTotals,
+    parseTotals,
+    parseProcessStat,
+    parseContextSwitches,
 
     -- * The table
     Row (..),
     summarize,
     renderTable,
+    renderTotals,
     problems,
   )
 where
@@ -245,6 +250,48 @@ describeSample name scale numbers =
 doneLine :: String
 doneLine = benchPrefix ++ "done"
 
+-- | The line for what the whole run came to, which the runtime system of Haskell has counted (see
+-- "GHC.Stats"), given the scale. The same words as the numbers of a second.
+describeTotals :: Int -> [(String, Double)] -> String
+describeTotals scale numbers =
+  benchPrefix ++ "totals scale=" ++ show scale ++ concat [' ' : key ++ "=" ++ showFFloat (Just 3) value "" | (key, value) <- numbers]
+
+-- | Reads a line which 'describeTotals' has made: the scale and the numbers. Nothing for any other line.
+parseTotals :: String -> Maybe (Int, [(String, Double)])
+parseTotals line = do
+  rest <- stripPrefix (benchPrefix ++ "totals ") (dropWhile (/= '[') line)
+  fields <- mapM pair (words rest)
+  scale <- lookup "scale" fields >>= readMaybe
+  pure (scale, [(key, value) | (key, text) <- fields, key /= "scale", Just value <- [readMaybe text]])
+  where
+    pair word = case break (== '=') word of
+      (key, '=' : value) | not (null key) -> Just (key, value)
+      _ -> Nothing
+
+-- | What the system says of a process in @/proc/<pid>/stat@: the user and system time in clock
+-- ticks, and the page faults which did not read the disk and which did. The name of the process
+-- (in parentheses) may hold spaces, so the fields are counted from the last parenthesis.
+parseProcessStat :: String -> Maybe (Int, Int, Int, Int)
+parseProcessStat text = case words (afterLastParenthesis text) of
+  fields | length fields >= 13 -> do
+    minor <- readMaybe (fields !! 7)
+    major <- readMaybe (fields !! 9)
+    user <- readMaybe (fields !! 11)
+    system <- readMaybe (fields !! 12)
+    pure (user, system, minor, major)
+  _ -> Nothing
+  where
+    afterLastParenthesis t = reverse (takeWhile (/= ')') (reverse t))
+
+-- | What the system says in @/proc/<pid>/status@ of how often the process was put aside: the
+-- times it gave up the processor itself, and the times it was made to.
+parseContextSwitches :: String -> Maybe (Int, Int)
+parseContextSwitches text = (,) <$> field "voluntary_ctxt_switches:" <*> field "nonvoluntary_ctxt_switches:"
+  where
+    field name = case [rest | line <- lines text, Just rest <- [stripPrefix name line]] of
+      (rest : _) -> readMaybe (filter (/= ' ') (filter (/= '\t') rest))
+      [] -> Nothing
+
 -- | A second of a phase.
 data Sample = Sample
   { samplePhase :: String,
@@ -278,6 +325,10 @@ data Row = Row
     rowFpsLowest :: Double,
     -- | The longest frame of all of them, in milliseconds
     rowFrameWorst :: Double,
+    -- | The frame which only a twentieth, and a hundredth, of the frames of a second are slower than,
+    -- in milliseconds, averaged over the seconds of the phase
+    rowFrameP95 :: Double,
+    rowFrameP99 :: Double,
     rowGpuAverage :: Double,
     rowGpuWorst :: Double,
     rowWorkAverage :: Double,
@@ -286,7 +337,11 @@ data Row = Row
     -- | How many frames of windows were shown each second, on the average
     rowPresents :: Double,
     -- | How many windows of clients were there, on the average
-    rowShown :: Double
+    rowShown :: Double,
+    -- | The milliseconds the garbage collector took each second, and the MiB allocated each second;
+    -- 0 when the runtime system did not count
+    rowGcMs :: Double,
+    rowAllocMib :: Double
   }
   deriving (Eq, Show)
 
@@ -306,12 +361,16 @@ summarize samples =
           rowFpsAverage = mean (values "fps" used),
           rowFpsLowest = lowest (values "fps" used),
           rowFrameWorst = highest (values "frame_worst_ms" used),
+          rowFrameP95 = mean (values "frame_p95_ms" used),
+          rowFrameP99 = mean (values "frame_p99_ms" used),
           rowGpuAverage = mean (values "render_gpu_avg_ms" used),
           rowGpuWorst = highest (values "render_gpu_worst_ms" used),
           rowWorkAverage = mean (values "work_avg_ms" used),
           rowCopyMib = mean (values "copy_mib" used),
           rowPresents = mean (values "presents" used),
-          rowShown = mean (values "windows" used)
+          rowShown = mean (values "windows" used),
+          rowGcMs = mean (values "gc_ms" used),
+          rowAllocMib = mean (values "alloc_mib" used)
         }
     values key = mapMaybe (lookup key . sampleNumbers)
     mean [] = 0
@@ -369,23 +428,38 @@ renderTable :: [Row] -> String
 renderTable rows = unlines (map line (header : map cells (sortOn rowScale' rows)))
   where
     rowScale' = rowScale
-    header = ["scale", "phase", "secs", "fps avg", "fps low", "frame worst ms", "gpu avg ms", "gpu worst ms", "work avg ms", "copy MiB/s", "frames/s", "windows"]
+    header = ["scale", "phase", "secs", "fps avg", "fps low", "frame p95 ms", "frame p99 ms", "frame worst ms", "gpu avg ms", "gpu worst ms", "work avg ms", "copy MiB/s", "frames/s", "windows", "gc ms/s", "alloc MiB/s"]
     cells r =
       [ show (rowScale r),
         rowPhase r,
         show (rowSamples r),
         one (rowFpsAverage r),
         one (rowFpsLowest r),
+        one (rowFrameP95 r),
+        one (rowFrameP99 r),
         one (rowFrameWorst r),
         one (rowGpuAverage r),
         one (rowGpuWorst r),
         one (rowWorkAverage r),
         one (rowCopyMib r),
         one (rowPresents r),
-        one (rowShown r)
+        one (rowShown r),
+        one (rowGcMs r),
+        one (rowAllocMib r)
       ]
     one value = showFFloat (Just 1) value ""
     widths = [maximum (map length column) | column <- columns (header : map cells rows)]
     columns table = [map (!! i) table | i <- [0 .. length header - 1]]
     line cellsOfRow = unwords [pad width cell | (width, cell) <- zip widths cellsOfRow]
     pad width cell = replicate (width - length cell) ' ' ++ cell
+
+-- | What every run came to as a whole, a row for every scale and a column for every name which
+-- any of them has, in the order they first come in. A run which lacks one has a dash there.
+renderTotals :: [(Int, [(String, Double)])] -> String
+renderTotals runs = unlines (map line (header : map cells runs))
+  where
+    names = nub (concatMap (map fst . snd) runs)
+    header = "scale" : names
+    cells (scale, numbers) = show scale : [maybe "-" (\value -> showFFloat (Just 1) value "") (lookup name numbers) | name <- names]
+    widths = [maximum (map length column) | column <- [map (!! i) (header : map cells runs) | i <- [0 .. length header - 1]]]
+    line cellsOfRow = unwords [replicate (width - length cell) ' ' ++ cell | (width, cell) <- zip widths cellsOfRow]
