@@ -32,6 +32,8 @@ module Wlroots.Buffer
     Plane (..),
     bufferDmabuf,
     dmabufReady,
+    dmabufFenceFd,
+    closeFenceFd,
     dmabufCopyBgra,
     dmabufTryCopyBgra,
   )
@@ -397,6 +399,27 @@ dmabufReady attributes = liftIO $ case dmabufPlanes attributes of
             c_poll watched 1 0
           _ <- c_close (fromIntegral syncFd)
           pure (waiting /= 0)
+
+-- | The fence of whoever is drawing on the DMA-BUF, as a descriptor which can be read once the
+-- drawing is finished (a sync file), for an event loop to watch. The caller closes it, with 'closeFenceFd'.
+-- Nothing when the buffer cannot give it (it has not one plane, or the kernel cannot say).
+dmabufFenceFd :: (MonadIO m) => Dmabuf -> m (Maybe Int)
+dmabufFenceFd attributes = liftIO $ case dmabufPlanes attributes of
+  Plane fd _ _ : _ -> allocaBytes #{size struct dma_buf_export_sync_file} $ \request -> do
+    fillBytes request 0 #{size struct dma_buf_export_sync_file}
+    pokeByteOff request #{offset struct dma_buf_export_sync_file, flags} (#{const DMA_BUF_SYNC_READ} :: Word32)
+    pokeByteOff request #{offset struct dma_buf_export_sync_file, fd} (-1 :: Int32)
+    result <- c_ioctl (fromIntegral fd) #{const DMA_BUF_IOCTL_EXPORT_SYNC_FILE} request
+    if result < 0
+      then pure Nothing
+      else do
+        syncFd <- peekByteOff request #{offset struct dma_buf_export_sync_file, fd} :: IO Int32
+        pure (if syncFd < 0 then Nothing else Just (fromIntegral syncFd))
+  [] -> pure Nothing
+
+-- | Closes a descriptor which 'dmabufFenceFd' gave.
+closeFenceFd :: (MonadIO m) => Int -> m ()
+closeFenceFd fd = liftIO (void (c_close (fromIntegral fd)))
 
 foreign import ccall safe "hswlr_dmabuf_copy_bgra"
   c_dmabufCopyBgra ::

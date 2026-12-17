@@ -209,6 +209,12 @@ data Window = Window
     windowCooldown :: Int,
     -- | Whether the client has committed something which is not shown yet
     windowDirty :: Bool,
+    -- | The buffer whose fence is waited for, so that it can be shown once the client has finished
+    -- drawing on it, and not be let go of when a newer one comes (see 'awaitFence')
+    windowFence :: Maybe Fence,
+    -- | A buffer whose fence has finished, which is shown before any newer one, and which is
+    -- locked until it is
+    windowReady :: Maybe (Ptr Buffer),
     -- | How many copies of pixels in a row have failed, for the log
     windowCopyFailures :: Int,
     -- | Whether a window which follows the head has been put in its place yet. It
@@ -221,6 +227,10 @@ data Window = Window
     windowZoom :: Float,
     windowListeners :: [Listener]
   }
+
+-- | A fence which the event loop watches: the buffer it is of, which is locked while it is
+-- waited for, the descriptor of the fence, and the source on the event loop.
+data Fence = Fence (Ptr Buffer) Int FdSource
 
 -- | A window which the pointer holds, to move it.
 data Grab = Grab
@@ -235,7 +245,7 @@ data Grab = Grab
 -- | A window which has not been shown yet.
 newWindow :: WindowId -> Kind -> Maybe WindowId -> Ptr Surface -> [Listener] -> Window
 newWindow identifier kind parentId surface =
-  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing Nothing [] False 0 False 0 False Nothing 1
+  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing Nothing [] False 0 False Nothing Nothing 0 False Nothing 1
 
 -- | What changes while the compositor runs.
 data State = State
@@ -1385,6 +1395,15 @@ dropView w identifier = do
     forgetImports w imports
   releaseBuffer w identifier
   releaseReading w identifier
+  releaseFence w identifier
+
+-- | Stops waiting for the fence of the window, and lets go of the buffers which were kept for it.
+releaseFence :: (MonadIO m) => Server -> WindowId -> m ()
+releaseFence w identifier = do
+  held <- takeFromWindow w identifier (\x -> (x {windowFence = Nothing, windowReady = Nothing}, (windowFence x, windowReady x)))
+  forM_ held $ \(fence, ready) -> do
+    forM_ fence $ \(Fence buffer fd source) -> removeSource source >> closeFenceFd fd >> bufferUnlock buffer
+    forM_ ready bufferUnlock
 
 forgetImports :: (MonadIO m) => Server -> [(Ptr Buffer, Imported, Listener)] -> m ()
 forgetImports w imports = forM_ imports $ \(_, imported, listener) -> do
@@ -1405,20 +1424,36 @@ releaseReading w identifier = do
   reading <- takeFromWindow w identifier (\x -> (x {windowReading = Nothing}, windowReading x))
   mapM_ (mapM_ (unlockLater (presenter w))) reading
 
--- | Shows what the client has committed.
+-- | Shows what the client has committed. A buffer whose fence has finished while it was waited for
+-- (see 'awaitFence') is shown first, even if the client has committed a newer one since: the newer
+-- one is the same kind of frame, still being drawn.
 upload :: Server -> WindowId -> GodotM ()
 upload w identifier = withWindow w identifier $ \window ->
   case (windowDirty window, windowShown window, windowBuffer window) of
-    (True, Just shown, Just current) -> do
+    (True, Just shown, Just newest) -> do
+      let current = fromMaybe newest (windowReady window)
       attributes <- bufferDmabuf current
       (done, ms) <- measure w $ case attributes of
-        Just dmabuf -> presentDmabuf w identifier shown current dmabuf
+        Just dmabuf -> presentDmabuf w identifier shown current dmabuf (isJust (windowReady window))
         Nothing -> presentShared w identifier shown current "shared memory buffer" (bufferTryCopyBgra current) >> pure True
       -- A frame which cannot be shown yet is tried again with the next one
       when done $ do
         notePerf w (notePresent ms)
-        modifyWindow w identifier (\x -> x {windowDirty = False})
-    _ -> pure ()
+        forM_ (windowReady window) $ \ready -> do
+          -- The lock which the buffer was waited with passes to the GPU when it was imported, and
+          -- is let go of otherwise
+          now <- readState w
+          let reading = findWindow identifier (windows now) >>= windowReading
+          when (reading /= Just ready) (bufferUnlock ready)
+          modifyWindow w identifier (\x -> x {windowReady = Nothing})
+        if maybe True (== newest) (windowReady window)
+          then modifyWindow w identifier (\x -> x {windowDirty = False})
+          else -- The newer buffer is still to be shown, so its fence is waited for now, and not in the next frame
+            bufferDmabuf newest >>= mapM_ (awaitFence w identifier newest)
+    _ -> forM_ (windowReady window) $ \ready -> do
+      -- Nothing is to be shown any more (the window is not, or what was waited for was shown)
+      bufferUnlock ready
+      modifyWindow w identifier (\x -> x {windowReady = Nothing})
 
 -- | What the window shows now, if anything.
 viewOf :: (MonadIO m) => Server -> WindowId -> m (Maybe View)
@@ -1538,15 +1573,16 @@ noteCopyResult w identifier what size result = do
 -- | Shows a DMA-BUF: the GPU reads the memory of the client, which is kept
 -- locked while it does. If the GPU of Godot cannot take the buffer, or the import
 -- is switched off, the pixels are copied through the CPU instead. Returns False
--- when the client has not finished drawing, so that the frame has to wait.
-presentDmabuf :: Server -> WindowId -> Shown -> Ptr Buffer -> Dmabuf -> GodotM Bool
-presentDmabuf w identifier shown current attributes = do
+-- when the client has not finished drawing, so that the frame has to wait. A buffer which has been
+-- waited for ('awaitFence') is not asked again.
+presentDmabuf :: Server -> WindowId -> Shown -> Ptr Buffer -> Dmabuf -> Bool -> GodotM Bool
+presentDmabuf w identifier shown current attributes awaited = do
   working <- importWorks <$> readState w
   -- A client which draws with a GPU commits before the GPU is done. Showing the
   -- buffer then would show a frame which is half drawn.
-  finished <- dmabufReady attributes
+  finished <- if awaited then pure True else dmabufReady attributes
   if not finished
-    then pure False
+    then awaitFence w identifier current attributes >> pure False
     else
       if copyOnly w || not working
         then copyDmabuf
@@ -1598,12 +1634,47 @@ presentDmabuf w identifier shown current attributes = do
       -- passes to it. The one before it may go once the frames which could still
       -- read it are over, unless it is the same.
       previous <- takeFromWindow w identifier $ \x ->
-        (x {windowView = Just (View texture size units Nothing), windowReading = Just current, windowBuffer = Nothing}, windowReading x)
+        (x {windowView = Just (View texture size units Nothing), windowReading = Just current, windowBuffer = if windowBuffer x == Just current then Nothing else windowBuffer x}, windowReading x)
       forM_ (join previous) $ \before ->
         if before == current
           then bufferUnlock before
           else unlockLater (presenter w) before
       pure True
+
+-- | A buffer which the client has not finished drawing on is not shown, and is not let go of
+-- either: its fence is put on the event loop, and once it is signalled the buffer is the one
+-- which is shown next. Waiting only for the newest buffer of the client does not work for one
+-- which commits a new buffer every frame, as every one of them is still being drawn on when it
+-- is looked at, and is let go of when the next comes. Only one fence is waited for at a time, so
+-- that the buffers which are locked are few.
+awaitFence :: Server -> WindowId -> Ptr Buffer -> Dmabuf -> GodotM ()
+awaitFence w identifier current attributes = do
+  waiting <- maybe False (isJust . windowFence) . findWindow identifier . windows <$> readState w
+  unless waiting $ do
+    found <- dmabufFenceFd attributes
+    forM_ found $ \fd -> do
+      bufferLock current
+      source <- addReadable (loop w) fd (fenceFinished w identifier current fd)
+      case source of
+        Just watched -> modifyWindow w identifier (\x -> x {windowFence = Just (Fence current fd watched)})
+        Nothing -> bufferUnlock current >> closeFenceFd fd
+
+-- | The fence which was waited for is signalled, so the buffer is the next to show. It is not
+-- looked at again after this: once the buffer is imported, the fences which the kernel keeps for it
+-- include those of the jobs of the engine which draws with it, which are never all over when it
+-- is looked at.
+fenceFinished :: Server -> WindowId -> Ptr Buffer -> Int -> GodotM ()
+fenceFinished w identifier buffer fd = do
+  taken <- takeFromWindow w identifier $ \x -> (x {windowFence = Nothing}, windowFence x)
+  forM_ (join taken) $ \(Fence _ _ source) -> removeSource source
+  closeFenceFd fd
+  -- A window which is gone has no one to show it to
+  present <- isJust . findWindow identifier . windows <$> readState w
+  if present
+    then do
+      older <- takeFromWindow w identifier $ \x -> (x {windowReady = Just buffer}, windowReady x)
+      forM_ (join older) bufferUnlock
+    else bufferUnlock buffer
 
 -- | The buffer has been destroyed, so the image which was made of it is not
 -- needed any more.
