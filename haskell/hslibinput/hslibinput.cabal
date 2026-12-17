@@ -29,6 +29,6 @@ library
 
   c-sources:         cbits/hslibinput.c
   include-dirs:      cbits
-  cc-options:        -Wall -Wextra
+  cc-options:        -Wall -Wextra -Wno-discarded-qualifiers
   pkgconfig-depends: libinput, libseat, libudev
   default-language:  Haskell2010
