@@ -49,6 +49,7 @@ library
     Wlroots.Generated
     Wlroots.Internal
     Wlroots.Keeper
+
   build-depends:
     , base
     , unliftio-core

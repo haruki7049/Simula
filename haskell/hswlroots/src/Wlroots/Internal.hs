@@ -12,8 +12,9 @@ import System.IO (hPutStrLn, stderr)
 -- | Runs a callback which C calls, and gives the fallback if it throws: a Haskell
 -- exception cannot cross into C. The exception is reported on the standard error.
 guarded :: String -> a -> IO a -> IO a
-guarded name fallback action =
-  try action >>= \result -> case result of
+guarded name fallback action = do
+  result <- try action
+  case result of
     Right value -> pure value
     Left exception -> do
       hPutStrLn stderr ("[hswlroots] " ++ name ++ " failed: " ++ show (exception :: SomeException))
