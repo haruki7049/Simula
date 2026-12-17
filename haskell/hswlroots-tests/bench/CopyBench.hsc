@@ -16,6 +16,8 @@ module Main (main) where
 #include <linux/dma-buf.h>
 #include <linux/udmabuf.h>
 #include <gbm.h>
+#include <xf86drm.h>
+#include <amdgpu_drm.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -26,7 +28,7 @@ import Data.Bits ((.|.))
 import Data.List (sort)
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString, withCString)
-import Foreign.C.Types (CInt (..), CSize (..))
+import Foreign.C.Types (CInt (..), CSize (..), CULong (..))
 import Foreign.Marshal.Alloc (allocaBytes, free, mallocBytes)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
@@ -139,6 +141,51 @@ foreign import capi unsafe "gbm.h gbm_create_device" c_gbmCreateDevice :: CInt -
 foreign import capi unsafe "gbm.h gbm_bo_create" c_gbmBoCreate :: P -> Word32 -> Word32 -> Word32 -> Word32 -> IO P
 foreign import capi unsafe "gbm.h gbm_bo_get_fd" c_gbmBoGetFd :: P -> IO CInt
 foreign import capi unsafe "gbm.h gbm_bo_get_stride" c_gbmBoGetStride :: P -> IO Word32
+foreign import capi unsafe "sys/ioctl.h ioctl" c_ioctlGem :: CInt -> CULong -> P -> IO CInt
+foreign import capi unsafe "xf86drm.h drmPrimeHandleToFD" c_drmPrimeHandleToFD :: CInt -> Word32 -> Word32 -> Ptr CInt -> IO CInt
+
+-- | Buffers which the amdgpu kernel driver is asked for directly, where GBM gives VRAM only: memory
+-- of the GTT domain (system memory which the GPU reaches), cached and write-combined. The placement
+-- is told by the fdinfo of the render node, as for GBM. Gives the name, the descriptor and the stride.
+amdgpuBuffers :: Int -> Int -> IO [(String, CInt, Int)]
+amdgpuBuffers width height = do
+  node <- withCString "/dev/dri/renderD128" $ \path -> c_open path #{const O_RDWR}
+  if node < 0
+    then pure []
+    else
+      fmap concat . mapM (try' node) $
+        [ ("amdgpu-gtt-cached", #{const AMDGPU_GEM_DOMAIN_GTT}, 0),
+          ("amdgpu-gtt-uswc", #{const AMDGPU_GEM_DOMAIN_GTT}, #{const AMDGPU_GEM_CREATE_CPU_GTT_USWC})
+        ]
+  where
+    stride = width * 4
+    size = stride * height
+    try' node (name, domain, flags) =
+      allocaBytes #{size union drm_amdgpu_gem_create} $ \request -> do
+        forM_ [0 .. #{size union drm_amdgpu_gem_create} - 1] $ \i -> pokeByteOff request i (0 :: Word8)
+        pokeByteOff request #{offset struct drm_amdgpu_gem_create_in, bo_size} (fromIntegral size :: Word64)
+        pokeByteOff request #{offset struct drm_amdgpu_gem_create_in, alignment} (4096 :: Word64)
+        pokeByteOff request #{offset struct drm_amdgpu_gem_create_in, domains} (domain :: Word64)
+        pokeByteOff request #{offset struct drm_amdgpu_gem_create_in, domain_flags} (flags :: Word64)
+        created <- c_ioctlGem node #{const DRM_IOCTL_AMDGPU_GEM_CREATE} request
+        if created /= 0
+          then printf "# %s: not allocated\n" name >> pure []
+          else do
+            handle <- peekByteOff request #{offset struct drm_amdgpu_gem_create_out, handle} :: IO Word32
+            allocaBytes 4 $ \fdOut -> do
+              exported <- c_drmPrimeHandleToFD node handle (#{const DRM_CLOEXEC} .|. #{const O_RDWR}) fdOut
+              fd <- peekElemOff fdOut 0
+              if exported /= 0
+                then printf "# %s: no DMA-BUF\n" name >> pure []
+                else do
+                  mapped <- c_mmap nullPtr (fromIntegral size) (#{const PROT_READ} .|. #{const PROT_WRITE}) #{const MAP_SHARED} fd 0
+                  if mapped == nullPtr `plusPtr` (-1)
+                    then printf "# %s: the DMA-BUF cannot be mapped for writing\n" name >> pure []
+                    else do
+                      fill (castPtr mapped) width height width
+                      _ <- c_munmap mapped (fromIntegral size)
+                      printf "# %s %dx%d: stride %d\n" name width height stride
+                      pure [(name, fd, stride)]
 
 -- | Buffers of the GPU, made through GBM on the render node, filled by the CPU through a mapping of the
 -- DMA-BUF. Where the memory is (VRAM or GTT, which is system memory the GPU reaches) is told by how much
@@ -262,7 +309,7 @@ main = do
       forM_ [0 .. height - 1] $ \y -> forM_ [0 .. width - 1] $ \x -> testBufferSet buffer x y (pixelOf x y)
       plain <- memoryFd width height False
       real <- udmabufFd width height
-      gpu <- gbmBuffers width height format
+      gpu <- (++) <$> gbmBuffers width height format <*> amdgpuBuffers width height
       let dmabuf fd = dmabufS fd strideBytes
           dmabufS fd stride = Dmabuf width height format 0 [Plane (fromIntegral fd) 0 stride]
           sources =
@@ -271,7 +318,7 @@ main = do
             ]
               ++ [(name', \box dst -> (dmabufTryCopyBgra (dmabufS fd stride) dst strideBytes (toBox box) >>= pure . status, dmabufCopy (dmabufS fd stride) dst strideBytes box)) | (name', fd, stride) <- gpu]
               ++ [("dmabuf-udmabuf", \box dst -> (dmabufTryCopyBgra (dmabuf fd) dst strideBytes (toBox box) >>= pure . status, dmabufCopy (dmabuf fd) dst strideBytes box)) | Just fd <- [real]]
-      forM_ boxes $ \box -> forM_ [source | source@(name, _) <- sources, null arguments || take 3 name == "gbm"] $ \(name, make) -> do
+      forM_ boxes $ \box -> forM_ [source | source@(name, _) <- sources, null arguments || take 3 name `elem` ["gbm", "amd"]] $ \(name, make) -> do
         let size = strideBytes * height
         destinationC <- mallocBytes size
         destinationH <- mallocBytes size
