@@ -1,7 +1,7 @@
 {-# LANGUAGE CApiFFI #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
 
--- | Measures the copy of pixels out of the buffers of clients, which is still C in hswlroots
+-- | Measures the copy of pixels out of the buffers of clients, which stays C in hswlroots
 -- (@cbits/hswlroots.c@), against a version of it written in Haskell. This is a measurement and
 -- nothing more: the bindings use the C version. The Haskell version lives here, not in the library.
 --

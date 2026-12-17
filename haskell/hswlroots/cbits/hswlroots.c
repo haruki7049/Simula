@@ -1,7 +1,7 @@
 // The copies of pixels out of the buffers of the clients, which are the one part of the bindings
-// which is still in C: whether they are to be written in Haskell is for the maintainer to say,
-// after the measurements of the port. Everything else is in the modules of Wlroots, with hsc2hs
-// and foreign import capi.
+// which stays in C: the maintainer decided so after measuring a version in Haskell against this one
+// (`hswlroots-copy-bench` in hswlroots-tests). Everything else is in the modules of Wlroots, with
+// hsc2hs and foreign import capi.
 
 #include <errno.h>
 #include <stdint.h>
