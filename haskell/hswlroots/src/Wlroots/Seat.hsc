@@ -200,10 +200,10 @@ foreign import capi safe "wlr/interfaces/wlr_keyboard.h wlr_keyboard_notify_key"
 foreign import capi safe "wlr/interfaces/wlr_keyboard.h wlr_keyboard_finish"
   c_keyboardFinish :: Ptr () -> IO ()
 
-foreign import capi unsafe "wlr/types/wlr_keyboard.h wlr_keyboard_set_keymap"
+foreign import capi safe "wlr/types/wlr_keyboard.h wlr_keyboard_set_keymap"
   c_keyboardSetKeymap :: Ptr () -> Ptr () -> IO CBool
 
-foreign import capi unsafe "wlr/types/wlr_keyboard.h wlr_keyboard_set_repeat_info"
+foreign import capi safe "wlr/types/wlr_keyboard.h wlr_keyboard_set_repeat_info"
   c_keyboardSetRepeatInfo :: Ptr () -> Int -> Int -> IO ()
 
 foreign import capi unsafe "xkbcommon/xkbcommon.h xkb_context_new"
