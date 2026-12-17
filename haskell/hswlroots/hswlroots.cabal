@@ -40,6 +40,7 @@ library
     Wlroots.Render
     Wlroots.Seat
     Wlroots.ShortcutsInhibit
+    Wlroots.SyncObj
     Wlroots.Wayland
     Wlroots.XdgShell
     Wlroots.Xwayland

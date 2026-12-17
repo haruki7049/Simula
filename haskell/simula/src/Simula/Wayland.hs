@@ -28,6 +28,7 @@ where
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
 import Control.Monad (filterM, forM, forM_, join, unless, void, when, (>=>))
+import Data.Bits (complement, shiftR, (.&.), (.|.))
 import Data.ByteString qualified as B
 import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Either (isRight)
@@ -38,7 +39,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
-import Data.Word (Word32, Word8)
+import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Error (errnoToIOError)
 import Foreign.C.Types (CInt)
 import Foreign.Marshal.Alloc (allocaBytes)
@@ -121,6 +122,8 @@ import Simula.Wayland.Vulkan (Image (..), initVulkan, probeDmabuf, renderNode)
 import Simula.Window
 import System.Environment (getEnvironment)
 import System.IO (hPutStrLn, stderr)
+import System.Posix.IO (OpenFileFlags (..), OpenMode (ReadWrite), defaultFileFlags, openFd)
+import System.Posix.Types (Fd)
 import System.Process (CreateProcess (..), createProcess, proc, waitForProcess)
 import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Wlroots.Buffer
@@ -129,6 +132,7 @@ import Wlroots.LayerShell
 import Wlroots.Output
 import Wlroots.Seat
 import Wlroots.ShortcutsInhibit
+import Wlroots.SyncObj
 import Wlroots.Wayland
 import Wlroots.XdgShell
 import Wlroots.Xwayland
@@ -215,6 +219,9 @@ data Window = Window
     -- | A buffer whose fence has finished, which is shown before any newer one, and which is
     -- locked until it is
     windowReady :: Maybe (Ptr Buffer),
+    -- | The acquire point of the latest buffer, if its client uses explicit synchronization, as a sync
+    -- file (see 'Wlroots.SyncObj.surfaceAcquireFence'): the buffer it is of, and the descriptor
+    windowAcquire :: Maybe (Ptr Buffer, Int),
     -- | How many copies of pixels in a row have failed, for the log
     windowCopyFailures :: Int,
     -- | Whether a window which follows the head has been put in its place yet. It
@@ -245,7 +252,7 @@ data Grab = Grab
 -- | A window which has not been shown yet.
 newWindow :: WindowId -> Kind -> Maybe WindowId -> Ptr Surface -> [Listener] -> Window
 newWindow identifier kind parentId surface =
-  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing Nothing [] False 0 False Nothing Nothing 0 False Nothing 1
+  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing Nothing [] False 0 False Nothing Nothing Nothing 0 False Nothing 1
 
 -- | What changes while the compositor runs.
 data State = State
@@ -444,10 +451,24 @@ offerDmabuf displayPtr = do
   offered <- case probe of
     Right () | node /= 0 -> (/= nullPtr) <$> linuxDmabufCreate displayPtr node
     _ -> pure False
+  -- Clients which draw with a GPU may then say when they have finished by a point of a timeline, which
+  -- tells more than the fences of the buffer do (see "Wlroots.SyncObj")
+  when (offered && node /= 0) $ do
+    opened <- liftIO (try (openFd (renderNodePath node) ReadWrite defaultFileFlags {cloexec = True}) :: IO (Either IOException Fd))
+    case opened of
+      -- The descriptor is kept open for as long as the process runs
+      Right fd -> do
+        explicit <- syncobjManagerCreate displayPtr (fromIntegral fd)
+        say ("[WAYLAND] Explicit synchronization is " ++ (if explicit then "offered" else "not offered (the DRM device does not take it)"))
+      Left failure -> say ("[WAYLAND] Explicit synchronization is not offered (" ++ show failure ++ ")")
   unless offered $ say ("[WAYLAND] " ++ reason probe ++ "; clients draw in shared memory")
   pure (isRight probe)
   where
     reason = either (\code -> "This GPU does not take DMA-BUFs (code " ++ show code ++ ")") (const "There is no DRM render node, so DMA-BUFs are not offered")
+
+-- | The path of the render node with the given @dev_t@: @/dev/dri/renderD@ and its minor number.
+renderNodePath :: Word64 -> FilePath
+renderNodePath device = "/dev/dri/renderD" ++ show ((device .&. 0xff) .|. ((device `shiftR` 12) .&. complement 0xff))
 
 -- | The shader of the windows. The texture is that of the client, in sRGB with
 -- the alpha premultiplied, and comes out as it is: it is made linear for the
@@ -1139,6 +1160,12 @@ onCommit w identifier = withWindow w identifier $ \window -> do
       units <- surfaceUnitsOf (windowSurface window)
       mapM_ bufferLock current
       releaseBuffer w identifier
+      -- A client which uses explicit synchronization says when it has finished drawing, and is told
+      -- when the buffer has been let go of, with points of timelines, and not by the fences of the buffer
+      acquire <- maybe (pure Nothing) (\buffer -> fmap (buffer,) <$> surfaceAcquireFence (windowSurface window)) current
+      forM_ current (signalRelease (windowSurface window))
+      older <- takeFromWindow w identifier (\x -> (x {windowAcquire = acquire}, windowAcquire x))
+      forM_ (join older) (closeFenceFd . snd)
       modifyWindow w identifier (\x -> x {windowBuffer = current, windowScale = scale, windowUnits = units, windowDirty = True})
 
 -- | The surface is ready to be shown: a window gets a quad in front of the player.
@@ -1400,8 +1427,9 @@ dropView w identifier = do
 -- | Stops waiting for the fence of the window, and lets go of the buffers which were kept for it.
 releaseFence :: (MonadIO m) => Server -> WindowId -> m ()
 releaseFence w identifier = do
-  held <- takeFromWindow w identifier (\x -> (x {windowFence = Nothing, windowReady = Nothing}, (windowFence x, windowReady x)))
-  forM_ held $ \(fence, ready) -> do
+  held <- takeFromWindow w identifier (\x -> (x {windowFence = Nothing, windowReady = Nothing, windowAcquire = Nothing}, (windowFence x, windowReady x, windowAcquire x)))
+  forM_ held $ \(fence, ready, acquire) -> do
+    forM_ acquire (closeFenceFd . snd)
     forM_ fence $ \(Fence buffer fd source) -> removeSource source >> closeFenceFd fd >> bufferUnlock buffer
     forM_ ready bufferUnlock
 
@@ -1449,7 +1477,7 @@ upload w identifier = withWindow w identifier $ \window ->
         if maybe True (== newest) (windowReady window)
           then modifyWindow w identifier (\x -> x {windowDirty = False})
           else -- The newer buffer is still to be shown, so its fence is waited for now, and not in the next frame
-            bufferDmabuf newest >>= mapM_ (awaitFence w identifier newest)
+            bufferDmabuf newest >>= mapM_ (\dmabuf -> takeAcquire w identifier newest >>= awaitFence w identifier newest dmabuf)
     _ -> forM_ (windowReady window) $ \ready -> do
       -- Nothing is to be shown any more (the window is not, or what was waited for was shown)
       bufferUnlock ready
@@ -1580,9 +1608,16 @@ presentDmabuf w identifier shown current attributes awaited = do
   working <- importWorks <$> readState w
   -- A client which draws with a GPU commits before the GPU is done. Showing the
   -- buffer then would show a frame which is half drawn.
-  finished <- if awaited then pure True else dmabufReady attributes
+  explicit <- takeAcquire w identifier current
+  finished <- case (awaited, explicit) of
+    (True, found) -> mapM_ closeFenceFd found >> pure True
+    (False, Just fd) -> do
+      signalled <- fenceSignalled fd
+      when signalled (closeFenceFd fd)
+      pure signalled
+    (False, Nothing) -> dmabufReady attributes
   if not finished
-    then awaitFence w identifier current attributes >> pure False
+    then awaitFence w identifier current attributes explicit >> pure False
     else
       if copyOnly w || not working
         then copyDmabuf
@@ -1647,17 +1682,34 @@ presentDmabuf w identifier shown current attributes awaited = do
 -- which commits a new buffer every frame, as every one of them is still being drawn on when it
 -- is looked at, and is let go of when the next comes. Only one fence is waited for at a time, so
 -- that the buffers which are locked are few.
-awaitFence :: Server -> WindowId -> Ptr Buffer -> Dmabuf -> GodotM ()
-awaitFence w identifier current attributes = do
+awaitFence :: Server -> WindowId -> Ptr Buffer -> Dmabuf -> Maybe Int -> GodotM ()
+awaitFence w identifier current attributes explicit = do
   waiting <- maybe False (isJust . windowFence) . findWindow identifier . windows <$> readState w
-  unless waiting $ do
-    found <- dmabufFenceFd attributes
-    forM_ found $ \fd -> do
-      bufferLock current
-      source <- addReadable (loop w) fd (fenceFinished w identifier current fd)
-      case source of
-        Just watched -> modifyWindow w identifier (\x -> x {windowFence = Just (Fence current fd watched)})
-        Nothing -> bufferUnlock current >> closeFenceFd fd
+  if waiting
+    then -- One fence at a time: the acquire point is kept for when the wait is over
+      forM_ explicit $ \fd -> modifyWindow w identifier (\x -> x {windowAcquire = Just (current, fd)})
+    else do
+      -- The fence of the client when it uses explicit synchronization, the fences of the buffer if not
+      found <- maybe (dmabufFenceFd attributes) (pure . Just) explicit
+      forM_ found $ \fd -> do
+        bufferLock current
+        source <- addReadable (loop w) fd (fenceFinished w identifier current fd)
+        case source of
+          Just watched -> modifyWindow w identifier (\x -> x {windowFence = Just (Fence current fd watched)})
+          Nothing -> bufferUnlock current >> closeFenceFd fd
+
+-- | The acquire point which the buffer came with, if its client uses explicit synchronization. The
+-- caller has the descriptor from then on, and closes it.
+takeAcquire :: Server -> WindowId -> Ptr Buffer -> GodotM (Maybe Int)
+takeAcquire w identifier buffer =
+  join
+    <$> takeFromWindow
+      w
+      identifier
+      ( \x -> case windowAcquire x of
+          Just (acquired, fd) | acquired == buffer -> (x {windowAcquire = Nothing}, Just fd)
+          _ -> (x, Nothing)
+      )
 
 -- | The fence which was waited for is signalled, so the buffer is the next to show. It is not
 -- looked at again after this: once the buffer is imported, the fences which the kernel keeps for it
