@@ -127,7 +127,9 @@ foreign import ccall unsafe "hswlr_surface_mapped"
 surfaceMapped :: (MonadIO m) => Ptr Surface -> m Bool
 surfaceMapped surface = liftIO $ (/= 0) <$> c_surfaceMapped surface
 
-foreign import ccall unsafe "hswlr_surface_map_buffered"
+-- Safe, because mapping emits the signal of the map, whose listeners are Haskell: a call which is
+-- unsafe must not enter Haskell again (the RTS aborts, or hangs once a listener collects garbage).
+foreign import ccall safe "hswlr_surface_map_buffered"
   c_surfaceMapBuffered :: Ptr Surface -> IO CInt
 
 -- | Maps the surface if it has a buffer and is not mapped, which emits 'surfaceMap'. Returns whether it
