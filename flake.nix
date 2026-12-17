@@ -186,8 +186,14 @@
           };
 
           haskellProjects.default = {
-            # cabal2nix has no name for the pkg-config module libseat, which seatd provides
-            basePackages = pkgs.haskell.packages.ghc912.extend (_self: _super: { libseat = pkgs.seatd; });
+            # cabal2nix has no name for the pkg-config module libseat, which seatd provides, nor
+            # for gbm, which the benchmark of the pixel copies of hswlroots-tests uses (libgbm)
+            basePackages = pkgs.haskell.packages.ghc912.extend (
+              _self: _super: {
+                libseat = pkgs.seatd;
+                gbm = pkgs.libgbm;
+              }
+            );
 
             packages.gdext.source = inputs.gdext-hs + /packages/gdext;
             settings.gdext.extraBuildDepends = [ FIXED_GODOT ];
