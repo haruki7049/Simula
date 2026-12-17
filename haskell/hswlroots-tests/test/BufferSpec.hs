@@ -8,31 +8,8 @@ import Foreign.Marshal.Array (allocaArray, peekArray, pokeArray)
 import Foreign.Ptr (Ptr, plusPtr)
 import System.Posix.IO (closeFd, createPipe)
 import Test.Hspec
+import TestBuffer
 import Wlroots.Buffer
-
-foreign import ccall unsafe "test_buffer_create"
-  testBufferCreate :: Int -> Int -> Word32 -> IO (Ptr Buffer)
-
-foreign import ccall unsafe "test_buffer_set"
-  testBufferSet :: Ptr Buffer -> Int -> Int -> Word32 -> IO ()
-
-foreign import ccall unsafe "test_buffer_free"
-  testBufferFree :: Ptr Buffer -> IO ()
-
-foreign import ccall unsafe "test_buffer_create_unreadable"
-  testBufferCreateUnreadable :: Int -> Int -> IO (Ptr Buffer)
-
-foreign import ccall unsafe "test_buffer_free_unreadable"
-  testBufferFreeUnreadable :: Ptr Buffer -> IO ()
-
-foreign import ccall unsafe "test_buffer_destroyed_count"
-  testBufferDestroyedCount :: IO Int
-
-foreign import ccall unsafe "test_memfd_create"
-  testMemfdCreate :: Int -> IO Int
-
-foreign import ccall unsafe "test_memfd_set"
-  testMemfdSet :: Int -> Int -> Word32 -> IO ()
 
 -- | The FourCC codes of the formats
 argb8888, xrgb8888 :: Word32

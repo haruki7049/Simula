@@ -38,11 +38,11 @@ test-suite tests
     ClientSpec
     CompositorSpec
     Harness
+    TestBuffer
     TestClient
     WaylandSpec
 
   c-sources:
-    test/cbits/test_buffer.c
     test/cbits/test_client.c
     test/cbits/viewporter-protocol.c
     test/cbits/xdg-shell-protocol.c
