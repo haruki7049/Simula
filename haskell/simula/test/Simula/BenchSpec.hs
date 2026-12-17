@@ -114,6 +114,24 @@ spec = describe "Bench" $ do
     it "tells a phase with its distance" $
       describePhase (Phase "foot-near" (Just Foot) (Just 0.6) 15) `shouldSatisfy` ("name=foot-near distance=0.6 seconds=15.0" `isInfixOf`)
 
+  describe "the totals of a run" $ do
+    it "reads what describeTotals has written" $
+      parseTotals (describeTotals 2 [("gc_ms", 12.5), ("alloc_mib", 300)]) `shouldBe` Just (2, [("gc_ms", 12.5), ("alloc_mib", 300)])
+    it "does not take any other line for it" $
+      parseTotals "[BENCH] done" `shouldBe` Nothing
+    it "puts a dash where a run lacks a number" $ do
+      let table = renderTotals [(1, [("gc_ms", 1)]), (2, [("gc_ms", 2), ("gcs", 3)])]
+      table `shouldSatisfy` ("-" `isInfixOf`)
+      lines table `shouldSatisfy` ((== 3) . length)
+
+  describe "the numbers the system gives of a process" $ do
+    it "reads the time and the faults of /proc/<pid>/stat, whatever is in the name" $
+      parseProcessStat "42 (a b) c) S 1 2 3 4 5 6 70 8 90 10 1100 1200 0 0" `shouldBe` Just (1100, 1200, 70, 90)
+    it "reads how often the process was put aside" $
+      parseContextSwitches "Name:\tgodot\nvoluntary_ctxt_switches:\t12\nnonvoluntary_ctxt_switches:\t3\n" `shouldBe` Just (12, 3)
+    it "does not read what is not there" $
+      parseContextSwitches "Name:\tgodot\n" `shouldBe` Nothing
+
   describe "summarize" $ do
     let seconds scale name fpsValues = [sample name scale [("fps", f), ("frame_worst_ms", 1000 / f), ("presents", 1)] | f <- fpsValues]
     it "leaves out the first seconds of a phase" $ do

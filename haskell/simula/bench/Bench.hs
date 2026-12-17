@@ -16,8 +16,8 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
-import Control.Exception (IOException, try)
-import Control.Monad (forM, unless, void, when)
+import Control.Exception (IOException, SomeException, try)
+import Control.Monad (forM, forM_, unless, void, when)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (intercalate, isInfixOf, isPrefixOf)
 import Data.Maybe (fromMaybe, isNothing)
@@ -31,7 +31,8 @@ import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (BufferMode (..), Handle, IOMode (..), hClose, hFlush, hGetLine, hIsEOF, hPutStrLn, hSetBuffering, stderr, stdout, withFile)
 import System.Posix.Process (getProcessID)
-import System.Process (CreateProcess (..), StdStream (..), createPipe, createProcess, interruptProcessGroupOf, proc, terminateProcess, waitForProcess)
+import System.Posix.Unistd (SysVar (ClockTick), getSysVar)
+import System.Process (CreateProcess (..), ProcessHandle, StdStream (..), createPipe, createProcess, getPid, interruptProcessGroupOf, proc, terminateProcess, waitForProcess)
 import System.Timeout (timeout)
 import Text.Read (readMaybe)
 
@@ -47,14 +48,17 @@ main = do
   createDirectoryIfMissing True root
   let wantsHeadset = entryValue "bench-xr" debug /= Just "off"
   runs <- forM scales (run debug root)
-  let samples = concatMap (\(measured, _, _) -> measured) runs
+  let samples = concatMap (\(measured, _, _, _) -> measured) runs
       rows = summarize samples
       found =
         problems scenario rows
-          ++ concat [["scale " ++ show s ++ ": the game did not tell that it was done"] | (s, (_, finished, _)) <- zip scales runs, not finished]
-          ++ concat [["scale " ++ show s ++ ": the headset did not start, so this was measured without it (see the log)"] | wantsHeadset, (s, (_, _, headset)) <- zip scales runs, not headset]
+          ++ concat [["scale " ++ show s ++ ": the game did not tell that it was done"] | (s, (_, finished, _, _)) <- zip scales runs, not finished]
+          ++ concat [["scale " ++ show s ++ ": the headset did not start, so this was measured without it (see the log)"] | wantsHeadset, (s, (_, _, headset, _)) <- zip scales runs, not headset]
   putStrLn ""
   putStr (renderTable rows)
+  putStrLn ""
+  putStrLn "what each run came to as a whole (the runtime system of Haskell, and the process):"
+  putStr (renderTotals [(s, totals) | (s, (_, _, _, totals)) <- zip scales runs])
   putStrLn ""
   putStrLn ("logs: " ++ root)
   unless (null found) $ do
@@ -65,8 +69,9 @@ main = do
     parseScales text = [s | word <- words (map (\c -> if c == '+' then ' ' else c) text), Just s <- [readMaybe word]]
 
 -- | Runs the game at the scale, and gives the seconds it measured, whether it told that it
--- was done, and whether the headset started.
-run :: Maybe String -> FilePath -> Int -> IO ([Sample], Bool, Bool)
+-- was done, whether the headset started, and what the run came to as a whole: what the game
+-- counted (the runtime system of Haskell) and what the system says of the process.
+run :: Maybe String -> FilePath -> Int -> IO ([Sample], Bool, Bool, [(String, Double)])
 run debug root scale = do
   let directory = root </> ("scale-" ++ show scale)
       config = directory </> "config" </> "Simula"
@@ -89,7 +94,7 @@ run debug root scale = do
   (_, _, _, handle) <-
     createProcess
       (proc "godot" arguments)
-        { env = Just (("SIMULA_DEBUG", forGame) : ("XDG_CONFIG_HOME", directory </> "config") : filter ((`notElem` ["SIMULA_DEBUG", "XDG_CONFIG_HOME"]) . fst) environment),
+        { env = Just (("SIMULA_DEBUG", forGame) : ("XDG_CONFIG_HOME", directory </> "config") : ("GHCRTS", rtsOptions environment) : filter ((`notElem` ["SIMULA_DEBUG", "XDG_CONFIG_HOME", "GHCRTS"]) . fst) environment),
           std_out = UseHandle writing,
           std_err = UseHandle writing,
           create_group = True
@@ -102,6 +107,8 @@ run debug root scale = do
   collected <- newIORef []
   finished <- newIORef False
   headset <- newIORef False
+  totals <- newIORef []
+  clockTicks <- fromIntegral <$> getSysVar ClockTick
   withFile logPath WriteMode $ \logHandle ->
     readLines reading logHandle $ \line -> do
       case parseSample line of
@@ -109,15 +116,55 @@ run debug root scale = do
         Nothing -> pure ()
       when (benchPrefix `isInfixOf` line && "phase" `isInfixOf` line) (putStrLn ("[bench] " ++ drop (length benchPrefix) (dropWhile (/= '[') line)))
       when (isVrReady line) (modifyIORef' headset (const True))
+      forM_ (parseTotals line) $ \(_, numbers) -> modifyIORef' totals (++ numbers)
       when (doneLine `isInfixOf` line) $ do
         modifyIORef' finished (const True)
+        -- What the system says of the process, while it is still there
+        found <- processNumbers handle clockTicks
+        modifyIORef' totals (++ found)
         void (try (interruptProcessGroupOf handle) :: IO (Either IOException ()))
   stopped <- timeout 20000000 (waitForProcess handle)
   when (isNothing stopped) (terminateProcess handle >> void (waitForProcess handle))
   hClose reading
-  (,,) . reverse <$> readIORef collected <*> readIORef finished <*> readIORef headset
+  (,,,) . reverse <$> readIORef collected <*> readIORef finished <*> readIORef headset <*> readIORef totals
   where
     total = sum (map phaseSeconds scenario)
+
+-- | What the game is told about its runtime system: what is in @GHCRTS@ already, and @-T@, which makes
+-- the runtime system count (the game tells what it counted, at the end).
+rtsOptions :: [(String, String)] -> String
+rtsOptions environment = unwords (filter (not . null) [fromMaybe "" (lookup "GHCRTS" environment), "-T"])
+
+-- | What the system says of the process of the game: the seconds it used the processor, in the
+-- program and in the system, the page faults, and how often it was put aside. Nothing when it
+-- cannot be read (the process is gone, or the system is not Linux).
+processNumbers :: ProcessHandle -> Double -> IO [(String, Double)]
+processNumbers handle clockTicks = do
+  found <- getPid handle
+  case found of
+    Nothing -> pure []
+    Just pid -> do
+      stat <- readNow ("/proc/" ++ show pid ++ "/stat")
+      status <- readNow ("/proc/" ++ show pid ++ "/status")
+      pure $
+        concat
+          [ [ ("cpu_user_s", fromIntegral user / clockTicks),
+              ("cpu_system_s", fromIntegral system / clockTicks),
+              ("minor_faults", fromIntegral minor),
+              ("major_faults", fromIntegral major)
+            ]
+          | Right text <- [stat],
+            Just (user, system, minor, major) <- [parseProcessStat text]
+          ]
+          ++ concat
+            [ [("voluntary_switches", fromIntegral voluntary), ("forced_switches", fromIntegral forced)]
+            | Right text <- [status],
+              Just (voluntary, forced) <- [parseContextSwitches text]
+            ]
+
+-- | The whole of a file, read now (not when it is looked at, by when the process may be gone).
+readNow :: FilePath -> IO (Either SomeException String)
+readNow path = try (do text <- readFile path; length text `seq` pure text)
 
 -- | The OpenXR loader looks for the runtime of the user (WiVRn, for one) in @openxr@ in the
 -- directory of the configuration, which the game is given another of, so it is linked there.

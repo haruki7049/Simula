@@ -44,6 +44,7 @@ import Foreign.C.Types (CInt)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr (Ptr, castPtr, intPtrToPtr, nullPtr)
 import GHC.Clock (getMonotonicTimeNSec)
+import GHC.Stats (RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Godot.ClassTypes
   ( Camera3D,
     InputEvent,
@@ -109,7 +110,7 @@ import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
 import Libinput (KeyEvent (KeyEvent), Libinput)
 import Libinput qualified
-import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, doneLine, gridOffsets, scenario)
+import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCommand, currentPhase, describePhase, describeSample, describeTotals, doneLine, gridOffsets, scenario)
 import Simula.Debug qualified as D
 import Simula.Keybinding (Action (..), Binding, Button (..), Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
 import Simula.Launch (clientEnvironment)
@@ -843,7 +844,7 @@ stepBench delta w = forM_ (bench w) $ \ref -> do
     Began phase -> do
       say (describePhase phase)
       -- What the phase counts starts from nothing
-      forM_ (perf w) $ \counted -> liftIO (writeIORef counted emptyPerf)
+      forM_ (perf w) $ \counted -> liftIO (modifyIORef' counted restart)
     CloseClients -> do
       sitting <- windows <$> readState w
       forM_ sitting $ \window -> case windowKind window of
@@ -852,7 +853,10 @@ stepBench delta w = forM_ (bench w) $ \ref -> do
     StartClient client -> do
       let (program, arguments) = clientCommand client
       startOnDisplay w (show client) program arguments
-    Finished -> say doneLine
+    Finished -> do
+      totals <- liftIO rtsTotals
+      unless (null totals) $ say (describeTotals (outputScaleOf w) totals)
+      say doneLine
   forM_ (currentPhase progress' >>= phaseDistance) $ \distance -> do
     (Vector3 px py pz, yaw, pitch) <- headTargetAt w distance
     sitting <- windows <$> readState w
@@ -878,6 +882,34 @@ noteEngine w = forM_ (perf w) $ \ref -> do
   liftIO (modifyIORef' ref (noteMemory (fromIntegral video) (fromIntegral textures)))
   shown <- windowCount w
   liftIO (modifyIORef' ref (noteWindows shown))
+  -- Only when the runtime system counts, which it is told to with -T (the driver of the benchmark does)
+  counted <- liftIO getRTSStatsEnabled
+  when counted $ do
+    stats <- liftIO getRTSStats
+    liftIO (modifyIORef' ref (noteRts (Rts (fromIntegral (gc_elapsed_ns stats)) (fromIntegral (gcs stats)) (fromIntegral (allocated_bytes stats)))))
+
+-- | What the runtime system of Haskell has counted over the whole run, for the log; nothing when it
+-- does not count.
+rtsTotals :: IO [(String, Double)]
+rtsTotals = do
+  counted <- getRTSStatsEnabled
+  if not counted
+    then pure []
+    else do
+      stats <- getRTSStats
+      let milliseconds ns = fromIntegral ns / 1000000
+          mebibytes bytes = fromIntegral bytes / 1048576
+      pure
+        [ ("elapsed_ms", milliseconds (elapsed_ns stats)),
+          ("mutator_ms", milliseconds (mutator_elapsed_ns stats)),
+          ("gc_ms", milliseconds (gc_elapsed_ns stats)),
+          ("gc_cpu_ms", milliseconds (gc_cpu_ns stats)),
+          ("gcs", fromIntegral (gcs stats)),
+          ("major_gcs", fromIntegral (major_gcs stats)),
+          ("alloc_mib", mebibytes (allocated_bytes stats)),
+          ("max_live_mib", mebibytes (max_live_bytes stats)),
+          ("max_mem_mib", mebibytes (max_mem_in_use_bytes stats))
+        ]
 
 -- | Tells the log what has been counted once there is enough of it, and starts again.
 reportPerf :: Server -> GodotM ()
@@ -889,7 +921,7 @@ reportPerf w = forM_ (perf w) $ \ref -> do
       progress <- liftIO (readIORef b)
       forM_ (currentPhase progress) $ \phase ->
         say (describeSample (phaseName phase) (outputScaleOf w) (perfNumbers counted))
-    liftIO (writeIORef ref emptyPerf)
+    liftIO (modifyIORef' ref restart)
 
 -- Windows ---------------------------------------------------------------------
 
