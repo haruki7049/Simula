@@ -183,7 +183,9 @@ surfaceOpaque surface = liftIO $
 
 -- The copies of pixels are in C (cbits/hswlroots.c) for now: see the README.
 
-foreign import ccall unsafe "hswlr_buffer_copy_bgra"
+-- Safe: it begins an access to the data of the buffer, which calls the implementation of the
+-- buffer, and that may be Haskell.
+foreign import ccall safe "hswlr_buffer_copy_bgra"
   c_bufferCopyBgra :: Ptr Buffer -> Ptr Word8 -> Word32 -> CInt -> CInt -> CInt -> CInt -> IO CInt
 
 -- | Why pixels could not be copied.
@@ -357,7 +359,8 @@ bufferDmabuf buffer = liftIO $
       stride <- peekByteOff attributes (#{offset struct wlr_dmabuf_attributes, stride} + 4 * index) :: IO Word32
       pure (Plane (fromIntegral fd) (fromIntegral offset) (fromIntegral stride))
 
-foreign import capi unsafe "wlr/types/wlr_buffer.h wlr_buffer_get_dmabuf"
+-- Safe: it calls the implementation of the buffer, which may be Haskell.
+foreign import capi safe "wlr/types/wlr_buffer.h wlr_buffer_get_dmabuf"
   c_bufferGetDmabuf :: Ptr Buffer -> Ptr () -> IO CBool
 
 foreign import capi unsafe "sys/ioctl.h ioctl"
