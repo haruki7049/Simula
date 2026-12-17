@@ -92,7 +92,7 @@ executable hswlroots-copy-bench
   main-is:            CopyBench.hs
   other-modules:      TestBuffer
   cc-options:         -DWLR_USE_UNSTABLE
-  pkgconfig-depends:  pixman-1, wayland-server, wlroots-0.20
+  pkgconfig-depends:  gbm, pixman-1, wayland-server, wlroots-0.20
   ghc-options:        -O2
   build-depends:
     , base

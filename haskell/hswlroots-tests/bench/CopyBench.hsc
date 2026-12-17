@@ -6,7 +6,8 @@
 -- nothing more: the bindings use the C version. The Haskell version lives here, not in the library.
 --
 -- Both versions are given the same buffer and the same box, and what they write is compared before
--- anything is timed. Run it with @cabal run hswlroots-copy-bench@.
+-- anything is timed. Run it with @cabal run hswlroots-copy-bench@; with any argument it measures the
+-- buffers of the GPU only.
 module Main (main) where
 
 #define _GNU_SOURCE
@@ -14,6 +15,7 @@ module Main (main) where
 #include <fcntl.h>
 #include <linux/dma-buf.h>
 #include <linux/udmabuf.h>
+#include <gbm.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -30,6 +32,7 @@ import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (peekElemOff, peekByteOff, poke, pokeByteOff, pokeElemOff)
 import GHC.Clock (getMonotonicTimeNSec)
+import System.Environment (getArgs)
 import System.IO (hFlush, stdout)
 import Text.Printf (printf)
 import TestBuffer
@@ -132,6 +135,53 @@ dmabufCopy attributes destination destinationStride (x, y, w, h) = case dmabufPl
         pure result
   _ -> pure 5
 
+foreign import capi unsafe "gbm.h gbm_create_device" c_gbmCreateDevice :: CInt -> IO P
+foreign import capi unsafe "gbm.h gbm_bo_create" c_gbmBoCreate :: P -> Word32 -> Word32 -> Word32 -> Word32 -> IO P
+foreign import capi unsafe "gbm.h gbm_bo_get_fd" c_gbmBoGetFd :: P -> IO CInt
+foreign import capi unsafe "gbm.h gbm_bo_get_stride" c_gbmBoGetStride :: P -> IO Word32
+
+-- | Buffers of the GPU, made through GBM on the render node, filled by the CPU through a mapping of the
+-- DMA-BUF. Where the memory is (VRAM or GTT, which is system memory the GPU reaches) is told by how much
+-- of each the driver reports used after the allocation, which is printed. Gives the name, the descriptor
+-- and the stride in bytes.
+gbmBuffers :: Int -> Int -> Word32 -> IO [(String, CInt, Int)]
+gbmBuffers width height format = do
+  node <- withCString "/dev/dri/renderD128" $ \path -> c_open path #{const O_RDWR}
+  if node < 0
+    then pure []
+    else do
+      device <- c_gbmCreateDevice node
+      fmap concat . mapM (try' node device) $
+        [("gbm-linear-render", #{const GBM_BO_USE_LINEAR} .|. #{const GBM_BO_USE_RENDERING})]
+  where
+    -- The driver tells in the fdinfo of the render node how much memory this client has, in KiB
+    usage node = do
+      text <- readFile ("/proc/self/fdinfo/" ++ show node)
+      -- readFile is lazy: read it now, not after the allocation
+      length text `seq` pure ()
+      let field key = case [read (takeWhile (`elem` ['0' .. '9']) (dropWhile (`elem` " \t") (drop (length key) l))) :: Double | l <- lines text, take (length key) l == key] of
+            (v : _) -> v
+            [] -> 0
+      pure (field "drm-memory-vram:", field "drm-memory-gtt:")
+    try' node device (name, flags) = do
+      (vramBefore, gttBefore) <- usage node
+      bo <- c_gbmBoCreate device (fromIntegral width) (fromIntegral height) format flags
+      if bo == nullPtr
+        then printf "# %s: not allocated\n" name >> pure []
+        else do
+          fd <- c_gbmBoGetFd bo
+          stride <- fromIntegral <$> c_gbmBoGetStride bo
+          let size = stride * height
+          mapped <- c_mmap nullPtr (fromIntegral size) (#{const PROT_READ} .|. #{const PROT_WRITE}) #{const MAP_SHARED} fd 0
+          if mapped == nullPtr `plusPtr` (-1)
+            then printf "# %s: the DMA-BUF cannot be mapped for writing\n" name >> pure []
+            else do
+              fill (castPtr mapped) width height (stride `div` 4)
+              _ <- c_munmap mapped (fromIntegral size)
+              (vramAfter, gttAfter) <- usage node
+              printf "# %s %dx%d: stride %d, the client's VRAM %+.1f MiB, GTT %+.1f MiB (fdinfo)\n" name width height stride ((vramAfter - vramBefore) / 1024) ((gttAfter - gttBefore) / 1024)
+              pure [(name, fd, stride)]
+
 -- Sources ---------------------------------------------------------------------------------------------
 
 pixelOf :: Int -> Int -> Word32
@@ -174,25 +224,35 @@ status = either (const 1) (const 0)
 
 -- Timing -----------------------------------------------------------------------------------------------
 
--- | Runs the action until about a third of a second has passed (at least 15 times), and gives the
--- median and the minimum of the times in nanoseconds.
-timeIt :: IO () -> IO (Double, Double)
-timeIt action = do
-  forM_ [1 .. 3 :: Int] (const action)
-  let sample = do
+-- | Times two actions one after the other, alternately, and which goes first alternates too, so that
+-- whatever drifts (clocks, the placement of memory, other users of the GPU) and whatever the first of a
+-- pair pays for hits both. It stops after a third of a second and at least 15 rounds, or after 6 seconds
+-- and at least 5 rounds, or after 30 seconds and at least 3 rounds, or at 3000 rounds. Gives the median
+-- and the minimum of each, in nanoseconds.
+timeBoth :: IO () -> IO () -> IO ((Double, Double), (Double, Double))
+timeBoth first second = do
+  forM_ [1 .. 2 :: Int] (const (first >> second))
+  let sample action = do
         start <- getMonotonicTimeNSec
         action
         end <- getMonotonicTimeNSec
         pure (fromIntegral (end - start) :: Double)
-      go acc total
-        | (total > 3.0e8 && length acc >= 15) || length acc >= 3000 = pure acc
-        | otherwise = sample >>= \t -> go (t : acc) (total + t)
-  times <- sort <$> go [] 0
-  pure (times !! (length times `div` 2), minimum times)
+      go as bs total n
+        | n >= 3000 || (total > 3.0e8 && n >= 15) || (total > 6.0e9 && n >= 5) || (total > 3.0e10 && n >= 3) = pure (as, bs)
+        | otherwise = do
+            (a, b) <-
+              if even n
+                then (,) <$> sample first <*> sample second
+                else (\b' a' -> (a', b')) <$> sample second <*> sample first
+            go (a : as) (b : bs) (total + a + b) (n + 1 :: Int)
+  (as, bs) <- go [] [] 0 0
+  let summary xs = let sorted = sort xs in (sorted !! (length sorted `div` 2), minimum sorted)
+  pure (summary as, summary bs)
 
 main :: IO ()
 main = do
-  printf "%-14s %-9s %-26s %12s %12s %12s %12s %7s\n" "source" "format" "box (of 1920x1080|3840x2160)" "C median" "C min" "Haskell med" "Haskell min" "H/C"
+  arguments <- getArgs
+  printf "%-20s %-9s %-26s %12s %12s %12s %12s %7s\n" "source" "format" "box (of 1920x1080|3840x2160)" "C median" "C min" "Haskell med" "Haskell min" "H/C"
   forM_ [(1920, 1080, [(0, 0, 1920, 1080), (100, 100, 256, 256)]), (3840, 2160, [(0, 0, 3840, 2160)])] $ \(width, height, boxes) ->
     forM_ [argb8888, xrgb8888] $ \format -> do
       let strideBytes = width * 4
@@ -202,13 +262,16 @@ main = do
       forM_ [0 .. height - 1] $ \y -> forM_ [0 .. width - 1] $ \x -> testBufferSet buffer x y (pixelOf x y)
       plain <- memoryFd width height False
       real <- udmabufFd width height
-      let dmabuf fd = Dmabuf width height format 0 [Plane (fromIntegral fd) 0 strideBytes]
+      gpu <- gbmBuffers width height format
+      let dmabuf fd = dmabufS fd strideBytes
+          dmabufS fd stride = Dmabuf width height format 0 [Plane (fromIntegral fd) 0 stride]
           sources =
             [ ("shm", \box dst -> (bufferTryCopyBgra buffer dst strideBytes (toBox box) >>= pure . status, bufferCopy buffer width height dst strideBytes box)),
               ("dmabuf-memfd", \box dst -> (dmabufTryCopyBgra (dmabuf plain) dst strideBytes (toBox box) >>= pure . status, dmabufCopy (dmabuf plain) dst strideBytes box))
             ]
+              ++ [(name', \box dst -> (dmabufTryCopyBgra (dmabufS fd stride) dst strideBytes (toBox box) >>= pure . status, dmabufCopy (dmabufS fd stride) dst strideBytes box)) | (name', fd, stride) <- gpu]
               ++ [("dmabuf-udmabuf", \box dst -> (dmabufTryCopyBgra (dmabuf fd) dst strideBytes (toBox box) >>= pure . status, dmabufCopy (dmabuf fd) dst strideBytes box)) | Just fd <- [real]]
-      forM_ boxes $ \box -> forM_ sources $ \(name, make) -> do
+      forM_ boxes $ \box -> forM_ [source | source@(name, _) <- sources, null arguments || take 3 name == "gbm"] $ \(name, make) -> do
         let size = strideBytes * height
         destinationC <- mallocBytes size
         destinationH <- mallocBytes size
@@ -218,10 +281,10 @@ main = do
         rh <- viaHaskell
         same <- foldM (\ok i -> if not ok then pure False else (==) <$> (peekByteOff destinationC i :: IO Word8) <*> peekByteOff destinationH i) True [0 .. size - 1]
         when (rc /= 0 || rh /= 0 || not same) $ printf "MISMATCH %s %s: C=%d Haskell=%d same=%s\n" name (show format) (fromIntegral rc :: Int) (fromIntegral rh :: Int) (show same)
-        (cMedian, cMin) <- timeIt (() <$ viaC)
-        (hMedian, hMin) <- timeIt (() <$ viaHaskell)
+        -- Both write to the same destination when timed, so that where it is does not count for one
+        ((cMedian, cMin), (hMedian, hMin)) <- timeBoth (() <$ viaC) (() <$ snd (make box destinationC))
         let (bx, by, bw, bh) = box
-        printf "%-14s %-9s %-26s %12.0f %12.0f %12.0f %12.0f %7.2f\n" name (if format == argb8888 then "ARGB8888" else "XRGB8888") (show (bw, bh) ++ " at " ++ show (bx, by) ++ " of " ++ show width ++ "x" ++ show height) cMedian cMin hMedian hMin (hMedian / cMedian)
+        printf "%-20s %-9s %-26s %12.0f %12.0f %12.0f %12.0f %7.2f\n" name (if format == argb8888 then "ARGB8888" else "XRGB8888") (show (bw, bh) ++ " at " ++ show (bx, by) ++ " of " ++ show width ++ "x" ++ show height) cMedian cMin hMedian hMin (hMedian / cMedian)
         hFlush stdout
         free destinationC
         free destinationH
