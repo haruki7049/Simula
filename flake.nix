@@ -128,6 +128,11 @@
 
             nativeBuildInputs = [ FIXED_GODOT ];
 
+            postPatch = ''
+              substituteInPlace godot/simula.desktop \
+                --replace-fail "/usr/local/bin" "$out/bin"
+            '';
+
             buildPhase = ''
               runHook preBuild
 
