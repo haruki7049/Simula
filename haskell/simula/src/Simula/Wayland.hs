@@ -115,6 +115,7 @@ import Simula.Bench (Event (..), Phase (..), Progress, advance, begin, clientCom
 import Simula.Debug qualified as D
 import Simula.Keybinding (Action (..), Binding, Button (..), Command (..), Direction, HoldBehavior (..), KeyRoute (..), KeyState, Scale (..), initialKeyState, routeKey)
 import Simula.Launch (clientEnvironment)
+import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
 import Simula.Wayland.Perf
 import Simula.Wayland.Present
@@ -129,6 +130,7 @@ import System.Process (CreateProcess (..), createProcess, proc, waitForProcess)
 import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Wlroots.Buffer
 import Wlroots.Compositor
+import Wlroots.InputMethod (InputPopup, inputPopupDestroy, inputPopupSurface)
 import Wlroots.LayerShell
 import Wlroots.Output
 import Wlroots.Seat
@@ -183,6 +185,9 @@ data Kind
   | -- | A window of an X11 client, which Xwayland shows as a Wayland surface. A window which the
     -- window manager leaves alone (a menu, a tooltip) sits on the window of its client, like a popup.
     KindXwayland (Ptr XwaylandSurface)
+  | -- | A popup of the input method (the list of candidates), which sits just below the cursor of the
+    -- text field on the window with the keyboard focus. The reference holds where the cursor is.
+    KindInputPopup (Ptr InputPopup) (IORef IME.Spot)
 
 -- | A window of a client, or a surface on one.
 data Window = Window
@@ -370,6 +375,9 @@ data Server = Server
     xwayland :: Maybe (Ptr Xwayland),
     -- | What @DISPLAY@ is for the clients which are started, if there is an X server
     xwaylandDisplay :: Maybe String,
+    -- | What ties the clients with text fields to the input method (see "Simula.Wayland.InputMethod").
+    -- Made once the server is, as it makes windows of the popups of the input method.
+    inputMethod :: IORef (Maybe IME.Relay),
     state :: IORef State
   }
 
@@ -579,7 +587,11 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         Just (pressed, released) -> [(fromIntegral pressed, True), (fromIntegral released, False)]
         Nothing -> []
   stateRef <- newIORef (State Nothing Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0 [] [] scripted Nothing False)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale deviceKeysRef madeXwayland xDisplay stateRef
+  relayRef <- newIORef Nothing
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale deviceKeysRef madeXwayland xDisplay relayRef stateRef
+  -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
+  relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
+  writeIORef relayRef (Just relay)
   signal <- xdgShellNewToplevel shell
   listener <- listen signal (newToplevel created)
   layerSignal <- layerShellNewSurface layerShell
@@ -677,6 +689,7 @@ stopServer w = do
   mapM_ unlisten (selectionListener s)
   mapM_ unlisten (dragListener s)
   mapM_ unlisten (xwaylandListeners s)
+  readIORef (inputMethod w) >>= mapM_ IME.stopRelay
   forM_ (xwaylandHooks s) (mapM_ unlisten . snd)
   forM_ (windows s) $ \window -> do
     mapM_ unlisten (windowListeners window)
@@ -1024,6 +1037,22 @@ newPopup w parentId popup = do
   nested <- popupNewPopup popup >>= \signal -> listen signal (newPopup w identifier)
   modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindPopup popup) (Just parentId) surface (gone : nested : common)]})
 
+-- | The input method has made a popup (the list of candidates). It sits on the window with the keyboard
+-- focus, just below the cursor of the text field; without one it has nowhere to be, and is not shown.
+newInputPopup :: Server -> Ptr InputPopup -> GodotM ()
+newInputPopup w popup = do
+  s <- readState w
+  relay <- readIORef (inputMethod w)
+  case (focused s, relay) of
+    (Just parentId, Just found) -> do
+      surface <- inputPopupSurface popup
+      letGoOfKept surface
+      identifier <- freshId w
+      common <- watchSurface w identifier surface
+      gone <- on (inputPopupDestroy popup) (onDestroy w identifier)
+      modifyState w (\x -> x {windows = windows x ++ [newWindow identifier (KindInputPopup popup (IME.relaySpot found)) (Just parentId) surface (gone : common)]})
+    _ -> say "[INPUT METHOD] A popup of the input method came while no window has the keyboard focus: it is not shown"
+
 -- | A client has put a subsurface on a window, a popup or another subsurface.
 newSubsurface :: Server -> WindowId -> Ptr Subsurface -> GodotM ()
 newSubsurface w parentId subsurface = do
@@ -1165,6 +1194,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
     KindSubsurface _ -> pure False
     KindDragIcon -> pure False
     KindXwayland _ -> pure False
+    KindInputPopup _ _ -> pure False
   -- The first commit has to be answered with a configure event, or the client does
   -- not get to draw. For a window, 0 by 0 lets the client choose its size, unless the
   -- configuration names the size which a window starts with.
@@ -1176,6 +1206,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
       KindSubsurface _ -> pure ()
       KindDragIcon -> pure ()
       KindXwayland _ -> pure ()
+      KindInputPopup _ _ -> pure ()
     else do
       -- A layer surface which asks for another size is told what it gets
       case windowKind window of
@@ -1377,6 +1408,10 @@ offsetOnParent below window = case windowKind window of
     _ -> pure Nothing
   -- The position of a popup is worked out from its parent, which may be gone
   KindPopup popup -> popupParent popup >>= maybe (pure Nothing) (const (Just <$> popupPosition popup))
+  -- Just under the cursor of the text field
+  KindInputPopup _ spot -> do
+    (x, y, _, height) <- readIORef spot
+    pure (Just (fromIntegral x, fromIntegral (y + height)))
   KindSubsurface subsurface -> do
     (x, y) <- subsurfacePosition subsurface
     pure (Just (fromIntegral x, fromIntegral y))
@@ -1397,6 +1432,7 @@ onUnmap w identifier = do
   when (focused s == Just identifier) $ do
     modifyState w (\x -> x {focused = Nothing})
     keyboardClearFocus (seat w)
+    readIORef (inputMethod w) >>= mapM_ (`IME.relayFocus` Nothing)
     -- The window which had the focus before gets it back
     now <- readState w
     candidates <- forM [x | x <- windows now, isNothing (windowParent x)] $ \x -> do
@@ -1420,6 +1456,7 @@ focusWindow w identifier = do
         setActivated old False
       setActivated window True
       keyboardEnter (keyboard w) (windowSurface window)
+      readIORef (inputMethod w) >>= mapM_ (`IME.relayFocus` Just (windowSurface window))
       modifyState w (\x -> x {focused = Just identifier, focusHistory = identifier : filter (/= identifier) (focusHistory x)})
 
 -- | Whether the window takes the keyboard: a window of a client does, a layer surface
