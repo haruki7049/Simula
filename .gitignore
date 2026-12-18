@@ -30,7 +30,3 @@ cabal.project.local
 cabal.project.local~
 .HTF/
 .ghc.environment.*
-
-## Python
-# The scripts of scripts/ import each other
-__pycache__/
