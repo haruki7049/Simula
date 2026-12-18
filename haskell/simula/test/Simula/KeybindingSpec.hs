@@ -113,3 +113,18 @@ spec = do
       play False events `shouldBe` [ToClient, ToClient, RunCommand ToggleCapture, Released ToggleCapture]
     it "is not the key which F1, F2 and F3 were" $
       play True [(KeyF1, True, False), (KeyF2, True, False), (KeyF3, True, False)] `shouldBe` replicate 3 ToClient
+
+  -- The trigger key of fcitx5 (Control+Shift+space in ~/.config/fcitx5/config) is not to be taken by the
+  -- compositor while the mouse is captured, with the bindings of the defaults.
+  describe "the trigger key of an input method (the bindings of the defaults)" $ do
+    let (defaults, _) = bindingsFrom [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings defaultConfiguration]
+        playDefaults = go initialKeyState
+          where
+            go _ [] = []
+            go state ((key, pressed, echo) : rest) =
+              let (route, state') = routeKey defaults True key pressed echo state
+               in route : go state' rest
+        keys = [KeyCtrl, KeyShift, KeySpace]
+    it "gives Ctrl, Shift and Space to the client, pressed and released" $
+      playDefaults ([(key, True, False) | key <- keys] ++ [(key, False, False) | key <- reverse keys])
+        `shouldBe` replicate 6 ToClient

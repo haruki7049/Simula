@@ -90,6 +90,13 @@
             pkgs.xclip
             # Lists the windows of the X server and their sizes
             pkgs.xwininfo
+            # The input method (fcitx5) and the client with a text field (foot) of the tests of input
+            # methods, and what types keys into cage for them (`e2e/type_keys.py`: Python, and xkbcli of
+            # libxkbcommon, which makes the keymap)
+            pkgs.fcitx5
+            pkgs.foot
+            pkgs.python3
+            pkgs.libxkbcommon
           ];
 
           # What `just test-keys` needs: Python with evdev, which makes a keyboard with uinput
@@ -312,6 +319,7 @@
                 mkdir -p $root/haskell/simula/e2e $root/godot
                 cp ${./haskell/simula/e2e/DndClient.hsc} $root/haskell/simula/e2e/DndClient.hsc
                 cp ${./haskell/simula/e2e/X11TypeClient.hsc} $root/haskell/simula/e2e/X11TypeClient.hsc
+                cp ${./haskell/simula/e2e/type_keys.py} $root/haskell/simula/e2e/type_keys.py
                 cp -r ${./godot}/. $root/godot
                 chmod -R u+w $root/godot
                 mkdir -p $root/godot/bin/${platform} $root/godot/.godot
