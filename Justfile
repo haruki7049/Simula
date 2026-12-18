@@ -6,37 +6,35 @@ build:
 
 # Build and run the game.
 run: build
-    godot --path ./godot
+    python3 ./scripts/run.py
 
 # Build and open the Godot editor.
 editor: build
-    godot --path ./godot --editor
+    python3 ./scripts/editor.py
 
 # Without the extension list, Godot crashes on the first import of a project
 # whose extension registers a class (godotengine/godot#111645).
 #
 # Import the Godot project; required once after a fresh checkout.
 import: build
-    mkdir -p ./godot/.godot
-    echo 'res://simula.gdextension' > ./godot/.godot/extension_list.cfg
-    godot --headless --xr-mode off --path ./godot --import
+    python3 ./scripts/import_project.py
 
 # Run the tests: the pure functions, and the end-to-end tests (simula-e2e), which run the game
 # on cage and copy and paste with wl-copy and wl-paste. They need the plugin, which `build`
 # installs, and are skipped, with the reason, when cage, Vulkan with llvmpipe, or the like is missing.
 test: build
-    cabal test all
+    python3 ./scripts/run_tests.py
 
 bench: build
     python3 ./scripts/bench.py
 
 # Remove the installed plugin libraries.
 clean:
-    rm --force godot/bin/linux/*.so
+    python3 ./scripts/clean.py
 
 # Watch the plugin and the library with ghcid.
 watch:
-    ghcid --command="cabal repl all --enable-multi-repl --repl-options=-fobject-code"
+    python3 ./scripts/watch.py
 
 # Build the scene without a headset or a window, and check it. The output is
 # checked too, as Godot also exits with 0 when the extension fails to load.
