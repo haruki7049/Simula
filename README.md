@@ -272,8 +272,18 @@ In the order they are to be made.
 
 1. **Distribution**
 
-   - [ ] Be compatible with what `SimulaVR/simula-nixos` expects of the flake of Simula (its `modules/simula.nix`, which
-     has not been read yet).
+   - [x] The package installs `simula.desktop` (its `Exec` is the `bin/simula` of the package) to `share/applications` and
+     `share/wayland-sessions`, and has `passthru.providedSessions = [ "simula" ]`, so that a display manager lists it as a
+     session.
+   - [ ] Be compatible with what `SimulaVR/simula-nixos` expects of the flake of Simula. Its `modules/simula.nix` was read
+     (its `flake.nix` and `hosts/` were not). It uses `simula.packages.${system}.default` and expects:
+     - `bin/simula`: the package has it.
+     - `bin/simula-monado-service`, which it wraps with `cap_sys_nice+ep`: the package does not have it (see the phase
+       "Other runtimes and clients").
+     - `--local` on both programs, for `simula.runtime.source = "local"` (it runs `${localDir}/result/bin/simula --local`):
+       neither takes it. The default, `package`, does not need it.
+   - [ ] Run under the session which that module makes (greetd and `startx`, with Monado, whose socket it waits for): not
+     tried. What has been verified is WiVRn, and a tty with no compositor.
 
 1. **Later** (not needed by the first milestone above; the scope is decided later)
 
