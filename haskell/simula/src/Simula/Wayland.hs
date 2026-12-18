@@ -1697,11 +1697,16 @@ presentDmabuf w identifier shown current attributes awaited = do
       texture2DRDSetTextureRdRid texture (importedTexture image)
       notePerf w noteImport
       setOpaque w identifier shown (importedOpaque image)
-      -- The buffer is what the GPU reads now, and the lock which the window held
-      -- passes to it. The one before it may go once the frames which could still
-      -- read it are over, unless it is the same.
+      -- The buffer is what the GPU reads now, and a lock passes to it: the one which the window held
+      -- for the commit, or, for a buffer which was waited for (see 'awaitFence'), the one which it was
+      -- waited with. Not both: a buffer which was waited for is the newest one when nothing has been
+      -- committed since, so it is held for the commit as well, and that lock is let go of with the
+      -- next commit, as that of any buffer is. If it passed too, a lock would be left, and the buffer
+      -- would never be let go of: the client, which uses its buffers in turn, would wait for it
+      -- for good and stop drawing. The one before it may go once the frames which could still read it
+      -- are over, unless it is the same.
       previous <- takeFromWindow w identifier $ \x ->
-        (x {windowView = Just (View texture size units Nothing), windowReading = Just current, windowBuffer = if windowBuffer x == Just current then Nothing else windowBuffer x}, windowReading x)
+        (x {windowView = Just (View texture size units Nothing), windowReading = Just current, windowBuffer = if not awaited && windowBuffer x == Just current then Nothing else windowBuffer x}, windowReading x)
       forM_ (join previous) $ \before ->
         if before == current
           then bufferUnlock before
