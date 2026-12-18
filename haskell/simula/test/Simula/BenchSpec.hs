@@ -22,7 +22,7 @@ spec = describe "Bench" $ do
     it "begins with the game and no window" $
       take 1 scenario `shouldBe` [Phase "idle" Nothing Nothing 8]
     it "measures both clients near, at the distance windows are opened at, and far" $
-      [phaseName p | p <- scenario] `shouldBe` ["idle", "foot-near", "foot-mid", "foot-far", "still-near", "still-mid", "still-far", "blank-near", "blank-mid", "blank-far", "many-near", "many-mid", "manystill-near", "manystill-mid", "vkcube-near", "vkcube-mid", "vkcube-far", "chromium-near", "chromium-mid", "chromium-far", "burst-near", "burst-mid", "burst-far"]
+      [phaseName p | p <- scenario] `shouldBe` ["idle", "foot-near", "foot-mid", "foot-far", "still-near", "still-mid", "still-far", "blank-near", "blank-mid", "blank-far", "many-near", "many-mid", "manystill-near", "manystill-mid", "vkcube-near", "vkcube-mid", "vkcube-far", "chromium-near", "chromium-mid", "chromium-far", "burst-near"]
     it "puts the windows nearer in the first phase of a client than in the last" $
       [phaseDistance p | p <- scenario, phaseClient p == Just Foot] `shouldBe` [Just 0.6, Just 1.5, Just 3.0]
 
@@ -73,6 +73,11 @@ spec = describe "Bench" $ do
       script `shouldSatisfy` isInfixOf "rm -rf"
     it "puts the page of Chromium in an address without a character which the shell or the address would take for its own" $
       filter (`elem` ("#%\"'$`\\" :: String)) (withoutEscapedPercents (chromiumPage ++ chromiumBurstPage)) `shouldBe` ""
+    it "starts the browser with the page which draws in bursts again and again, and lets each start end by itself" $ do
+      let script = concat (snd (clientCommand ChromiumBurst))
+      script `shouldSatisfy` isInfixOf ("seq 1 " ++ show burstLaunches)
+      script `shouldSatisfy` isInfixOf ("timeout -s TERM " ++ show burstLaunchSeconds)
+      script `shouldSatisfy` isInfixOf "done"
     it "starts Chromium with the page which draws in bursts, and not with the other" $ do
       concat (snd (clientCommand ChromiumBurst)) `shouldSatisfy` isInfixOf chromiumBurstPage
       concat (snd (clientCommand Chromium)) `shouldNotSatisfy` isInfixOf chromiumBurstPage
@@ -80,6 +85,10 @@ spec = describe "Bench" $ do
   describe "clientMoves" $
     it "tells the terminals which stop from the ones which draw all the time" $
       map clientMoves [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst] `shouldBe` [True, False, False, True, False, True, True, True]
+
+  describe "clientRestarts" $
+    it "tells the client which is started again and again from the others" $
+      map clientRestarts [Foot, Vkcube, Chromium, ChromiumBurst] `shouldBe` [False, False, False, True]
 
   describe "clientWindows" $
     it "tells how many windows a client opens" $
@@ -172,6 +181,21 @@ spec = describe "Bench" $ do
     it "finds a client which showed no window" $ do
       let noWindow = [Sample "foot-near" 1 [("fps", 120), ("presents", 0), ("windows", 0)] | _ <- [1 .. skippedSamples + 11]]
       problems phases (summarize (fine 1 "idle" 5 ++ noWindow)) `shouldSatisfy` any ("has no window" `isInfixOf`)
+    it "finds a client which moves and stopped drawing for some seconds, though it drew before and after" $ do
+      let drawing = [Sample "foot-near" 1 [("fps", 120), ("presents", 60), ("windows", 1)] | _ <- [1 .. 6 :: Int]]
+          stopped = [Sample "foot-near" 1 [("fps", 120), ("presents", 0), ("windows", 1)] | _ <- [1 .. stalledSeconds]]
+          rows = summarize (fine 1 "idle" 5 ++ [Sample "foot-near" 1 [("fps", 120), ("presents", 60), ("windows", 1)] | _ <- [1 .. skippedSamples]] ++ drawing ++ stopped ++ drawing)
+      map rowStalled rows `shouldBe` [0, stalledSeconds]
+      problems phases rows `shouldSatisfy` any ("stopped drawing" `isInfixOf`)
+    it "does not take one second without a frame, as when a client is started again, for a stop" $ do
+      let gap = [Sample "foot-near" 1 [("fps", 120), ("presents", 0), ("windows", 1)] | _ <- [1 .. stalledSeconds - 1]]
+          drawing = [Sample "foot-near" 1 [("fps", 120), ("presents", 60), ("windows", 1)] | _ <- [1 .. 6 :: Int]]
+      problems phases (summarize (fine 1 "idle" 5 ++ fine 1 "foot-near" 0 ++ [Sample "foot-near" 1 [("fps", 120), ("presents", 60), ("windows", 1)] | _ <- [1 .. skippedSamples]] ++ drawing ++ gap ++ drawing)) `shouldBe` []
+    it "does not take the short times without a window of a client which is started again and again for a missing window" $ do
+      let restarting = [Phase "idle" Nothing Nothing 8, Phase "burst-near" (Just ChromiumBurst) (Just 0.6) 15]
+          mostly = [Sample "burst-near" 1 [("fps", 120), ("presents", 30), ("windows", 0.9)] | _ <- [1 .. skippedSamples + 10]]
+      problems restarting (summarize (fine 1 "idle" 5 ++ mostly)) `shouldBe` []
+      problems phases (summarize (fine 1 "idle" 5 ++ [Sample "foot-near" 1 [("fps", 120), ("presents", 30), ("windows", 0.9)] | _ <- [1 .. skippedSamples + 11]])) `shouldSatisfy` any ("has no window" `isInfixOf`)
     it "finds a client which showed hardly any windows, as one which does not move does" $ do
       let hardly = [Sample "foot-near" 1 [("fps", 120), ("presents", 1), ("windows", 1)] | _ <- [1 .. skippedSamples + 11]]
       problems phases (summarize (fine 1 "idle" 5 ++ hardly)) `shouldSatisfy` any ("1.0 frames of windows each second" `isInfixOf`)

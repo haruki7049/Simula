@@ -9,7 +9,11 @@ module Simula.Bench
     clientCommand,
     chromiumPage,
     chromiumBurstPage,
+    stalledSeconds,
+    burstLaunches,
+    burstLaunchSeconds,
     clientMoves,
+    clientRestarts,
     clientWindows,
     gridOffsets,
     Phase (..),
@@ -47,7 +51,7 @@ module Simula.Bench
   )
 where
 
-import Data.List (isInfixOf, nub, sortOn, stripPrefix)
+import Data.List (group, isInfixOf, nub, sortOn, stripPrefix)
 import Data.Maybe (isJust, mapMaybe)
 import Numeric (showFFloat)
 import Text.Read (readMaybe)
@@ -82,7 +86,8 @@ data Client
   | -- | The same browser with a page which draws in bursts: its square turns for half a second and
     -- then stays still for half a second, again and again. A client of this kind (a page which loads,
     -- Discord) has times in which it commits a buffer every frame and times in which it commits none,
-    -- and was seen to stop drawing in the game after such a time.
+    -- and was seen to stop drawing in the game after such a time. It is started again and again, as
+    -- the stop does not come every time (see 'burstLaunches').
     ChromiumBurst
   deriving (Eq, Show)
 
@@ -104,22 +109,43 @@ clientCommand FootManyStill =
 clientCommand FootStill = ("foot", ["-e", "sh", "-c", "seq 1 200; sleep 100000"])
 clientCommand FootBlank = ("foot", ["-e", "sh", "-c", "sleep 100000"])
 clientCommand Vkcube = ("vkcube", [])
-clientCommand Chromium = chromiumCommand chromiumPage
-clientCommand ChromiumBurst = chromiumCommand chromiumBurstPage
-
--- | Starts Chromium with the page.
-chromiumCommand :: String -> (FilePath, [String])
-chromiumCommand page =
+clientCommand Chromium =
   ( "sh",
     [ "-c",
-      -- A profile of its own, which is thrown away, so that the one of the user is left alone and no
-      -- other instance of the browser takes the window over; as an application, it has no tabs or
-      -- bars, and the page is in the address (no hashes, percent signs or quotes in it, which the address or the shell would take for their own)
-      "dir=$(mktemp -d) && chromium --ozone-platform=wayland --user-data-dir=\"$dir\" --no-first-run --no-default-browser-check --disable-extensions --app=\"data:text/html,"
-        ++ page
-        ++ "\"; status=$?; rm -rf \"$dir\"; exit $status"
+      "dir=$(mktemp -d) && "
+        ++ chromiumLaunch chromiumPage
+        ++ "; status=$?; rm -rf \"$dir\"; exit $status"
     ]
   )
+clientCommand ChromiumBurst =
+  ( "sh",
+    [ "-c",
+      "for i in $(seq 1 "
+        ++ show burstLaunches
+        ++ "); do dir=$(mktemp -d); timeout -s TERM "
+        ++ show burstLaunchSeconds
+        ++ " "
+        ++ chromiumLaunch chromiumBurstPage
+        ++ "; rm -rf \"$dir\"; done"
+    ]
+  )
+
+-- | How many times 'ChromiumBurst' starts the browser, and for how many seconds each time. It stops
+-- drawing now and then right after it starts (about one start in ten, in what was measured), so it is
+-- started again and again, and the benchmark tells when one of them does not draw (see 'problems').
+burstLaunches, burstLaunchSeconds :: Int
+burstLaunches = 40
+burstLaunchSeconds = 4
+
+-- | The command which starts Chromium with the page, in the profile in @$dir@: the one of the user is
+-- left alone and no other instance of the browser takes the window over; as an application, it has no
+-- tabs or bars, and the page is in the address (no hashes, percent signs or quotes in it, which the
+-- address or the shell would take for their own).
+chromiumLaunch :: String -> String
+chromiumLaunch page =
+  "chromium --ozone-platform=wayland --user-data-dir=\"$dir\" --no-first-run --no-default-browser-check --disable-extensions --app=\"data:text/html,"
+    ++ page
+    ++ "\""
 
 -- | The page which 'ChromiumBurst' shows: the square turns during the first half of every second, and
 -- stays where it is during the second half, so that nothing is drawn then. A percent sign of the style
@@ -139,6 +165,11 @@ clientMoves FootStill = False
 clientMoves FootManyStill = False
 clientMoves FootBlank = False
 clientMoves _ = True
+
+-- | Whether the client is started again and again, so that it has no window for a short time now and then.
+clientRestarts :: Client -> Bool
+clientRestarts ChromiumBurst = True
+clientRestarts _ = False
 
 -- | How many windows the client opens.
 clientWindows :: Client -> Int
@@ -180,15 +211,21 @@ data Phase = Phase
 scenario :: [Phase]
 scenario =
   Phase "idle" Nothing Nothing 8
-    : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) 15
+    : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) (secondsOf client)
       | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst],
         (label, distance) <- distancesOf client
       ]
   where
     -- A few windows are put near, where they overlap, and at the usual distance
+    -- The distance does not matter to the stop of the browser, so it is measured near only, for long
+    distancesOf ChromiumBurst = [("near", 0.6)]
     distancesOf FootMany = [("near", 0.6), ("mid", 1.5)]
     distancesOf FootManyStill = [("near", 0.6), ("mid", 1.5)]
     distancesOf _ = [("near", 0.6), ("mid", 1.5), ("far", 3.0)]
+    -- Long enough for a few tens of starts, and shorter than the starts there are, so that the browser
+    -- is there until the phase ends
+    secondsOf ChromiumBurst = 120
+    secondsOf _ = 15
     clientName Foot = "foot"
     clientName FootStill = "still"
     clientName FootBlank = "blank"
@@ -208,6 +245,11 @@ skippedSamples = 4
 -- nothing. A terminal which prints without a stop shows one every frame.
 minimumPresents :: Double
 minimumPresents = 10
+
+-- | How many seconds in a row without a frame of windows make a client which moves one which has
+-- stopped drawing. A client which is started again shows nothing for a second at the most.
+stalledSeconds :: Int
+stalledSeconds = 2
 
 -- | Where the measurement is: the phases to come, and how long the present one has lasted.
 data Progress = Progress
@@ -382,7 +424,9 @@ data Row = Row
     -- | The milliseconds the garbage collector took each second, and the MiB allocated each second;
     -- 0 when the runtime system did not count
     rowGcMs :: Double,
-    rowAllocMib :: Double
+    rowAllocMib :: Double,
+    -- | The most seconds in a row in which no frame of windows was shown
+    rowStalled :: Int
   }
   deriving (Eq, Show)
 
@@ -411,9 +455,12 @@ summarize samples =
           rowPresents = mean (values "presents" used),
           rowShown = mean (values "windows" used),
           rowGcMs = mean (values "gc_ms" used),
-          rowAllocMib = mean (values "alloc_mib" used)
+          rowAllocMib = mean (values "alloc_mib" used),
+          rowStalled = longestZeros (values "presents" used)
         }
     values key = mapMaybe (lookup key . sampleNumbers)
+    -- The most numbers in a row which are zero
+    longestZeros xs = maximum (0 : [length run | run <- group (map (== 0) xs), and run])
     mean [] = 0
     mean xs = sum xs / fromIntegral (length xs)
     lowest [] = 0
@@ -446,7 +493,12 @@ problems phases rows =
                   )
            | rowSamples row > 0,
              Just client <- [phaseClient phase],
-             rowShown row < fromIntegral (clientWindows client) - 0.05
+             rowShown row < fromIntegral (clientWindows client) * (if clientRestarts client then 0.5 else 1) - 0.05
+           ]
+        ++ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": the client stopped drawing: it showed no frame of windows for " ++ show (rowStalled row) ++ " seconds in a row, though its window changes all the time"
+           | Just client <- [phaseClient phase],
+             clientMoves client,
+             rowStalled row >= stalledSeconds
            ]
         ++ [ "scale " ++ show (rowScale row) ++ ", " ++ rowPhase row ++ ": the client showed " ++ showFFloat (Just 1) (rowPresents row) "" ++ " frames of windows each second, and at least " ++ show (round minimumPresents :: Int) ++ " are needed for it to be a load"
            | Just client <- [phaseClient phase],
@@ -456,7 +508,8 @@ problems phases rows =
            ]
     | row <- rows,
       phase <- take 1 [p | p <- phases, phaseName p == rowPhase row],
-      let wanted = max 1 (floor (phaseSeconds phase) - skippedSamples - 1)
+      -- A second in a minute may be lost, as the game does not tell the seconds to the dot
+      let wanted = max 1 (floor (phaseSeconds phase) - skippedSamples - 1 - floor (phaseSeconds phase) `div` 60)
     ]
     ++ [ "scale " ++ show scale ++ ": " ++ name ++ " was not measured"
        | scale <- nub (map rowScale rows),
