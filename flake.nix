@@ -170,6 +170,8 @@
 
               runHook postInstall
             '';
+
+            passthru.providedSessions = [ "simula" ];
           };
         in
         {
