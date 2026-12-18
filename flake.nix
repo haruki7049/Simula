@@ -160,6 +160,14 @@
               mkdir -p $out
               cp -r export/. $out
 
+              # Install .desktop file to share/applications (as a desktop application)
+              mkdir -p $out/share/applications
+              cp godot/simula.desktop $out/share/applications
+
+              # Install .desktop file to share/wayland-sessions (as a Wayland compositor)
+              mkdir -p $out/share/wayland-sessions
+              cp godot/simula.desktop $out/share/wayland-sessions
+
               runHook postInstall
             '';
           };

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+DesktopNames=Simula
+Name=Simula
+Comment=VR Compositor
+Exec=simula
+Terminal=false
+Categories=Game;
+Keywords=wayland;compositor;

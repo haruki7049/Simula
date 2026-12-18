@@ -17,13 +17,15 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 config/name="simula"
 run/main_scene="uid://chf1sycokwjhh"
 config/features=PackedStringArray("4.7", "Forward Plus")
-config/icon="res://icon.svg"
+boot_splash/image="uid://bldb7ixgf1n1k"
+config/icon="uid://bleff7y5dstr6"
 
 [display]
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/resizable=false
+display_server/driver.linuxbsd="wayland"
 
 [rendering]
 
