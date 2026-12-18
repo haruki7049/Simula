@@ -25,6 +25,16 @@ import: build
 test: build
     python3 ./scripts/run_tests.py
 
+# Measures what the compositor costs at every scale of the output (_outputScale 1, 2 and 4), by
+# itself: the game runs with clients of its own (foot, vkcube and Chromium, which is also started
+# again and again with a page which draws in bursts), puts their windows near, at the usual
+# distance and far, and two tables are made of its log: the frames, the GPU time, the copies and
+# the garbage collector of every phase, and what the whole run came to. Nobody has to do anything
+# while it runs, which takes about seven minutes for each scale, and with a headset which is
+# connected it is measured there. It fails when the table cannot be trusted, and when a client which
+# moves stops drawing for two seconds in a row. bench-scales (1+2+4), bench-xr=off (without the
+# headset), bench-vsync=off and bench-project are read from SIMULA_DEBUG, and its other entries go to
+# the game; it needs a GPU, a desktop, and foot, vkcube and chromium, so CI does not run it.
 bench: build
     python3 ./scripts/bench.py
 
