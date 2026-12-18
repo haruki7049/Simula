@@ -1,28 +1,25 @@
 #!/usr/bin/env python3
-"""Builds the plugin and installs it into godot/bin/linux (`just build` runs it).
+"""Builds the plugin and installs it into godot/bin/linux (`just build` runs it)."""
 
---source is the library which cabal has built (`cabal list-bin simula:simula-plugin`).
-"""
-
-import argparse
-import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
-os.chdir(Path(__file__).resolve().parent.parent)
+from common import run
+
+PLUGIN = "simula:simula-plugin"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", required=True, help="the library of the plugin")
-    arguments = parser.parse_args()
-
-    built = subprocess.run(["cabal", "build", "all"])
-    if built.returncode != 0:
-        return built.returncode
-    shutil.copy(arguments.source, "./godot/bin/linux")
+    status = run("cabal", "build", "all")
+    if status != 0:
+        return status
+    # Where cabal has put the library which it built
+    listed = subprocess.run(["cabal", "list-bin", PLUGIN], capture_output=True, text=True)
+    if listed.returncode != 0:
+        sys.stderr.write(listed.stderr)
+        return listed.returncode
+    shutil.copy(listed.stdout.strip(), "./godot/bin/linux")
     return 0
 
 

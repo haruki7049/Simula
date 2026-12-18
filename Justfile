@@ -1,8 +1,6 @@
-src := shell("cabal list-bin simula:simula-plugin")
-
 # Build the plugin and install it into godot/bin/<os>.
 build:
-    python3 ./scripts/build.py --source {{src}}
+    python3 ./scripts/build.py
 
 # Build and run the game.
 run: build
