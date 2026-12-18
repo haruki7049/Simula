@@ -12,4 +12,8 @@ from pathlib import Path
 os.chdir(Path(__file__).resolve().parent.parent)
 
 if __name__ == "__main__":
-    sys.exit(subprocess.run(["cabal", "bench", "simula", "--enable-benchmarks"]).returncode)
+    sys.exit(
+        subprocess.run(
+            ["cabal", "bench", "simula", "--enable-benchmarks"], check=False
+        ).returncode
+    )

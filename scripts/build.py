@@ -15,7 +15,9 @@ def main() -> int:
     if status != 0:
         return status
     # Where cabal has put the library which it built
-    listed = subprocess.run(["cabal", "list-bin", PLUGIN], capture_output=True, text=True)
+    listed = subprocess.run(
+        ["cabal", "list-bin", PLUGIN], capture_output=True, text=True, check=False
+    )
     if listed.returncode != 0:
         sys.stderr.write(listed.stderr)
         return listed.returncode

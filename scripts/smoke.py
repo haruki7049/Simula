@@ -15,7 +15,16 @@ os.chdir(Path(__file__).resolve().parent.parent)
 def main() -> int:
     environment = {**os.environ, "SIMULA_DEBUG": "smoke"}
     game = subprocess.Popen(
-        ["godot", "--headless", "--xr-mode", "off", "--path", "./godot", "--quit-after", "1000"],
+        [
+            "godot",
+            "--headless",
+            "--xr-mode",
+            "off",
+            "--path",
+            "./godot",
+            "--quit-after",
+            "1000",
+        ],
         env=environment,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

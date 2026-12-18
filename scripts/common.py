@@ -14,7 +14,7 @@ def enter_root() -> None:
 def run(*command: str) -> int:
     """Runs the command in the root of the repository, and gives its exit code."""
     enter_root()
-    return subprocess.run(command).returncode
+    return subprocess.run(command, check=False).returncode
 
 
 def replace_with(*command: str) -> None:

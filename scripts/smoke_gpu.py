@@ -58,7 +58,11 @@ def frame(directory: Path, count: int) -> Path | None:
 
 
 def same(first: Path | None, second: Path | None) -> bool:
-    return first is not None and second is not None and filecmp.cmp(first, second, shallow=False)
+    return (
+        first is not None
+        and second is not None
+        and filecmp.cmp(first, second, shallow=False)
+    )
 
 
 def changes(directory: Path) -> bool:
@@ -98,7 +102,20 @@ def start_game(directory: Path, quit_after: int, debug: str | None) -> subproces
         environment["SIMULA_DEBUG"] = debug
     with (directory / "godot.log").open("wb") as output:
         return subprocess.Popen(
-            [GODOT, *GODOT_ARGS, "--path", "./godot", "--xr-mode", "off", "--write-movie", str(directory / "frame.png"), "--fixed-fps", "30", "--quit-after", str(quit_after)],
+            [
+                GODOT,
+                *GODOT_ARGS,
+                "--path",
+                "./godot",
+                "--xr-mode",
+                "off",
+                "--write-movie",
+                str(directory / "frame.png"),
+                "--fixed-fps",
+                "30",
+                "--quit-after",
+                str(quit_after),
+            ],
             env=environment,
             stdout=output,
             stderr=subprocess.STDOUT,
@@ -125,13 +142,33 @@ def baseline(work: Path) -> Path | None:
     log = directory / "godot.log"
     game = start_game(directory, 90, None)
     game.wait()
-    check(game.returncode == 0, "baseline: the game quits on its own", "baseline: the game does not quit with exit code 0")
-    check("Listening on" in log.read_text(errors="replace"), "baseline: the compositor listens", "baseline: the compositor does not listen")
-    check(clean(log, line_count(log)), "baseline: no errors", "baseline: errors in the log")
+    check(
+        game.returncode == 0,
+        "baseline: the game quits on its own",
+        "baseline: the game does not quit with exit code 0",
+    )
+    check(
+        "Listening on" in log.read_text(errors="replace"),
+        "baseline: the compositor listens",
+        "baseline: the compositor does not listen",
+    )
+    check(
+        clean(log, line_count(log)),
+        "baseline: no errors",
+        "baseline: errors in the log",
+    )
     return frame(directory, 1)
 
 
-def scenario(work: Path, empty: Path | None, name: str, mode: str, kind: str, moves: str, *client: str) -> None:
+def scenario(
+    work: Path,
+    empty: Path | None,
+    name: str,
+    mode: str,
+    kind: str,
+    moves: str,
+    *client: str,
+) -> None:
     """With a client: the name, the mode of the DMA-BUFs, how the window is told to be shown,
     whether it moves (yes, no, or explained: it does not, and the log says why), the client."""
     directory = work / name
@@ -143,7 +180,11 @@ def scenario(work: Path, empty: Path | None, name: str, mode: str, kind: str, mo
         stop(game, polite=False)
         return
     socket = next(
-        (match.group(1) for line in log.read_text(errors="replace").splitlines() if (match := re.search(r"Listening on ([^.]*)\.", line))),
+        (
+            match.group(1)
+            for line in log.read_text(errors="replace").splitlines()
+            if (match := re.search(r"Listening on ([^.]*)\.", line))
+        ),
         "",
     )
     with (directory / "client.log").open("wb") as output:
@@ -162,7 +203,10 @@ def scenario(work: Path, empty: Path | None, name: str, mode: str, kind: str, mo
     program.wait()
 
     check(
-        re.search(rf"Window 1: .* pixels {re.escape(kind)}", log.read_text(errors="replace")) is not None,
+        re.search(
+            rf"Window 1: .* pixels {re.escape(kind)}", log.read_text(errors="replace")
+        )
+        is not None,
         f"{name}: the window is shown {kind}",
         f"{name}: the window is not shown {kind}",
     )
@@ -173,7 +217,11 @@ def scenario(work: Path, empty: Path | None, name: str, mode: str, kind: str, mo
         f"{name}: the picture is the same as without a window",
     )
     if moves == "yes":
-        check(changes(directory), f"{name}: the picture changes", f"{name}: the picture does not change")
+        check(
+            changes(directory),
+            f"{name}: the picture changes",
+            f"{name}: the picture does not change",
+        )
     elif moves == "explained":
         # A window which does not change has to say why in the log
         if changes(directory):
@@ -193,11 +241,41 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         empty = baseline(work)
-        scenario(work, empty, "foot", "import", "in shared memory", "no", "foot", "-e", "sh", "-c", "ls --color=always /; sleep 60")
+        scenario(
+            work,
+            empty,
+            "foot",
+            "import",
+            "in shared memory",
+            "no",
+            "foot",
+            "-e",
+            "sh",
+            "-c",
+            "ls --color=always /; sleep 60",
+        )
         scenario(work, empty, "vkcube", "import", "as a DMA-BUF", "yes", "vkcube")
-        scenario(work, empty, "es2gears", "import", "as a DMA-BUF", "yes", "es2gears_wayland")
-        scenario(work, empty, "es2gears-copy", "copy", "in shared memory", "yes", "es2gears_wayland")
-        scenario(work, empty, "vkcube-copy", "copy", "in shared memory", "explained", "vkcube")
+        scenario(
+            work, empty, "es2gears", "import", "as a DMA-BUF", "yes", "es2gears_wayland"
+        )
+        scenario(
+            work,
+            empty,
+            "es2gears-copy",
+            "copy",
+            "in shared memory",
+            "yes",
+            "es2gears_wayland",
+        )
+        scenario(
+            work,
+            empty,
+            "vkcube-copy",
+            "copy",
+            "in shared memory",
+            "explained",
+            "vkcube",
+        )
 
     if failures == 0:
         print("[SMOKE-GPU] PASS")

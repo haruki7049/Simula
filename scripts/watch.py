@@ -3,4 +3,6 @@
 
 from common import replace_with
 
-replace_with("ghcid", "--command=cabal repl all --enable-multi-repl --repl-options=-fobject-code")
+replace_with(
+    "ghcid", "--command=cabal repl all --enable-multi-repl --repl-options=-fobject-code"
+)

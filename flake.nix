@@ -187,6 +187,12 @@
             # ShellScript
             programs.shellcheck.enable = true;
             programs.shfmt.enable = true;
+
+            # Python: ruff-check (which fixes) runs before ruff-format, as ruff recommends
+            programs.ruff-check.enable = true;
+            programs.ruff-format.enable = true;
+            settings.formatter.ruff-check.priority = 1;
+            settings.formatter.ruff-format.priority = 2;
           };
 
           haskellProjects.default = {

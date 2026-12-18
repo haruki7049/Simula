@@ -40,7 +40,9 @@ def press_keys(log: Path) -> None:
         # libinput hears of the new device through udev, which takes a while: wait until the log
         # of the game says that it has the keyboard
         for _ in range(100):
-            if "simula-test-keys: device is a keyboard" in log.read_text(errors="replace"):
+            if "simula-test-keys: device is a keyboard" in log.read_text(
+                errors="replace"
+            ):
                 break
             time.sleep(0.1)
         time.sleep(0.5)
@@ -73,8 +75,12 @@ def explain_failure(log: Path) -> None:
     lines = kept.read_text(errors="replace").splitlines()
     interesting = ("simula-test-keys", "device key", "[libseat]", "Quit is pressed")
     print(f"--- the whole log of the game is in {kept} ---")
-    print("--- what the log says of the keyboard which the test made, and of the seat ---")
-    for number, line in [(n, l) for n, l in enumerate(lines, 1) if any(word in l for word in interesting)][-30:]:
+    print(
+        "--- what the log says of the keyboard which the test made, and of the seat ---"
+    )
+    for number, line in [
+        (n, l) for n, l in enumerate(lines, 1) if any(word in l for word in interesting)
+    ][-30:]:
         print(f"{number}:{line}")
     print("--- end of the log of the game ---")
     print("\n".join(lines[-15:]))
@@ -88,7 +94,19 @@ def run(log: Path) -> subprocess.Popen:
     godot = os.environ.get("GODOT", "godot")
     with log.open("wb") as output:
         return subprocess.Popen(
-            [godot, "--display-driver", "headless", "--rendering-driver", "vulkan", "--path", "./godot", "--xr-mode", "off", "--quit-after", "100000"],
+            [
+                godot,
+                "--display-driver",
+                "headless",
+                "--rendering-driver",
+                "vulkan",
+                "--path",
+                "./godot",
+                "--xr-mode",
+                "off",
+                "--quit-after",
+                "100000",
+            ],
             env=environment,
             stdout=output,
             stderr=subprocess.STDOUT,
@@ -102,18 +120,28 @@ def check(log: Path) -> None:
     try:
         import evdev  # noqa: F401
     except ImportError:
-        raise Skipped("python3 with evdev is not found; enter the development shell") from None
+        raise Skipped(
+            "python3 with evdev is not found; enter the development shell"
+        ) from None
     if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
-        raise Skipped("a display is set (WAYLAND_DISPLAY or DISPLAY): this is a desktop, whose compositor would take the keys; run it on a tty")
+        raise Skipped(
+            "a display is set (WAYLAND_DISPLAY or DISPLAY): this is a desktop, whose compositor would take the keys; run it on a tty"
+        )
 
     game = run(log)
     try:
         if not wait_for(game, log, "Listening on", 30):
             raise Failed("the game does not listen")
-        refused = [line for line in log.read_text(errors="replace").splitlines() if "Could not open a seat" in line]
+        refused = [
+            line
+            for line in log.read_text(errors="replace").splitlines()
+            if "Could not open a seat" in line
+        ]
         if refused:
             raise Skipped("no seat can be opened: " + "\n".join(refused))
-        if not wait_for(game, log, "The keyboards of the seat are read with libinput", 5):
+        if not wait_for(
+            game, log, "The keyboards of the seat are read with libinput", 5
+        ):
             raise Failed("the game does not read the keyboards of the seat")
         press_keys(log)
         for _ in range(100):
@@ -121,7 +149,9 @@ def check(log: Path) -> None:
                 break
             time.sleep(0.1)
         if game.poll() is None:
-            raise Failed("the game is still running 10 seconds after Super, Shift and Escape")
+            raise Failed(
+                "the game is still running 10 seconds after Super, Shift and Escape"
+            )
         if game.returncode != 0:
             raise Failed(f"the game quit with the exit code {game.returncode}")
         if "Quit is pressed" not in log.read_text(errors="replace"):

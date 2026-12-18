@@ -13,4 +13,6 @@ if __name__ == "__main__":
     godot = ROOT / "godot" / ".godot"
     godot.mkdir(parents=True, exist_ok=True)
     (godot / "extension_list.cfg").write_text("res://simula.gdextension\n")
-    sys.exit(run("godot", "--headless", "--xr-mode", "off", "--path", "./godot", "--import"))
+    sys.exit(
+        run("godot", "--headless", "--xr-mode", "off", "--path", "./godot", "--import")
+    )
