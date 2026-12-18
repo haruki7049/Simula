@@ -119,7 +119,7 @@
             });
 
           # The game, exported with the Godot export templates.
-          SIMULA_DRV = pkgs.stdenv.mkDerivation {
+          simula = pkgs.stdenv.mkDerivation {
             name = "simula";
             src = lib.cleanSource ./.;
 
@@ -147,7 +147,7 @@
               cp -r $src/godot/. $project
               chmod -R u+w $project
               mkdir -p $project/bin/${platform}
-              cp ${config.packages.simula}/lib/ghc-*/lib/libsimula-plugin.* $project/bin/${platform}/
+              cp ${config.packages.simula-plugin}/lib/ghc-*/lib/libsimula-plugin.* $project/bin/${platform}/
 
               # Import the project; see the comment of `import` in the Justfile.
               mkdir -p $project/.godot
@@ -255,12 +255,15 @@
             };
           };
 
-          packages.default = SIMULA_DRV;
+          packages = {
+            inherit simula;
+            default = simula;
+          };
 
           # The end-to-end tests (`simula-e2e`), run by `nix flake check`. The package of simula
           # runs them as well, but its sandbox has neither the plugin nor the project which the
           # game needs, so there they are skipped; here the plugin is the one of the package,
-          # and the project is imported as `SIMULA_DRV` does.
+          # and the project is imported as `simula-plugin` does.
           checks.e2e =
             let
               # The executable of the test-suite, which the package builds but does not install
@@ -269,7 +272,7 @@
                 postInstall = (old.postInstall or "") + ''
                   install -Dm755 "$(find dist -type f -name simula-e2e -perm -u+x | head -n 1)" $out/bin/simula-e2e
                 '';
-              }) config.packages.simula;
+              }) config.packages.simula-plugin;
             in
             pkgs.runCommand "simula-e2e"
               {
@@ -306,7 +309,7 @@
                 cp -r ${./godot}/. $root/godot
                 chmod -R u+w $root/godot
                 mkdir -p $root/godot/bin/${platform} $root/godot/.godot
-                cp ${config.packages.simula}/lib/ghc-*/lib/libsimula-plugin.* $root/godot/bin/${platform}/
+                cp ${config.packages.simula-plugin}/lib/ghc-*/lib/libsimula-plugin.* $root/godot/bin/${platform}/
                 echo 'res://simula.gdextension' > $root/godot/.godot/extension_list.cfg
                 godot --headless --path $root/godot --import
 

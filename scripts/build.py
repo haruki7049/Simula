@@ -7,7 +7,7 @@ import sys
 
 from common import run
 
-PLUGIN = "simula:simula-plugin"
+PLUGIN = "flib:simula-plugin"
 
 
 def main() -> int:
