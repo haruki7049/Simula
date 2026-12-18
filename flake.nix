@@ -71,6 +71,10 @@
             pkgs.mesa-demos
           ];
 
+          # What `just bench` starts besides them: a browser, which commits its buffers with explicit
+          # synchronization as Electron clients (Discord) do
+          benchClients = [ pkgs.chromium ];
+
           # What the end-to-end tests of `cabal test` (simula-e2e) need besides the smoke clients:
           # cage is a compositor without a screen (wlroots, headless backend) which the game runs
           # on, and wl-clipboard has wl-copy and wl-paste, the clients which copy and paste;
@@ -223,7 +227,7 @@
               };
 
               mkShellArgs = {
-                nativeBuildInputs = nativeBuildInputs ++ smokeClients ++ e2eTools ++ keyTools;
+                nativeBuildInputs = nativeBuildInputs ++ smokeClients ++ benchClients ++ e2eTools ++ keyTools;
                 # wlroots brings wayland-protocols along, but not wlr-protocols
                 buildInputs = [ pkgs.wlr-protocols ];
               };

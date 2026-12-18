@@ -7,6 +7,7 @@ module Simula.Bench
   ( -- * The phases
     Client (..),
     clientCommand,
+    chromiumPage,
     clientMoves,
     clientWindows,
     gridOffsets,
@@ -73,6 +74,10 @@ data Client
   | -- | A turning cube which draws with the GPU (a DMA-BUF). It draws at the size it is given, whatever
     -- the scale of the output is.
     Vkcube
+  | -- | A browser (Chromium, on Wayland) which shows a page with a square that turns all the time, so
+    -- that its window changes every frame. It draws with the GPU (a DMA-BUF), and, like a client of
+    -- Electron such as Discord, commits its buffers with explicit synchronization.
+    Chromium
   deriving (Eq, Show)
 
 -- | The program and the arguments which start the client.
@@ -93,6 +98,22 @@ clientCommand FootManyStill =
 clientCommand FootStill = ("foot", ["-e", "sh", "-c", "seq 1 200; sleep 100000"])
 clientCommand FootBlank = ("foot", ["-e", "sh", "-c", "sleep 100000"])
 clientCommand Vkcube = ("vkcube", [])
+clientCommand Chromium =
+  ( "sh",
+    [ "-c",
+      -- A profile of its own, which is thrown away, so that the one of the user is left alone and no
+      -- other instance of the browser takes the window over; as an application, it has no tabs or
+      -- bars, and the page is in the address (no hashes, percent signs or quotes in it, which the address or the shell would take for their own)
+      "dir=$(mktemp -d) && chromium --ozone-platform=wayland --user-data-dir=\"$dir\" --no-first-run --no-default-browser-check --disable-extensions --app=\"data:text/html,"
+        ++ chromiumPage
+        ++ "\"; status=$?; rm -rf \"$dir\"; exit $status"
+    ]
+  )
+
+-- | The page which 'Chromium' shows: a green square which turns without a stop.
+chromiumPage :: String
+chromiumPage =
+  "<style>body{margin:0;background:black}div{width:300px;height:300px;margin:200px;background:lime;animation-name:r;animation-duration:4s;animation-timing-function:linear;animation-iteration-count:infinite}@keyframes r{to{transform:rotate(360deg)}}</style><div></div>"
 
 -- | Whether the window of the client changes all the time, so that it has to be copied every frame.
 clientMoves :: Client -> Bool
@@ -142,7 +163,7 @@ scenario :: [Phase]
 scenario =
   Phase "idle" Nothing Nothing 8
     : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) 15
-      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube],
+      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium],
         (label, distance) <- distancesOf client
       ]
   where
@@ -156,6 +177,7 @@ scenario =
     clientName FootMany = "many"
     clientName FootManyStill = "manystill"
     clientName Vkcube = "vkcube"
+    clientName Chromium = "chromium"
 
 -- | How many of the first seconds of a phase are left out of its numbers: a client takes some
 -- time to appear, and its window to be drawn.
