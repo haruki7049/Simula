@@ -8,6 +8,7 @@ module Simula.Bench
     Client (..),
     clientCommand,
     chromiumPage,
+    chromiumBurstPage,
     clientMoves,
     clientWindows,
     gridOffsets,
@@ -78,6 +79,11 @@ data Client
     -- that its window changes every frame. It draws with the GPU (a DMA-BUF), and, like a client of
     -- Electron such as Discord, commits its buffers with explicit synchronization.
     Chromium
+  | -- | The same browser with a page which draws in bursts: its square turns for half a second and
+    -- then stays still for half a second, again and again. A client of this kind (a page which loads,
+    -- Discord) has times in which it commits a buffer every frame and times in which it commits none,
+    -- and was seen to stop drawing in the game after such a time.
+    ChromiumBurst
   deriving (Eq, Show)
 
 -- | The program and the arguments which start the client.
@@ -98,17 +104,29 @@ clientCommand FootManyStill =
 clientCommand FootStill = ("foot", ["-e", "sh", "-c", "seq 1 200; sleep 100000"])
 clientCommand FootBlank = ("foot", ["-e", "sh", "-c", "sleep 100000"])
 clientCommand Vkcube = ("vkcube", [])
-clientCommand Chromium =
+clientCommand Chromium = chromiumCommand chromiumPage
+clientCommand ChromiumBurst = chromiumCommand chromiumBurstPage
+
+-- | Starts Chromium with the page.
+chromiumCommand :: String -> (FilePath, [String])
+chromiumCommand page =
   ( "sh",
     [ "-c",
       -- A profile of its own, which is thrown away, so that the one of the user is left alone and no
       -- other instance of the browser takes the window over; as an application, it has no tabs or
       -- bars, and the page is in the address (no hashes, percent signs or quotes in it, which the address or the shell would take for their own)
       "dir=$(mktemp -d) && chromium --ozone-platform=wayland --user-data-dir=\"$dir\" --no-first-run --no-default-browser-check --disable-extensions --app=\"data:text/html,"
-        ++ chromiumPage
+        ++ page
         ++ "\"; status=$?; rm -rf \"$dir\"; exit $status"
     ]
   )
+
+-- | The page which 'ChromiumBurst' shows: the square turns during the first half of every second, and
+-- stays where it is during the second half, so that nothing is drawn then. A percent sign of the style
+-- is written as @%25@, as the address needs.
+chromiumBurstPage :: String
+chromiumBurstPage =
+  "<style>body{margin:0;background:black}div{width:300px;height:300px;margin:200px;background:lime;animation-name:r;animation-duration:1s;animation-timing-function:linear;animation-iteration-count:infinite}@keyframes r{0%25{transform:rotate(0deg)}50%25{transform:rotate(180deg)}100%25{transform:rotate(180deg)}}</style><div></div>"
 
 -- | The page which 'Chromium' shows: a green square which turns without a stop.
 chromiumPage :: String
@@ -163,7 +181,7 @@ scenario :: [Phase]
 scenario =
   Phase "idle" Nothing Nothing 8
     : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) 15
-      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium],
+      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst],
         (label, distance) <- distancesOf client
       ]
   where
@@ -178,6 +196,7 @@ scenario =
     clientName FootManyStill = "manystill"
     clientName Vkcube = "vkcube"
     clientName Chromium = "chromium"
+    clientName ChromiumBurst = "burst"
 
 -- | How many of the first seconds of a phase are left out of its numbers: a client takes some
 -- time to appear, and its window to be drawn.

@@ -22,7 +22,7 @@ spec = describe "Bench" $ do
     it "begins with the game and no window" $
       take 1 scenario `shouldBe` [Phase "idle" Nothing Nothing 8]
     it "measures both clients near, at the distance windows are opened at, and far" $
-      [phaseName p | p <- scenario] `shouldBe` ["idle", "foot-near", "foot-mid", "foot-far", "still-near", "still-mid", "still-far", "blank-near", "blank-mid", "blank-far", "many-near", "many-mid", "manystill-near", "manystill-mid", "vkcube-near", "vkcube-mid", "vkcube-far", "chromium-near", "chromium-mid", "chromium-far"]
+      [phaseName p | p <- scenario] `shouldBe` ["idle", "foot-near", "foot-mid", "foot-far", "still-near", "still-mid", "still-far", "blank-near", "blank-mid", "blank-far", "many-near", "many-mid", "manystill-near", "manystill-mid", "vkcube-near", "vkcube-mid", "vkcube-far", "chromium-near", "chromium-mid", "chromium-far", "burst-near", "burst-mid", "burst-far"]
     it "puts the windows nearer in the first phase of a client than in the last" $
       [phaseDistance p | p <- scenario, phaseClient p == Just Foot] `shouldBe` [Just 0.6, Just 1.5, Just 3.0]
 
@@ -32,9 +32,9 @@ spec = describe "Bench" $ do
     it "begins every phase once, in order" $
       [phaseName p | Began p <- allEvents scenario] `shouldBe` map phaseName scenario
     it "starts a client with its first phase, and keeps it for the phases which follow" $
-      [c | StartClient c <- allEvents scenario] `shouldBe` [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium]
+      [c | StartClient c <- allEvents scenario] `shouldBe` [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst]
     it "closes the windows each time another client takes the place of one" $
-      length [() | CloseClients <- allEvents scenario] `shouldBe` 6
+      length [() | CloseClients <- allEvents scenario] `shouldBe` 7
     it "closes the windows before it starts the next client" $ do
       let events = allEvents scenario
           position event = length (takeWhile (/= event) events)
@@ -72,15 +72,18 @@ spec = describe "Bench" $ do
       script `shouldSatisfy` isInfixOf "--user-data-dir="
       script `shouldSatisfy` isInfixOf "rm -rf"
     it "puts the page of Chromium in an address without a character which the shell or the address would take for its own" $
-      filter (`elem` ("#%\"'$`\\" :: String)) chromiumPage `shouldBe` ""
+      filter (`elem` ("#%\"'$`\\" :: String)) (withoutEscapedPercents (chromiumPage ++ chromiumBurstPage)) `shouldBe` ""
+    it "starts Chromium with the page which draws in bursts, and not with the other" $ do
+      concat (snd (clientCommand ChromiumBurst)) `shouldSatisfy` isInfixOf chromiumBurstPage
+      concat (snd (clientCommand Chromium)) `shouldNotSatisfy` isInfixOf chromiumBurstPage
 
   describe "clientMoves" $
     it "tells the terminals which stop from the ones which draw all the time" $
-      map clientMoves [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium] `shouldBe` [True, False, False, True, False, True, True]
+      map clientMoves [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst] `shouldBe` [True, False, False, True, False, True, True, True]
 
   describe "clientWindows" $
     it "tells how many windows a client opens" $
-      map clientWindows [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium] `shouldBe` [1, 1, 1, 4, 4, 1, 1]
+      map clientWindows [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst] `shouldBe` [1, 1, 1, 4, 4, 1, 1, 1]
 
   describe "gridOffsets" $ do
     it "puts a single window in the middle" $
@@ -201,3 +204,9 @@ spec = describe "Bench" $ do
       let rows = summarize ([Sample "idle" 1 [("fps", 120)] | _ <- [1 .. skippedSamples + 1]] ++ [Sample "vkcube-near" 4 [("fps", 7)] | _ <- [1 .. skippedSamples + 1]])
           table = lines (renderTable rows)
       map length table `shouldSatisfy` (\lengths -> length (nub lengths) == 1)
+
+-- | The text without the percent signs which are written as @%25@, which an address takes for one.
+withoutEscapedPercents :: String -> String
+withoutEscapedPercents ('%' : '2' : '5' : rest) = withoutEscapedPercents rest
+withoutEscapedPercents (c : rest) = c : withoutEscapedPercents rest
+withoutEscapedPercents [] = []
