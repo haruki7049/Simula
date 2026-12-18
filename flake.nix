@@ -169,9 +169,15 @@
               mkdir -p $out/share/applications
               cp godot/simula.desktop $out/share/applications
 
-              # Install .desktop file to share/wayland-sessions (as a Wayland compositor)
+              # Install .desktop (XDG desktop) file to share/wayland-sessions (as a Wayland compositor)
               mkdir -p $out/share/wayland-sessions
               cp godot/simula.desktop $out/share/wayland-sessions
+
+              # Install .target (Systemd target) file to share/systemd/user and lib/systemd/user (as a Wayland compositor)
+              mkdir -p $out/lib/systemd/
+              mkdir -p $out/share/systemd/user
+              cp godot/simula.desktop $out/share/systemd/user
+              ln -s $out/share/systemd/user $out/lib/systemd/user
 
               runHook postInstall
             '';
