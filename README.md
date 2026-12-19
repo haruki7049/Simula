@@ -295,6 +295,9 @@ In the order they are to be made.
    - [x] The package installs `simula.desktop` (its `Exec` is the `bin/simula` of the package) to `share/applications` and
      `share/wayland-sessions`, and has `passthru.providedSessions = [ "simula" ]`, so that a display manager lists it as a
      session.
+   - [x] `nixosModules.simula` offers it to the display managers (ly, LightDM, ...): `programs.simula.enable = true;` installs
+     the package (`programs.simula.package` swaps it) and puts it on `services.displayManager.sessionPackages`. Only the
+     evaluation is verified (the session is listed); no display manager was started with it.
    - [ ] Be compatible with what `SimulaVR/simula-nixos` expects of the flake of Simula. Its `modules/simula.nix` was read
      (its `flake.nix` and `hosts/` were not). It uses `simula.packages.${system}.default` and expects:
      - `bin/simula`: the package has it.

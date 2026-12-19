@@ -29,6 +29,38 @@
         inputs.haskell-flake.flakeModule
       ];
 
+      # The NixOS module which registers Simula as a session of the display managers
+      # (ly, LightDM, GDM, SDDM, ...)
+      flake.nixosModules.simula =
+        {
+          config,
+          lib,
+          pkgs,
+          ...
+        }:
+        let
+          cfg = config.programs.simula;
+        in
+        {
+          options.programs.simula = {
+            enable = lib.mkEnableOption "Simula, a VR compositor, as a session of the display managers";
+
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.simula;
+              defaultText = lib.literalExpression "inputs.simula.packages.\${pkgs.stdenv.hostPlatform.system}.simula";
+              description = "The Simula package to install and to offer as a session.";
+            };
+          };
+
+          config = lib.mkIf cfg.enable {
+            environment.systemPackages = [ cfg.package ];
+
+            # Puts share/wayland-sessions/simula.desktop of the package on the list of sessions
+            services.displayManager.sessionPackages = [ cfg.package ];
+          };
+        };
+
       perSystem =
         {
           config,
