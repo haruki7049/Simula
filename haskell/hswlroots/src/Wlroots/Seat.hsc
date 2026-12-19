@@ -24,6 +24,9 @@ module Wlroots.Seat
     keyboardKey,
     keyboardEnter,
     keyboardClearFocus,
+    keyboardSetGrab,
+    seatForwardKey,
+    seatForwardModifiers,
 
     -- * The cursor which a client asks for
     CursorRequest,
@@ -55,6 +58,7 @@ where
 #include <poll.h>
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_seat.h>
 #include <xkbcommon/xkbcommon.h>
@@ -190,6 +194,15 @@ foreign import capi safe "wlr/types/wlr_seat.h wlr_seat_keyboard_notify_modifier
 foreign import capi safe "wlr/types/wlr_seat.h wlr_seat_keyboard_notify_enter"
   c_seatKeyboardNotifyEnter :: Ptr Seat -> Ptr Surface -> Ptr Word32 -> CSize -> Ptr () -> IO ()
 
+foreign import capi safe "wlr/types/wlr_input_method_v2.h wlr_input_method_keyboard_grab_v2_send_key"
+  c_grabSendKey :: Ptr () -> Word32 -> Word32 -> Word32 -> IO ()
+
+foreign import capi safe "wlr/types/wlr_input_method_v2.h wlr_input_method_keyboard_grab_v2_send_modifiers"
+  c_grabSendModifiers :: Ptr () -> Ptr () -> IO ()
+
+foreign import capi safe "wlr/types/wlr_input_method_v2.h wlr_input_method_keyboard_grab_v2_set_keyboard"
+  c_grabSetKeyboard :: Ptr () -> Ptr () -> IO ()
+
 foreign import capi unsafe "wlr/interfaces/wlr_keyboard.h wlr_keyboard_init"
   c_keyboardInit :: Ptr () -> Ptr () -> CString -> IO ()
 
@@ -221,11 +234,13 @@ foreign import capi unsafe "xkbcommon/xkbcommon.h xkb_keymap_unref"
 -- | The memory of a keyboard which the compositor drives: the @struct wlr_keyboard@ at the
 -- start (so that the pointer of a keyboard is the pointer of that struct), then the seat, and the
 -- listeners on its key and modifiers signals, which the callbacks find the keyboard by.
-keyboardSeat, keyboardKeyListener, keyboardModifiersListener, keyboardSize :: Int
+keyboardSeat, keyboardKeyListener, keyboardModifiersListener, keyboardGrab, keyboardSize :: Int
 keyboardSeat = (#{size struct wlr_keyboard} + 15) `div` 16 * 16
 keyboardKeyListener = keyboardSeat + 16
 keyboardModifiersListener = keyboardKeyListener + #{size struct wl_listener}
-keyboardSize = keyboardModifiersListener + #{size struct wl_listener}
+-- The grab of the keyboard by the input method, if there is one (see 'keyboardSetGrab')
+keyboardGrab = keyboardModifiersListener + #{size struct wl_listener}
+keyboardSize = keyboardGrab + 16
 
 -- | A keyboard which feeds the seat: its key goes to the client with the keyboard focus. Made
 -- once, and never freed, with the callbacks below, as the same for every keyboard.
@@ -245,16 +260,30 @@ onKey = unsafePerformIO $ wrapNotify $ \listener event -> guarded "keyboard key"
   time <- peekByteOff event #{offset struct wlr_keyboard_key_event, time_msec} :: IO Word32
   code <- peekByteOff event #{offset struct wlr_keyboard_key_event, keycode} :: IO Word32
   state <- peekByteOff event #{offset struct wlr_keyboard_key_event, state} :: IO Word32
-  c_seatSetKeyboard seat keyboard
-  c_seatKeyboardNotifyKey seat time code state
+  grab <- peekByteOff keyboard keyboardGrab :: IO (Ptr ())
+  if grab /= nullPtr
+    then do
+      -- The input method hears of the key first, and gives it back through a virtual keyboard if it
+      -- does not use it
+      c_grabSetKeyboard grab keyboard
+      c_grabSendKey grab time code state
+    else do
+      c_seatSetKeyboard seat keyboard
+      c_seatKeyboardNotifyKey seat time code state
 
 {-# NOINLINE onModifiers #-}
 onModifiers :: FunPtr Notify
 onModifiers = unsafePerformIO $ wrapNotify $ \listener _ -> guarded "keyboard modifiers" () $ do
   let keyboard = containerOf listener keyboardModifiersListener :: Ptr ()
   seat <- peekByteOff keyboard keyboardSeat :: IO (Ptr Seat)
-  c_seatSetKeyboard seat keyboard
-  c_seatKeyboardNotifyModifiers seat (keyboard `plusPtr` #{offset struct wlr_keyboard, modifiers})
+  grab <- peekByteOff keyboard keyboardGrab :: IO (Ptr ())
+  if grab /= nullPtr
+    then do
+      c_grabSetKeyboard grab keyboard
+      c_grabSendModifiers grab (keyboard `plusPtr` #{offset struct wlr_keyboard, modifiers})
+    else do
+      c_seatSetKeyboard seat keyboard
+      c_seatKeyboardNotifyModifiers seat (keyboard `plusPtr` #{offset struct wlr_keyboard, modifiers})
 
 -- | Creates the keyboard, with the default keymap, and makes it the one of the seat. Destroy
 -- it before the display.
@@ -317,6 +346,26 @@ foreign import ccall safe "wlr_seat_keyboard_notify_clear_focus"
 
 keyboardClearFocus :: (MonadIO m) => Ptr Seat -> m ()
 keyboardClearFocus a = liftIO (c_keyboardClearFocus a)
+
+-- | Sends the keys of the keyboard to the grab of an input method (a @struct
+-- wlr_input_method_keyboard_grab_v2@) instead of the client with the focus, and the modifiers with
+-- them; a null pointer puts it back. The input method gives back the keys which it does not use
+-- through a virtual keyboard, which 'seatForwardKey' hands to the client.
+keyboardSetGrab :: (MonadIO m) => Ptr Keyboard -> Ptr () -> m ()
+keyboardSetGrab keyboard grab = liftIO $ pokeByteOff (castPtr keyboard :: Ptr ()) keyboardGrab grab
+
+-- | Hands a key of another keyboard (a virtual one, whose @struct wlr_keyboard@ it is given) to the
+-- client with the focus: the time in milliseconds, the Linux code, and whether it is pressed.
+seatForwardKey :: (MonadIO m) => Ptr Seat -> Ptr () -> Word32 -> Word32 -> Bool -> m ()
+seatForwardKey seat keyboard time code pressed = liftIO $ do
+  c_seatSetKeyboard seat keyboard
+  c_seatKeyboardNotifyKey seat time code (if pressed then #{const WL_KEYBOARD_KEY_STATE_PRESSED} else #{const WL_KEYBOARD_KEY_STATE_RELEASED})
+
+-- | Hands the modifiers of another keyboard (a virtual one) to the client with the focus.
+seatForwardModifiers :: (MonadIO m) => Ptr Seat -> Ptr () -> m ()
+seatForwardModifiers seat keyboard = liftIO $ do
+  c_seatSetKeyboard seat keyboard
+  c_seatKeyboardNotifyModifiers seat (keyboard `plusPtr` #{offset struct wlr_keyboard, modifiers})
 
 -- The cursor which a client asks for ----------------------------------------------
 

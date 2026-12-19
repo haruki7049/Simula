@@ -35,6 +35,7 @@ library
   exposed-modules:
     Wlroots.Buffer
     Wlroots.Compositor
+    Wlroots.InputMethod
     Wlroots.LayerShell
     Wlroots.Output
     Wlroots.Render

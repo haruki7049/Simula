@@ -243,6 +243,26 @@ the ones which are not.
      `QT_SCALE_FACTOR`, `Xft.dpi`), which was not tried.
      (Original: `SimulaServer.hs`, with `xwayland-satellite`)
 
+1. **Input methods** (fcitx5 and the like, for the clients of Simula)
+
+   - [x] `text-input-unstable-v3` (what a client says of its text field), `input-method-unstable-v2` (the input method)
+     and `virtual-keyboard-unstable-v1` (how the input method hands back the keys which it does not use) are served
+     (`Wlroots.InputMethod`), and the compositor stands between the first two (`Simula.Wayland.InputMethod`): a text field of
+     the window with the keyboard focus is told to the input method, which grabs the keys, and the text which it
+     commits and the text which it is composing go to the field. There is one input method for the seat. The popup of the
+     input method (the list of candidates) is shown on the window of the text field, just under the cursor. The log says `[INPUT METHOD]` when
+     an input method comes and goes and when a text field is served.
+   - [x] The compositor does not take the keys of an input method: they go to the client first, through the input
+     method, as a keyboard does (the keys of the bindings of `_keyBindings` are the compositor's, and do not).
+   - [x] How to use it: start the input method as a client of Simula, which is told by `WAYLAND_DISPLAY` (the log says it:
+     `Run a client with WAYLAND_DISPLAY=...`; a program which `Shell` starts has it). It is tried with fcitx5 (keys which it
+     does not use go back to the client, and the text which its Unicode module commits is put in the text field), by the
+     end-to-end tests, which run it with a configuration, a session bus and a display of its own. Whether it can run
+     beside the fcitx5 of the desktop which Simula runs under, and which the keys of the PC go to first, is not tried.
+   - [ ] Verify by hand on a headset: the popup of the input method (its position and size), a Japanese input method
+     (SKK, for one), and the key which switches the input method.
+   - [ ] The text input of the clients of X11 (XIM) is not carried; only clients of Wayland with `text-input-v3`.
+
 #### Not done
 
 In the order they are to be made.
@@ -299,7 +319,7 @@ In the order they are to be made.
 | Command | What it runs | Needs |
 | --- | --- | --- |
 | `just test` | The unit tests of `simula` (the rules of placement, pointing, input and the images) and of `hswlroots` (the bindings, with a client in a thread of its own against a compositor which the test makes) | Nothing |
-| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), `xclip` and `wl-copy` copy and paste between an X11 client and a Wayland client, a client of its own (`e2e/DndClient.hsc`, which the test builds with hsc2hs, ghc and the scanner of Wayland) drags a text onto its own window, with and without an icon, and a client of its own (`e2e/X11TypeClient.hsc`, built with hsc2hs, ghc and xcb) opens a managed window of the type of a popup, which goes on the window of another client, and of a dialog, which does not, and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 tests, `Xwayland`, `xmessage`, `xclip` and `xwininfo`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
+| `just test` (`simula-e2e`) | The end-to-end tests: the game runs for real on `cage`, a compositor without a screen (`WLR_BACKENDS=headless`), drawing with the Vulkan driver which runs on the CPU (llvmpipe), and `wl-copy` and `wl-paste` copy and paste between clients of Simula (text, text which is not ASCII, a later copy, and text larger than a pipe), and `xmessage` has its window shown by the X server of the game (`Xwayland`), `xclip` and `wl-copy` copy and paste between an X11 client and a Wayland client, a client of its own (`e2e/DndClient.hsc`, which the test builds with hsc2hs, ghc and the scanner of Wayland) drags a text onto its own window, with and without an icon, and a client of its own (`e2e/X11TypeClient.hsc`, built with hsc2hs, ghc and xcb) opens a managed window of the type of a popup, which goes on the window of another client, and of a dialog, which does not, and fcitx5 serves the text field of `foot`: keys which it does not use come back to the client, and a character which its Unicode module commits is put in the field (`e2e/type_keys.py` types the keys into `cage` with a virtual keyboard), and `wev` has its window at the size which `_defaultWindowResolution` names, and is shown at the scale which `_defaultWindowScale` names (the log says so). The copy with the PC is not tested. A test is skipped, with the reason, when `cage`, `wl-clipboard`, `wev`, llvmpipe (for the X11 tests, `Xwayland`, `xmessage`, `xclip` and `xwininfo`; for the tests of the input method, `fcitx5`, `foot`, `python3` and `xkbcli`), the installed plugin (`just build`) or the imported project (`just import`) is missing | `cage`, `wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, `fcitx5`, `foot`, `python3`, `xkbcli`, `vulkaninfo`, and llvmpipe (all in the development shell, except the driver, which is in Mesa) |
 | `just test-keys` | The keys of a keyboard on the headless display server: a keyboard is made with `uinput`, and presses Super, Shift and Escape, which quits the game; the game has to quit with the exit code 0. It is skipped, with the reason, when `/dev/uinput` cannot be written, Python with `evdev` is missing, or no seat can be opened (a session which a compositor holds, a sandbox) | A tty with no compositor running, write access to `/dev/uinput`, and the patched Godot; not run by CI |
 | `just smoke` | The game without a window: the nodes of the headset rig and the desktop camera are built | Nothing |
 | `just smoke-gpu` | The game with a real GPU, with real Wayland clients (`foot` in shared memory, `vkcube` and `es2gears_wayland` as DMA-BUFs, and both with the DMA-BUFs copied through the CPU): the windows are shown, the log has no errors, and the pictures differ from those without a window and, for the clients which move, from one another; a window which does not move has to say in the log why not | A GPU, and a desktop (it opens a window of the game), or a tty with the Godot of the flake and `GODOT_ARGS="--rendering-driver vulkan"` |
@@ -307,7 +327,7 @@ In the order they are to be made.
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
-`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, the plugin of the package and the imported project. `just smoke`,
+`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, `fcitx5`, `foot`, `python3`, the plugin of the package and the imported project. `just smoke`,
 `just smoke-gpu`, `just bench` and `just test-keys` are not run by CI; `just smoke-gpu` and `just bench` need a GPU, and `just test-keys` a tty. None of them runs a headset: what the headset shows, and
 the pointer and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
