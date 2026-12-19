@@ -108,7 +108,11 @@ liveFrom settings = (Live (settingsWorkingDirectory settings) keyBindings (follo
 
 -- | When the configuration file was changed, if it is there.
 stampOf :: FilePath -> IO (Maybe UTCTime)
-stampOf path = either (\e -> const Nothing (e :: SomeException)) Just <$> try (getModificationTime path)
+stampOf path = do
+  stamp <- try (getModificationTime path)
+  pure $ case stamp of
+    Left (_ :: SomeException) -> Nothing
+    Right found -> Just found
 
 -- | Looks at the configuration file now and then. Once it has changed, a thread reads it again,
 -- so that the frames do not wait for Dhall; what the thread made of it is taken up here, in a
