@@ -1,7 +1,13 @@
 module Simula.Wayland.DamageSpec (spec) where
 
 import Simula.Wayland.Damage
-import Test.Hspec
+  ( Damage,
+    damage,
+    due,
+    fresh,
+    written,
+  )
+import Test.Hspec (Spec, it, shouldBe)
 import Wlroots.Buffer (Box (..))
 
 whole :: Box

@@ -21,6 +21,27 @@ import Data.List (isSuffixOf)
 import Data.List.NonEmpty (NonEmpty (..))
 import Distribution.Simple.LocalBuildInfo (interpretSymbolicPathLBI)
 import Distribution.Simple.SetupHooks
+  ( BuildHooks (..),
+    Component (..),
+    Dict (..),
+    Location (..),
+    PreBuildComponentInputs (..),
+    RulesM,
+    SetupHooks (..),
+    TargetInfo (..),
+    addRuleMonitors,
+    autogenComponentModulesDir,
+    cSources,
+    componentBuildDir,
+    libBuildInfo,
+    mkCommand,
+    monitorFileHashed,
+    noBuildHooks,
+    noSetupHooks,
+    registerRule_,
+    rules,
+    staticRule,
+  )
 import Distribution.Utils.Path (getSymbolicPath, makeRelativePathEx)
 import System.Directory
   ( createDirectoryIfMissing,

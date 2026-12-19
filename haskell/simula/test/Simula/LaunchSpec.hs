@@ -1,7 +1,7 @@
 module Simula.LaunchSpec (spec) where
 
 import Simula.Launch (Launch (..), capturesMouse, clientEnvironment, decide, startsCompositor)
-import Test.Hspec
+import Test.Hspec (Spec, describe, it, shouldBe)
 
 spec :: Spec
 spec = do

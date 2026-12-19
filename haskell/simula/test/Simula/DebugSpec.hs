@@ -1,8 +1,24 @@
 module Simula.DebugSpec (spec) where
 
 import Simula.Debug
+  ( Debug
+      ( debugBench,
+        debugButton,
+        debugCopyDmabuf,
+        debugDeviceMemory,
+        debugDirectUpload,
+        debugHead,
+        debugKeys,
+        debugPerf,
+        debugSmoke
+      ),
+    entries,
+    entryValue,
+    noDebug,
+    parseDebug,
+  )
 import Simula.DebugHead (Motion (..))
-import Test.Hspec
+import Test.Hspec (Spec, describe, it, shouldBe)
 
 spec :: Spec
 spec = do

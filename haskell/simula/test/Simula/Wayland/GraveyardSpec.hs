@@ -1,7 +1,7 @@
 module Simula.Wayland.GraveyardSpec (spec) where
 
-import Simula.Wayland.Graveyard
-import Test.Hspec
+import Simula.Wayland.Graveyard (bury, contents, empty, tick)
+import Test.Hspec (Spec, it, shouldBe)
 
 spec :: Spec
 spec = do
