@@ -51,6 +51,7 @@ library
     Simula.Window
 
   build-depends:
+    , async
     , base
     , bytestring
     , containers

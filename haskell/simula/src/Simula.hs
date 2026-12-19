@@ -10,8 +10,7 @@ module Simula
   )
 where
 
-import Control.Concurrent (forkIO)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, tryTakeMVar)
+import Control.Concurrent.Async (Async, async, poll)
 import Control.Exception (SomeException, displayException, try)
 import Control.Monad (forM, forM_, when)
 import Control.Monad.IO.Class (liftIO)
@@ -91,10 +90,8 @@ data Watch = Watch
     watchRunning :: Settings,
     watchXdg :: Maybe FilePath,
     watchHome :: FilePath,
-    -- | Where the thread which reads the file puts what it made of it
-    watchResult :: MVar (Either String (Settings, [String])),
-    -- | Whether such a thread is running; the file is not read by two at once
-    watchBusy :: Bool
+    -- | The thread which reads the file, while there is one; the file is not read by two at once
+    watchTask :: Maybe (Async (Either String (Settings, [String])))
   }
 
 -- | How many seconds go between two looks at the configuration file.
@@ -120,25 +117,24 @@ stampOf path = either (\e -> const Nothing (e :: SomeException)) Just <$> try (g
 reloadConfiguration :: Double -> Server -> IORef Watch -> GodotM ()
 reloadConfiguration delta server ref = do
   current <- liftIO (readIORef ref)
-  done <- liftIO (tryTakeMVar (watchResult current))
-  case done of
-    Just result -> do
-      liftIO (writeIORef ref current {watchBusy = False})
-      takeUp server current result
+  case watchTask current of
+    Just task -> do
+      -- Not waited for: poll says whether the thread has finished
+      finished <- liftIO (poll task)
+      forM_ finished $ \result -> do
+        liftIO (writeIORef ref current {watchTask = Nothing})
+        takeUp server current (either (Left . displayException) id result)
     Nothing -> do
       let since = watchSince current + delta
-      if since < watchInterval || watchBusy current
+      if since < watchInterval
         then liftIO (writeIORef ref current {watchSince = since})
         else do
           stamp <- liftIO (stampOf (configFilePath (watchXdg current) (watchHome current)))
           if stamp == watchStamp current
             then liftIO (writeIORef ref current {watchSince = 0})
             else liftIO $ do
-              writeIORef ref current {watchSince = 0, watchStamp = stamp, watchBusy = True}
-              _ <- forkIO $ do
-                result <- try (reloadSettingsFrom (watchXdg current) (watchHome current))
-                putMVar (watchResult current) (either (\e -> Left (displayException (e :: SomeException))) id result)
-              pure ()
+              task <- async (reloadSettingsFrom (watchXdg current) (watchHome current))
+              writeIORef ref current {watchSince = 0, watchStamp = stamp, watchTask = Just task}
 
 -- | Takes what the thread made of the file.
 takeUp :: Server -> Watch -> Either String (Settings, [String]) -> GodotM ()
@@ -222,8 +218,7 @@ ready root = do
           xdg <- lookupEnv "XDG_CONFIG_HOME"
           home <- getHomeDirectory
           stamp <- stampOf (configFilePath xdg home)
-          result <- newEmptyMVar
-          newIORef (Watch 0 stamp settings xdg home result False)
+          newIORef (Watch 0 stamp settings xdg home Nothing)
         pure (started, watched)
       else pure (Nothing, Nothing)
   motion <- case debugHead debug of

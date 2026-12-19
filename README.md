@@ -338,7 +338,7 @@ set (or is not an absolute path). When there is no file, Simula makes it with th
 and reads it. It never writes a file which is there. The file is readable by its owner only.
 
 While Simula runs, it looks at the file twice a second (by its modification time, so that an editor which saves through
-a temporary file is seen too) and reads it again, on a thread of its own so that the frames do not wait for Dhall, when it has changed. The key bindings, the working directory, the
+a temporary file is seen too) and reads it again, in a thread of its own (the `async` package), so that the frames do not wait for Dhall, when it has changed. The key bindings, the working directory, the
 follow layers and the view, `_holdBehavior` and the default size and scale of a window are taken at once; a window which
 is shown keeps the scale it started with. `_outputScale`, `_xwayland` and `_passthrough` are taken at the start only: the
 log says so when they change. A file which cannot be read, or has no content that fits, is told of in the log, and what
