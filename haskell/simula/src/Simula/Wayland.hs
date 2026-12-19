@@ -16,6 +16,9 @@ module Simula.Wayland
   ( Server,
     socketName,
     startServer,
+    Live (..),
+    getLive,
+    reconfigure,
     stopServer,
     processServer,
     serverInput,
@@ -489,6 +492,9 @@ data Window = Window
     windowBase :: Maybe (Int, Int),
     -- | How much larger than at the start the client is asked to draw its window
     windowZoom :: Float,
+    -- | The scale which the configuration named when the window was made, which it is shown
+    -- at with the zoom: a configuration which is read again does not change it
+    windowStartScale :: Float,
     windowListeners :: [Listener]
   }
 
@@ -509,7 +515,7 @@ data Grab = Grab
 -- | A window which has not been shown yet.
 newWindow :: WindowId -> Kind -> Maybe WindowId -> Ptr Surface -> [Listener] -> Window
 newWindow identifier kind parentId surface =
-  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing Nothing [] False 0 False Nothing Nothing Nothing 0 False Nothing 1
+  Window identifier kind parentId surface Nothing Nothing Nothing 1 Nothing Nothing [] False 0 False Nothing Nothing Nothing 0 False Nothing 1 1
 
 -- | What changes while the compositor runs.
 data State = State
@@ -568,6 +574,36 @@ data State = State
     dragging :: Bool
   }
 
+-- | What the configuration says which the compositor takes again when the file is read again.
+data Live = Live
+  { -- | The directory which the programs which are started begin in
+    liveDirectory :: FilePath,
+    -- | What the keys of the compositor do while the mouse is captured
+    liveBindings :: [Binding],
+    -- | Whether the surfaces of a layer of the layer shell follow the head
+    liveFollows :: Layer -> Bool,
+    -- | The angle in degrees from the center of the view to its top and its bottom
+    liveAngle :: Float,
+    -- | The angle in degrees from the center of the view to its left side and its right side
+    liveWidthAngle :: Float,
+    -- | What the keys which hold a button of the pointer, or a window, do
+    liveHolding :: HoldBehavior,
+    -- | The size which a window starts with, if the configuration names one (see 'initialSize')
+    liveWindowSize :: Maybe (Int, Int),
+    -- | How many times larger than its size a window is shown, from the start. A window which is
+    -- shown keeps the one it started with ('windowStartScale').
+    liveWindowScale :: Float
+  }
+
+-- | What the compositor holds now of what can change.
+getLive :: Server -> GodotM Live
+getLive = liftIO . readIORef . live
+
+-- | Takes new values for what can change while the compositor runs. The windows which are shown
+-- keep the scale they started with; the rest is taken from the next time it is used.
+reconfigure :: Server -> Live -> GodotM ()
+reconfigure w = liftIO . writeIORef (live w)
+
 -- | The compositor of one node.
 data Server = Server
   { parent :: Obj (ObjectTag (NodeTag (Node3DTag ()))),
@@ -587,18 +623,8 @@ data Server = Server
     backend :: Ptr Backend,
     -- | The name of the socket of the display, which clients are pointed to
     socketName :: Maybe String,
-    -- | The directory which the programs which are started begin in
-    workingDirectory :: FilePath,
-    -- | What the keys of the compositor do while the mouse is captured
-    bindings :: [Binding],
-    -- | Whether the surfaces of a layer of the layer shell follow the head
-    followsLayer :: Layer -> Bool,
-    -- | The angle in degrees from the center of the view to its top and its bottom
-    viewAngle :: Float,
-    -- | The angle in degrees from the center of the view to its left side and its right side
-    viewWidthAngle :: Float,
-    -- | What the keys which hold a button of the pointer, or a window, do
-    holdBehavior :: HoldBehavior,
+    -- | What the configuration says which can change while the compositor runs (see 'reconfigure')
+    live :: IORef Live,
     -- | What keeps the compositor under the game from taking the keys while the mouse
     -- is captured: the inhibitor, and the surface of the window of the game. Absent
     -- when the game does not run on Wayland, or the compositor cannot do it.
@@ -614,10 +640,6 @@ data Server = Server
     bench :: Maybe (IORef Progress),
     -- | The scale of the output, for the log
     outputScaleOf :: Int,
-    -- | The size which a window starts with, if the configuration names one (see 'initialSize')
-    defaultWindowSize :: Maybe (Int, Int),
-    -- | How many times larger than its size a window is shown, from the start
-    defaultWindowScaleOf :: Float,
     -- | The keyboards of the seat, read with libinput. Only on the headless display server,
     -- which hears of no key from the engine; Nothing elsewhere, or when no seat could be opened.
     deviceKeys :: IORef (Maybe (Ptr Libinput)),
@@ -839,7 +861,8 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         Nothing -> []
   stateRef <- newIORef (State Nothing Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0 [] [] scripted Nothing False)
   relayRef <- newIORef Nothing
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket directory keyBindings followed angle widthAngle holding held debugging perfRef benchRef scale windowSize windowScale deviceKeysRef madeXwayland xDisplay relayRef stateRef
+  liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -1270,8 +1293,9 @@ newLayerSurface w layer = do
 configureLayer :: Server -> Ptr LayerSurface -> GodotM ()
 configureLayer w layer = do
   asked <- layerSurfaceDesiredSize layer
-  follows <- followsLayer w <$> layerSurfaceLayer layer
-  let wide = if follows then viewWidth (viewWidthAngle w) else outputWidth
+  now <- getLive w
+  follows <- liveFollows now <$> layerSurfaceLayer layer
+  let wide = if follows then viewWidth (liveWidthAngle now) else outputWidth
       (width, height) = layerSize (wide, outputHeight) asked
   layerSurfaceConfigure layer width height
 
@@ -1384,7 +1408,8 @@ associateXwayland w xsurface = do
     -- as the window of any client does: the X server is asked for it before the window is shown. It
     -- is the size at which the zoom of the keys counts from, whatever the client then does with it.
     managed <- isManaged window
-    forM_ (defaultWindowSize w) $ \(width, height) -> when managed $ do
+    startSize <- liveWindowSize <$> getLive w
+    forM_ startSize $ \(width, height) -> when managed $ do
       (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
       xwaylandSurfaceConfigure xsurface (x, y) (width, height)
       modifyWindow w identifier (\now -> now {windowBase = Just (width, height)})
@@ -1451,7 +1476,7 @@ onCommit w identifier = withWindow w identifier $ \window -> do
   -- configuration names the size which a window starts with.
   if initial
     then case windowKind window of
-      KindToplevel toplevel -> uncurry (toplevelSetSize toplevel) (initialSize (defaultWindowSize w))
+      KindToplevel toplevel -> getLive w >>= \now -> uncurry (toplevelSetSize toplevel) (initialSize (liveWindowSize now))
       KindPopup popup -> popupScheduleConfigure popup
       KindLayer layer -> configureLayer w layer
       KindSubsurface _ -> pure ()
@@ -1526,10 +1551,11 @@ onMap w identifier = withWindow w identifier $ \window -> do
     -- A window starts at the scale which the configuration names; what is on it (popups
     -- and subsurfaces) is on its node, and is as large as it is
     managed <- isManaged window
+    startScale <- liveWindowScale <$> getLive w
     when managed $ do
-      node3DSetScale node (Vector3 (defaultWindowScaleOf w) (defaultWindowScaleOf w) (defaultWindowScaleOf w))
-      when (defaultWindowScaleOf w /= 1) $ say ("[WAYLAND] Window " ++ show identifier ++ " starts at a scale of " ++ show (defaultWindowScaleOf w))
-    modifyWindow w identifier (\x -> x {windowShown = Just (Shown node mesh material), windowDirty = True})
+      node3DSetScale node (Vector3 startScale startScale startScale)
+      when (startScale /= 1) $ say ("[WAYLAND] Window " ++ show identifier ++ " starts at a scale of " ++ show startScale)
+    modifyWindow w identifier (\x -> x {windowStartScale = startScale, windowShown = Just (Shown node mesh material), windowDirty = True})
     -- Which layer a layer surface is in decides whether it follows the head
     case windowKind window of
       KindLayer layer -> do
@@ -1606,7 +1632,8 @@ followHeads delta w = do
       edges <- case windowKind window of
         KindLayer layer -> layerSurfaceAnchors layer
         _ -> pure []
-      let (offsetX, offsetY) = layerOffset (viewWidth (viewWidthAngle w), viewHeight (viewAngle w)) (viewLogical view) edges
+      now <- getLive w
+      let (offsetX, offsetY) = layerOffset (viewWidth (liveWidthAngle now), viewHeight (liveAngle now)) (viewLogical view) edges
           (right, up) = (offsetX / pixelsPerMeter, offsetY / pixelsPerMeter)
           (goalX, goalY, goalZ) = (tx + rightX * right + upX * up, ty + rightY * right + upY * up, tz + rightZ * right + upZ * up)
           node = shownNode shown
@@ -1626,7 +1653,9 @@ followHeads delta w = do
 -- configuration names do, and the rest stays where it was put.
 followsHead :: Server -> Window -> GodotM Bool
 followsHead w window = case windowKind window of
-  KindLayer layer -> followsLayer w <$> layerSurfaceLayer layer
+  KindLayer layer -> do
+    now <- getLive w
+    liveFollows now <$> layerSurfaceLayer layer
   _ -> pure False
 
 -- | Puts a popup or a subsurface where its client says it is, on the quad of the
@@ -2137,7 +2166,8 @@ serverInput event w = do
 routeKeyPress :: Server -> Word32 -> Key -> Bool -> Bool -> GodotM ()
 routeKeyPress w time code pressed echo = do
   current <- readState w
-  let (route, keyState') = routeKey (bindings w) (captured current) code pressed echo (keyState current)
+  now <- getLive w
+  let (route, keyState') = routeKey (liveBindings now) (captured current) code pressed echo (keyState current)
   modifyState w (\s -> s {keyState = keyState'})
   case route of
     RunCommand command -> runCommand command w
@@ -2223,10 +2253,12 @@ quitGame w = do
 -- | What a key of the compositor does when it is released, after it has run. A key
 -- which holds lets go with it, unless one press holds and the next lets go.
 releaseCommand :: Command -> Server -> GodotM ()
-releaseCommand command w = case command of
-  Do (Hold button) | holdBehavior w == WhileHeld -> releaseButton w button
-  Do MoveWindow | holdBehavior w == WhileHeld -> dropGrab w
-  _ -> pure ()
+releaseCommand command w = do
+  holdBehavior <- liveHolding <$> getLive w
+  case command of
+    Do (Hold button) | holdBehavior == WhileHeld -> releaseButton w button
+    Do MoveWindow | holdBehavior == WhileHeld -> dropGrab w
+    _ -> pure ()
 
 -- | The ray of the pointer: straight ahead from the camera, which takes the point of
 -- view of the head.
@@ -2343,7 +2375,8 @@ releaseButton w button = do
 holdButton :: Server -> Button -> GodotM ()
 holdButton w button = do
   down <- Set.member button . heldButtons <$> readState w
-  case (holdBehavior w, down) of
+  behavior <- liveHolding <$> getLive w
+  case (behavior, down) of
     (_, False) -> pressButton w button
     (Toggle, True) -> releaseButton w button
     (WhileHeld, True) -> pure ()
@@ -2362,7 +2395,8 @@ scrollPointer w direction = do
 moveWindow :: Server -> GodotM ()
 moveWindow w = do
   holding <- grab <$> readState w
-  case (holdBehavior w, holding) of
+  behavior <- liveHolding <$> getLive w
+  case (behavior, holding) of
     (_, Nothing) -> void (startGrab w)
     (Toggle, Just _) -> dropGrab w
     (WhileHeld, Just _) -> pure ()
@@ -2420,7 +2454,7 @@ settleZoom w = do
       case windowBase window of
         Nothing -> when (width > 0 && height > 0) $ modifyWindow w (windowId window) (\x -> x {windowBase = Just (width, height)})
         Just base -> forM_ (windowShown window) $ \shown -> do
-          let scale = defaultWindowScaleOf w * displayScale (windowZoom window) (requestedSize base (windowZoom window)) (width, height)
+          let scale = windowStartScale window * displayScale (windowZoom window) (requestedSize base (windowZoom window)) (width, height)
           Vector3 now _ _ <- node3DGetScale (shownNode shown)
           when (abs (now - scale) > 1.0e-4) $ node3DSetScale (shownNode shown) (Vector3 scale scale scale)
 
@@ -2481,8 +2515,9 @@ startOnDisplay w name program arguments = case socketName w of
   Nothing -> say "[WAYLAND] There is no socket to start a client on"
   Just socket -> do
     environment <- liftIO getEnvironment
+    directory <- liveDirectory <$> getLive w
     liftIO $ do
-      started <- try (createProcess (proc program arguments) {env = Just (clientEnvironment socket (xwaylandDisplay w) environment), cwd = Just (workingDirectory w)})
+      started <- try (createProcess (proc program arguments) {env = Just (clientEnvironment socket (xwaylandDisplay w) environment), cwd = Just directory})
       case started of
         Left failure -> hPutStrLn stderr ("[WAYLAND] Could not start " ++ name ++ ": " ++ show (failure :: IOException))
         -- Reaps the child when it ends
