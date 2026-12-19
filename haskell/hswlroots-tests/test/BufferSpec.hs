@@ -8,8 +8,48 @@ import Foreign.Marshal.Array (allocaArray, peekArray, pokeArray)
 import Foreign.Ptr (Ptr, plusPtr)
 import System.Posix.IO (closeFd, createPipe)
 import Test.Hspec
+  ( Spec,
+    describe,
+    expectationFailure,
+    it,
+    shouldBe,
+    shouldReturn,
+    shouldSatisfy,
+  )
 import TestBuffer
+  ( testBufferCreate,
+    testBufferCreateUnreadable,
+    testBufferDestroyedCount,
+    testBufferFree,
+    testBufferFreeUnreadable,
+    testBufferSet,
+    testMemfdCreate,
+    testMemfdSet,
+  )
 import Wlroots.Buffer
+  ( Box (Box),
+    Buffer,
+    CopyFailure
+      ( CopyCannotMap,
+        CopyOutOfMemory,
+        CopyPlanes,
+        CopyUnknown,
+        CopyUnknownFormat,
+        CopyUnreadable
+      ),
+    Dmabuf (Dmabuf),
+    Plane (Plane),
+    bufferCopyBgra,
+    bufferDmabuf,
+    bufferLock,
+    bufferSize,
+    bufferTryCopyBgra,
+    bufferUnlock,
+    describeCopyFailure,
+    dmabufCopyBgra,
+    dmabufReady,
+    dmabufTryCopyBgra,
+  )
 
 -- | The FourCC codes of the formats
 argb8888, xrgb8888 :: Word32

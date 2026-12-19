@@ -9,13 +9,50 @@ import System.FilePath ((</>))
 import System.Posix.Files (getFileStatus, specialDeviceID)
 import System.Posix.Process (getProcessID)
 import Test.Hspec
-import Wlroots.Buffer
+  ( Spec,
+    describe,
+    it,
+    pendingWith,
+    shouldNotBe,
+    shouldReturn,
+    shouldSatisfy,
+  )
+import Wlroots.Buffer (linuxDmabufCreate, shmCreate)
 import Wlroots.Compositor
+  ( compositorCreate,
+    dataDeviceManagerCreate,
+    subcompositorCreate,
+  )
 import Wlroots.Output
+  ( backendDestroy,
+    backendStart,
+    headlessBackendCreate,
+    outputCreate,
+    outputResize,
+  )
 import Wlroots.Render
+  ( pixmanRendererCreate,
+    rendererDestroy,
+    rendererInitWlDisplay,
+  )
 import Wlroots.Seat
+  ( Capability (HasKeyboard, HasPointer),
+    keyboardCreate,
+    keyboardDestroy,
+    keyboardKey,
+    seatCreate,
+    seatRequestSetCursor,
+    seatSetCapabilities,
+  )
 import Wlroots.Wayland
-import Wlroots.XdgShell
+  ( displayAddSocketAuto,
+    displayCreate,
+    displayDestroy,
+    displayFlushClients,
+    displayGetEventLoop,
+    eventLoopDispatch,
+  )
+import Wlroots.XdgShell (xdgShellCreate, xdgShellNewToplevel)
 
 -- | The sockets of the display are made in @XDG_RUNTIME_DIR@.
 withRuntimeDir :: IO a -> IO a

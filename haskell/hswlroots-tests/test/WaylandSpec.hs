@@ -6,8 +6,15 @@ import Foreign.C.Types (CInt)
 import Foreign.Marshal.Utils (with)
 import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.Storable (peek)
-import Test.Hspec
+import Test.Hspec (Spec, describe, it, shouldReturn)
 import Wlroots.Wayland
+  ( Signal,
+    emitSignal,
+    freeSignal,
+    listen,
+    newSignal,
+    unlisten,
+  )
 
 spec :: Spec
 spec = describe "Wlroots.Wayland" $ do

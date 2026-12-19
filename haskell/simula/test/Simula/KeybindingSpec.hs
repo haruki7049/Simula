@@ -5,7 +5,17 @@ import Data.Set qualified as Set
 import Godot.Enums.K (Key (..))
 import Simula.Config (Configuration (..), KeyboardShortcut (..), defaultConfiguration)
 import Simula.Keybinding
-import Test.Hspec
+  ( Action (Click, Hold, Quit, Shell, TerminateWindow),
+    Binding (Binding),
+    Button (ButtonLeft, ButtonRight),
+    Command (Do, ToggleCapture),
+    KeyRoute (..),
+    Modifier (Meta, Shift),
+    bindingsFrom,
+    initialKeyState,
+    routeKey,
+  )
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 -- | Super and the slash start a terminal.
 terminal :: Binding

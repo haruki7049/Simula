@@ -15,12 +15,81 @@ import Data.Word (Word32)
 import Foreign.Ptr (Ptr, nullPtr)
 import System.Environment (getArgs)
 import System.IO (BufferMode (..), hSetBuffering, stdout)
-import Wlroots.Buffer
+import Wlroots.Buffer (shmCreate)
 import Wlroots.Compositor
+  ( Surface,
+    compositorCreate,
+    dataDeviceManagerCreate,
+    subcompositorCreate,
+    subsurfacePosition,
+    subsurfaceSurface,
+    surfaceCommit,
+    surfaceDestroy,
+    surfaceNewSubsurface,
+    surfaceTree,
+  )
 import Wlroots.Output
+  ( backendDestroy,
+    backendStart,
+    headlessBackendCreate,
+    outputCreate,
+  )
 import Wlroots.Seat
+  ( Capability (HasKeyboard, HasPointer),
+    CursorRequest,
+    Seat,
+    cursorRequestAllowed,
+    cursorRequestHotspot,
+    cursorRequestSurface,
+    keyboardCreate,
+    keyboardDestroy,
+    pointerNotifyButton,
+    pointerNotifyEnter,
+    pointerNotifyFrame,
+    pointerNotifyMotion,
+    seatCreate,
+    seatRequestSetCursor,
+    seatSetCapabilities,
+  )
 import Wlroots.Wayland
+  ( Listener,
+    Signal,
+    displayAddSocketAuto,
+    displayCreate,
+    displayDestroy,
+    displayFlushClients,
+    displayGetEventLoop,
+    eventLoopDispatch,
+    listen,
+    unlisten,
+  )
 import Wlroots.XdgShell
+  ( Popup,
+    Toplevel,
+    popupDestroy,
+    popupGeometry,
+    popupInitialCommit,
+    popupNewPopup,
+    popupParent,
+    popupPosition,
+    popupScheduleConfigure,
+    popupSurface,
+    popupSurfaceOrigin,
+    toplevelAppId,
+    toplevelDestroy,
+    toplevelGeometry,
+    toplevelInitialCommit,
+    toplevelNewPopup,
+    toplevelPopupSurfaceAt,
+    toplevelSetAppId,
+    toplevelSetSize,
+    toplevelSetTitle,
+    toplevelSurface,
+    toplevelSurfaceAt,
+    toplevelTitle,
+    xdgShellCreate,
+    xdgShellNewToplevel,
+  )
 
 -- | The listeners on an object, which have to be removed before the object goes.
 type Listeners = IORef [Listener]

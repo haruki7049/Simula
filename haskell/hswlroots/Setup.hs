@@ -1,4 +1,4 @@
-import Distribution.Simple
+import Distribution.Simple (defaultMainWithSetupHooks)
 import SetupHooks (setupHooks)
 
 main :: IO ()

@@ -2,7 +2,28 @@ module Simula.Wayland.StackSpec (spec) where
 
 import Simula.Keybinding (Button (..), Direction (..))
 import Simula.Wayland.Stack
-import Test.Hspec
+  ( CopyReport (FirstFailure, Quiet, Recovered, StillFailing),
+    PointerStep (Entered, Left', Moved, Stayed),
+    WheelStep (WheelStep),
+    buttonCode,
+    cooldownAfter,
+    describeCopyReport,
+    describeDmabuf,
+    focusAfter,
+    fourcc,
+    layerOf,
+    layerOffset,
+    layerSize,
+    markerReach,
+    nearest,
+    nextFocus,
+    noteCopy,
+    pointerStep,
+    rootOf,
+    scrollOf,
+    uvScale,
+  )
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Wlroots.Buffer (Dmabuf (..), Plane (..))
 import Wlroots.LayerShell (Edge (..))
 
