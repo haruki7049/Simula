@@ -29,7 +29,7 @@ module Main (main) where
 import Control.Exception (SomeException, try)
 import Control.Monad (forM_, unless, when)
 import Data.IORef
-    ( IORef, atomicModifyIORef', newIORef, readIORef )
+    ( IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef )
 import Data.Int (Int16, Int32)
 import Data.Word (Word32, Word8)
 import Foreign.C.Error (Errno (..), eINTR, getErrno)
