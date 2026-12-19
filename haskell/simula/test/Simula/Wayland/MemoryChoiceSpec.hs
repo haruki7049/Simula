@@ -1,7 +1,11 @@
 module Simula.Wayland.MemoryChoiceSpec (spec) where
 
 import Simula.Wayland.MemoryChoice
-import Test.Hspec
+  ( Property (..),
+    candidateTypes,
+    hostImagePreferences,
+  )
+import Test.Hspec (Spec, describe, it, shouldBe)
 
 -- | The memory types of a card with a window of its memory which the CPU can reach, as RADV lists
 -- them: two of the GPU, the system, the window of the GPU, the system which is cached.

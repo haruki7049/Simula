@@ -2,7 +2,12 @@ module Simula.DebugHeadSpec (spec) where
 
 import Godot.Types (Vector3 (..))
 import Simula.DebugHead
-import Test.Hspec
+  ( Motion (Pitch, Walk, Yaw),
+    parseMotion,
+    period,
+    poseAt,
+  )
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 near :: Float -> Float -> Bool
 near a b = abs (a - b) < 1.0e-4

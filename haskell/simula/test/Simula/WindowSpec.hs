@@ -2,7 +2,36 @@ module Simula.WindowSpec (spec) where
 
 import Godot.Types (Vector3 (..))
 import Simula.Window
-import Test.Hspec
+  ( Frame (Frame, frameX, frameZ),
+    approach,
+    approachAngle,
+    childCenter,
+    displayScale,
+    facingHead,
+    forwardOf,
+    frameOfRows,
+    grabOffset,
+    grabbedPose,
+    headAxes,
+    initialSize,
+    layerDepth,
+    logicalSize,
+    outputPixels,
+    pixelsPerMeter,
+    placeAhead,
+    quadSize,
+    rayHit,
+    requestedSize,
+    scaleOfFrame,
+    scaledBy,
+    spreadAngle,
+    surfaceUnits,
+    turnAround,
+    unscaled,
+    viewHeight,
+    viewWidth,
+  )
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 near :: Float -> Float -> Bool
 near a b = abs (a - b) < 1.0e-5

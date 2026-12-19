@@ -6,11 +6,58 @@ import Data.Maybe (isJust, isNothing)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import Simula.Config
+  ( Configuration
+      ( _defaultWindowResolution,
+        _defaultWindowScale,
+        _followLayers,
+        _followView,
+        _holdBehavior,
+        _keyBindings,
+        _outputScale,
+        _passthrough,
+        _workingDirectory,
+        _xwayland
+      ),
+    FollowView (_height, _width),
+    KeyboardShortcut (KeyboardShortcut, _keyAction),
+    Layer (Bottom, Overlay, Top),
+    Settings
+      ( settingsConfiguration,
+        settingsDefaultWindowScale,
+        settingsDefaultWindowSize,
+        settingsOutputScale,
+        settingsWorkingDirectory
+      ),
+    WindowResolution (WindowResolution),
+    configDirectory,
+    defaultConfiguration,
+    followsLayer,
+    loadSettingsFrom,
+    maxOutputScale,
+    maxWindowSide,
+    parseConfiguration,
+    renderConfiguration,
+    resolveDefaultWindowResolution,
+    resolveDefaultWindowScale,
+    resolveOutputScale,
+    resolveWorkingDirectory,
+    withDefaults,
+    withoutColors,
+  )
 import Simula.Keybinding (Action (..), Button (..), Direction (..), HoldBehavior (..), Modifier (..), Scale (..))
 import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.IO.Unsafe (unsafePerformIO)
 import Test.Hspec
+  ( Spec,
+    describe,
+    expectationFailure,
+    it,
+    shouldBe,
+    shouldNotBe,
+    shouldReturn,
+    shouldSatisfy,
+  )
 import Wlroots.LayerShell qualified as Wlr
 
 -- | A directory which is made for the test and removed after it.

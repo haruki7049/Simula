@@ -23,6 +23,21 @@ import Data.List (intercalate, isInfixOf, isPrefixOf)
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Text.IO qualified as Text
 import Simula.Bench
+  ( Phase (phaseSeconds),
+    Sample,
+    benchPrefix,
+    doneLine,
+    isVrReady,
+    parseContextSwitches,
+    parseProcessStat,
+    parseSample,
+    parseTotals,
+    problems,
+    renderTable,
+    renderTotals,
+    scenario,
+    summarize,
+  )
 import Simula.Config (Configuration (..), defaultConfiguration, renderConfiguration)
 import Simula.Debug (entries, entryValue)
 import System.Directory (createDirectoryIfMissing, createDirectoryLink, doesDirectoryExist, getHomeDirectory, getTemporaryDirectory)

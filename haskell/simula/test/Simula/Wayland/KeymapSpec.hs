@@ -5,7 +5,7 @@ import Data.Maybe (mapMaybe)
 import Godot.Enumeration (fromRaw)
 import Godot.Enums.K (Key (..))
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev, mappedKeys)
-import Test.Hspec
+import Test.Hspec (Spec, describe, it, shouldBe)
 
 spec :: Spec
 spec = do

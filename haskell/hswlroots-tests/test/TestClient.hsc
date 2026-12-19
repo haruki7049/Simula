@@ -40,9 +40,18 @@ where
 
 import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar
+    ( MVar,
+      modifyMVar,
+      modifyMVar_,
+      newEmptyMVar,
+      newMVar,
+      putMVar,
+      readMVar,
+      takeMVar )
 import Control.Exception (SomeException, finally, try)
 import Control.Monad (forM_, unless, when)
 import Data.IORef
+    ( IORef, newIORef, readIORef, writeIORef, modifyIORef' )
 import Data.Int (Int16, Int32)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Word (Word32, Word64)

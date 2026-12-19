@@ -2,7 +2,24 @@ module Simula.Wayland.PerfSpec (spec) where
 
 import Data.List (isInfixOf)
 import Simula.Wayland.Perf
-import Test.Hspec
+  ( Perf,
+    Rts (Rts),
+    describePerf,
+    emptyPerf,
+    noteFrame,
+    noteImport,
+    noteMemory,
+    notePixelCopy,
+    notePresent,
+    noteRendered,
+    noteRts,
+    noteWindows,
+    noteWork,
+    perfNumbers,
+    reportDue,
+    restart,
+  )
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 -- | A second of frames of 20 ms each, with some of the work of the compositor
 second :: Perf

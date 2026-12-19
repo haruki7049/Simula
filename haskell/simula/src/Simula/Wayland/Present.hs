@@ -66,6 +66,12 @@ import Simula.Wayland.Damage qualified as Damage
 import Simula.Wayland.Graveyard (Graveyard)
 import Simula.Wayland.Graveyard qualified as Graveyard
 import Simula.Wayland.Vulkan
+  ( Image (imageHandle, imagePitch, imagePixels, imageWidth),
+    destroyImage,
+    importDmabuf,
+    newHostImage,
+    waitIdle,
+  )
 import System.IO (hPutStrLn, stderr)
 import UnliftIO.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef)
 import Wlroots.Buffer
