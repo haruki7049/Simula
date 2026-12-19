@@ -10,9 +10,12 @@ module Simula
   )
 where
 
-import Control.Monad (forM_, when)
+import Control.Exception (SomeException, try)
+import Control.Monad (forM, forM_, when)
 import Control.Monad.IO.Class (liftIO)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust)
+import Data.Time.Clock (UTCTime)
 import Godot.Class (ClassSpec (..), Lifecycle (AtReady), Ref, extensionClass, getState, putState, virtual)
 import Godot.ClassTags (node3DClass)
 import Godot.ClassTypes (Camera3D, InputEvent, Node3DTag, NodeTag, XRCamera3D, asNode3D)
@@ -49,12 +52,13 @@ import Godot.Enums.X (XRInterfaceEnvironmentBlendMode (..))
 import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (VariantString))
 import Godot.Virtuals.N (nodeVirtualExitTree, nodeVirtualInput, nodeVirtualProcess)
-import Simula.Config (Configuration (..), FollowView (..), KeyboardShortcut (..), Settings (..), followsLayer, loadSettings)
+import Simula.Config (Configuration (..), FollowView (..), KeyboardShortcut (..), Settings (..), configFilePath, followsLayer, loadSettings, reloadSettingsFrom)
 import Simula.Debug (Debug (..), parseDebug)
 import Simula.DebugHead (Motion, poseAt)
 import Simula.Keybinding (bindingsFrom)
 import Simula.Launch (Launch (..), capturesMouse, decide, startsCompositor)
-import Simula.Wayland (Server, processServer, serverInput, startServer, stopServer)
+import Simula.Wayland (Live (..), Server, processServer, reconfigure, serverInput, startServer, stopServer)
+import System.Directory (getHomeDirectory, getModificationTime)
 import System.Environment (lookupEnv)
 
 -- | What @_ready@ builds, and what changes while the game runs.
@@ -70,8 +74,65 @@ data Rig = Rig
     -- a headset
     debugMotion :: Maybe Motion,
     -- | Seconds since the node was ready
-    elapsed :: Double
+    elapsed :: Double,
+    -- | Watches the configuration file, while the compositor runs
+    watch :: Maybe (IORef Watch)
   }
+
+-- | What is known of the configuration file while it is watched for changes.
+data Watch = Watch
+  { -- | Seconds since the file was looked at
+    watchSince :: Double,
+    -- | When the file was changed, as it was last seen
+    watchStamp :: Maybe UTCTime,
+    -- | The settings which run: what cannot be taken again is compared with them
+    watchRunning :: Settings,
+    watchXdg :: Maybe FilePath,
+    watchHome :: FilePath
+  }
+
+-- | How many seconds go between two looks at the configuration file.
+watchInterval :: Double
+watchInterval = 0.5
+
+-- | What of the settings the compositor takes again, and the notes about the key bindings.
+liveFrom :: Settings -> (Live, [String])
+liveFrom settings = (Live (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers configuration)) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior configuration) (settingsDefaultWindowSize settings) (settingsDefaultWindowScale settings), keyNotes)
+  where
+    configuration = settingsConfiguration settings
+    view = _followView configuration
+    (keyBindings, keyNotes) = bindingsFrom [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings configuration]
+
+-- | When the configuration file was changed, if it is there.
+stampOf :: FilePath -> IO (Maybe UTCTime)
+stampOf path = either (\e -> const Nothing (e :: SomeException)) Just <$> try (getModificationTime path)
+
+-- | Looks at the configuration file now and then, and takes what it says again once it has
+-- changed. A file which cannot be used leaves what runs as it is.
+reloadConfiguration :: Double -> Server -> IORef Watch -> GodotM ()
+reloadConfiguration delta server ref = do
+  current <- liftIO (readIORef ref)
+  let since = watchSince current + delta
+  if since < watchInterval
+    then liftIO (writeIORef ref current {watchSince = since})
+    else do
+      stamp <- liftIO (stampOf (configFilePath (watchXdg current) (watchHome current)))
+      liftIO (writeIORef ref current {watchSince = 0, watchStamp = stamp})
+      when (stamp /= watchStamp current) $ do
+        again <- liftIO (reloadSettingsFrom (watchXdg current) (watchHome current))
+        case again of
+          Left reason -> say ("[CONFIG] The configuration is not taken again, what runs is kept: " ++ reason)
+          Right (settings, notes) -> do
+            mapM_ (say . ("[CONFIG] " ++)) notes
+            let (live, keyNotes) = liveFrom settings
+                running = watchRunning current
+                before = settingsConfiguration running
+                after = settingsConfiguration settings
+            mapM_ (say . ("[CONFIG] " ++)) keyNotes
+            reconfigure server live
+            forM_ [name | (name, changed) <- [("_outputScale", settingsOutputScale settings /= settingsOutputScale running), ("_xwayland", _xwayland after /= _xwayland before), ("_passthrough", _passthrough after /= _passthrough before)], changed] $ \name ->
+              say ("[CONFIG] " ++ name ++ " changed, which is taken at the start only: restart Simula for it")
+            say "[CONFIG] The configuration is taken again; the windows which are shown keep the scale they started with"
 
 type Self = Obj (ObjectTag (NodeTag (Node3DTag ())))
 
@@ -121,7 +182,7 @@ ready root = do
   camera3DMakeCurrent camera
   mapM_ (say . ("[DEBUG] " ++)) debugNotes
   -- The player wears the headset, and cannot see the mouse: capture it
-  server <-
+  (server, watching) <-
     if startsCompositor launch
       then do
         (settings, notes) <- liftIO loadSettings
@@ -132,18 +193,22 @@ ready root = do
         when (_passthrough (settingsConfiguration settings)) $ case rig of
           Just eyes | launch == WithVR -> enablePassthrough eyes
           _ -> say "[PASSTHROUGH] _passthrough is on, but no headset runs; it has no effect"
-        let shortcuts = [(_keyModifiers k, _key k, _keyAction k) | k <- _keyBindings (settingsConfiguration settings)]
-            (keyBindings, keyNotes) = bindingsFrom shortcuts
+        let (live, keyNotes) = liveFrom settings
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
-        let view = _followView (settingsConfiguration settings)
-        startServer root camera (capturesMouse launch (isJust rig) headless) (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers (settingsConfiguration settings))) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior (settingsConfiguration settings)) (settingsOutputScale settings) (settingsDefaultWindowSize settings) (settingsDefaultWindowScale settings) (_xwayland (settingsConfiguration settings)) debug
-      else pure Nothing
+        started <- startServer root camera (capturesMouse launch (isJust rig) headless) (liveDirectory live) (liveBindings live) (liveFollows live) (liveAngle live) (liveWidthAngle live) (liveHolding live) (settingsOutputScale settings) (liveWindowSize live) (liveWindowScale live) (_xwayland (settingsConfiguration settings)) debug
+        watched <- forM started $ \_ -> liftIO $ do
+          xdg <- lookupEnv "XDG_CONFIG_HOME"
+          home <- getHomeDirectory
+          stamp <- stampOf (configFilePath xdg home)
+          newIORef (Watch 0 stamp settings xdg home)
+        pure (started, watched)
+      else pure (Nothing, Nothing)
   motion <- case debugHead debug of
     Nothing -> pure Nothing
     Just found
       | isJust rig -> say "[DEBUG] head-* in SIMULA_DEBUG is ignored while a headset runs" >> pure Nothing
       | otherwise -> say ("[DEBUG] The head moves by itself: " ++ show found) >> pure (Just found)
-  let built = Rig camera rig server motion 0
+  let built = Rig camera rig server motion 0 watching
   case launch of
     Smoke -> smoke built root
     _ -> pure built
@@ -162,7 +227,9 @@ process ref delta = do
     node3DSetPosition (pancake rig) (Vector3 x y z)
     node3DSetRotation (pancake rig) (Vector3 pitch yaw 0)
     putState ref rig {elapsed = seconds}
-  forM_ (compositor rig) (processServer delta)
+  forM_ (compositor rig) $ \server -> do
+    forM_ (watch rig) (reloadConfiguration delta server)
+    processServer delta server
 
 -- | Hands the mouse and the keyboard to the compositor.
 onInput :: Ref Rig -> InputEvent -> GodotM ()

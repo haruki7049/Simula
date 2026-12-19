@@ -63,6 +63,7 @@ library
     , lens-family-core
     , process
     , text
+    , time
     , transformers
     , unix
     , unliftio
