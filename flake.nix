@@ -176,7 +176,7 @@
               # Install .target (Systemd target) file to share/systemd/user and lib/systemd/user (as a Wayland compositor)
               mkdir -p $out/lib/systemd/
               mkdir -p $out/share/systemd/user
-              cp godot/simula.desktop $out/share/systemd/user
+              cp godot/assets/systemd/simula-session.target $out/share/systemd/user
               ln -s $out/share/systemd/user $out/lib/systemd/user
 
               runHook postInstall
