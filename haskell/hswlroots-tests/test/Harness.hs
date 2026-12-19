@@ -25,6 +25,20 @@ import Wlroots.Compositor (compositorCreate, compositorKeepBuffers, dataDeviceMa
 import Wlroots.Render (pixmanRendererCreate, rendererDestroy, rendererInitWlDisplay)
 import Wlroots.Seat (Capability (..), Keyboard, Seat, keyboardCreate, keyboardDestroy, seatCreate, seatSetCapabilities)
 import Wlroots.Wayland
+  ( Display,
+    EventLoop,
+    Listener,
+    Signal,
+    displayAddSocketAuto,
+    displayCreate,
+    displayDestroy,
+    displayDestroyClients,
+    displayFlushClients,
+    displayGetEventLoop,
+    eventLoopDispatch,
+    listen,
+    unlisten,
+  )
 import Wlroots.XdgShell (XdgShell, xdgShellCreate)
 
 -- | The sockets of the display are made in @XDG_RUNTIME_DIR@.

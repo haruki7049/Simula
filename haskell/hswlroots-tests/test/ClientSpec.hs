@@ -13,14 +13,137 @@ import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peekByteOff)
 import Harness
-import Test.Hspec
+  ( Listeners,
+    Rig (rigDisplay, rigKeyboard, rigSeat, rigShell),
+    dispatchUntil,
+    hear,
+    scope,
+    withTest,
+  )
+import Test.Hspec (Spec, describe, it, shouldBe, shouldReturn)
 import TestClient
+  ( Client,
+    ClientState
+      ( stateActivated,
+        stateAxisEvents,
+        stateAxisValue,
+        stateButton,
+        stateCloseRequested,
+        stateConfigureSize,
+        stateFrames,
+        stateKey,
+        stateKeyboardEntered,
+        stateModifiers,
+        stateOutputDone,
+        stateOutputScale,
+        stateOutputSize,
+        statePointer,
+        statePointerEntered,
+        statePointerMotions,
+        statePopupsConfigured
+      ),
+    WindowSpec
+      ( windowColor,
+        windowGeometry,
+        windowOpaque,
+        windowScale,
+        windowSize,
+        windowViewport
+      ),
+    addSubsurface,
+    clientState,
+    closeWindow,
+    damageWindow,
+    defaultWindow,
+    dropSubsurface,
+    openPopup,
+    openWindow,
+  )
 import Wlroots.Buffer
+  ( Box (Box),
+    Buffer,
+    bufferCopyBgra,
+    bufferDestroy,
+    bufferSize,
+    bufferUnlock,
+    surfaceBuffer,
+    surfaceDamage,
+    surfaceOpaque,
+    surfaceTakeKept,
+  )
 import Wlroots.Compositor
+  ( Subsurface,
+    Surface,
+    subsurfaceDestroy,
+    subsurfacePosition,
+    subsurfaceSurface,
+    surfaceCommit,
+    surfaceDestroy,
+    surfaceMap,
+    surfaceMapped,
+    surfaceNewSubsurface,
+    surfaceReadRgba,
+    surfaceScale,
+    surfaceSendFrameDone,
+    surfaceSize,
+    surfaceTextureSize,
+    surfaceTree,
+    surfaceUnmap,
+  )
 import Wlroots.Output
+  ( backendDestroy,
+    backendStart,
+    headlessBackendCreate,
+    outputCreate,
+    outputScale,
+    outputSetScale,
+  )
 import Wlroots.Seat
+  ( cursorRequestAllowed,
+    cursorRequestHotspot,
+    cursorRequestSurface,
+    keyboardClearFocus,
+    keyboardEnter,
+    keyboardKey,
+    pointerClearFocus,
+    pointerNotifyAxis,
+    pointerNotifyButton,
+    pointerNotifyEnter,
+    pointerNotifyFrame,
+    pointerNotifyMotion,
+    seatRequestSetCursor,
+  )
 import Wlroots.Wayland (listen, unlisten)
 import Wlroots.XdgShell
+  ( Popup,
+    Toplevel,
+    popupDestroy,
+    popupGeometry,
+    popupInitialCommit,
+    popupNewPopup,
+    popupParent,
+    popupPopupSurfaceAt,
+    popupPosition,
+    popupScheduleConfigure,
+    popupSurface,
+    popupSurfaceAt,
+    popupSurfaceOrigin,
+    toplevelAppId,
+    toplevelDestroy,
+    toplevelGeometry,
+    toplevelInitialCommit,
+    toplevelNewPopup,
+    toplevelPopupSurfaceAt,
+    toplevelSendClose,
+    toplevelSetActivated,
+    toplevelSetAppId,
+    toplevelSetSize,
+    toplevelSetTitle,
+    toplevelSurface,
+    toplevelSurfaceAt,
+    toplevelTitle,
+    xdgShellNewToplevel,
+  )
 
 -- What the compositor has seen of a client -------------------------------------
 

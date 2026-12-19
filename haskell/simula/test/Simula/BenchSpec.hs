@@ -3,7 +3,66 @@ module Simula.BenchSpec (spec) where
 import Data.List (isInfixOf, nub)
 import Data.Maybe (listToMaybe)
 import Simula.Bench
+  ( Client
+      ( Chromium,
+        ChromiumBurst,
+        Foot,
+        FootBlank,
+        FootMany,
+        FootManyStill,
+        FootStill,
+        Vkcube
+      ),
+    Event (..),
+    Phase (Phase, phaseClient, phaseDistance, phaseName),
+    Row
+      ( rowFpsAverage,
+        rowFpsLowest,
+        rowFrameWorst,
+        rowPhase,
+        rowSamples,
+        rowScale,
+        rowStalled
+      ),
+    Sample (Sample),
+    advance,
+    begin,
+    burstLaunchSeconds,
+    burstLaunches,
+    chromiumBurstPage,
+    chromiumPage,
+    clientCommand,
+    clientMoves,
+    clientRestarts,
+    clientWindows,
+    currentPhase,
+    describePhase,
+    describeSample,
+    describeTotals,
+    doneLine,
+    gridOffsets,
+    isVrReady,
+    minimumPresents,
+    parseContextSwitches,
+    parseProcessStat,
+    parseSample,
+    parseTotals,
+    problems,
+    renderTable,
+    renderTotals,
+    scenario,
+    skippedSamples,
+    stalledSeconds,
+    summarize,
+  )
 import Test.Hspec
+  ( Spec,
+    describe,
+    it,
+    shouldBe,
+    shouldNotSatisfy,
+    shouldSatisfy,
+  )
 
 -- | All the events of a measurement which is let run for good, a second at a time
 allEvents :: [Phase] -> [Event]

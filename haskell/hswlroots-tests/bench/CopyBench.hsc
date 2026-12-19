@@ -37,8 +37,16 @@ import GHC.Clock (getMonotonicTimeNSec)
 import System.Environment (getArgs)
 import System.IO (hFlush, stdout)
 import Text.Printf (printf)
-import TestBuffer
+import TestBuffer ( testBufferCreate, testBufferSet )
 import Wlroots.Buffer
+    ( Buffer,
+      bufferTryCopyBgra,
+      dmabufTryCopyBgra,
+      Box(Box),
+      CopyFailure,
+      Dmabuf(Dmabuf, dmabufPlanes, dmabufFormat, dmabufWidth,
+             dmabufHeight),
+      Plane(Plane) )
 
 type P = Ptr ()
 

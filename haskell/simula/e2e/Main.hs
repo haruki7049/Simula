@@ -21,8 +21,31 @@ import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
 import System.Posix.Temp (mkdtemp)
 import System.Process
+  ( CreateProcess (create_group, env, std_err, std_in, std_out),
+    StdStream (CreatePipe, UseHandle),
+    callProcess,
+    createProcess,
+    getPid,
+    proc,
+    readCreateProcessWithExitCode,
+    readProcessWithExitCode,
+    terminateProcess,
+    waitForProcess,
+  )
 import System.Timeout (timeout)
 import Test.Hspec
+  ( Expectation,
+    aroundAll,
+    describe,
+    expectationFailure,
+    hspec,
+    it,
+    pendingWith,
+    runIO,
+    shouldBe,
+    shouldNotSatisfy,
+    shouldSatisfy,
+  )
 
 main :: IO ()
 main = hspec $ do
