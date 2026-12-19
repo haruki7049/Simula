@@ -296,8 +296,10 @@ In the order they are to be made.
      `share/wayland-sessions`, and has `passthru.providedSessions = [ "simula" ]`, so that a display manager lists it as a
      session.
    - [x] `nixosModules.simula` offers it to the display managers (ly, LightDM, ...): `programs.simula.enable = true;` installs
-     the package (`programs.simula.package` swaps it) and puts it on `services.displayManager.sessionPackages`. Only the
-     evaluation is verified (the session is listed); no display manager was started with it.
+     the package (`programs.simula.package` swaps it) and puts it on `services.displayManager.sessionPackages`. Like
+     `programs.sway`, it enables polkit and dconf, and Xwayland (`programs.simula.xwayland.enable`, on by default). The
+     check `nixos-module` of `nix flake check` builds the session data of ly and LightDM and looks for `simula.desktop`
+     with the `Exec` of the package. No display manager was started with it: logging in is not tried.
    - [ ] Be compatible with what `SimulaVR/simula-nixos` expects of the flake of Simula. Its `modules/simula.nix` was read
      (its `flake.nix` and `hosts/` were not). It uses `simula.packages.${system}.default` and expects:
      - `bin/simula`: the package has it.
