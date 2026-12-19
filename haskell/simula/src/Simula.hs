@@ -10,7 +10,9 @@ module Simula
   )
 where
 
-import Control.Exception (SomeException, try)
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, tryTakeMVar)
+import Control.Exception (SomeException, displayException, try)
 import Control.Monad (forM, forM_, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
@@ -88,7 +90,11 @@ data Watch = Watch
     -- | The settings which run: what cannot be taken again is compared with them
     watchRunning :: Settings,
     watchXdg :: Maybe FilePath,
-    watchHome :: FilePath
+    watchHome :: FilePath,
+    -- | Where the thread which reads the file puts what it made of it
+    watchResult :: MVar (Either String (Settings, [String])),
+    -- | Whether such a thread is running; the file is not read by two at once
+    watchBusy :: Bool
   }
 
 -- | How many seconds go between two looks at the configuration file.
@@ -107,32 +113,48 @@ liveFrom settings = (Live (settingsWorkingDirectory settings) keyBindings (follo
 stampOf :: FilePath -> IO (Maybe UTCTime)
 stampOf path = either (\e -> const Nothing (e :: SomeException)) Just <$> try (getModificationTime path)
 
--- | Looks at the configuration file now and then, and takes what it says again once it has
--- changed. A file which cannot be used leaves what runs as it is.
+-- | Looks at the configuration file now and then. Once it has changed, a thread reads it again,
+-- so that the frames do not wait for Dhall; what the thread made of it is taken up here, in a
+-- later frame, as Godot is only used from here. A file which cannot be used leaves what runs as
+-- it is.
 reloadConfiguration :: Double -> Server -> IORef Watch -> GodotM ()
 reloadConfiguration delta server ref = do
   current <- liftIO (readIORef ref)
-  let since = watchSince current + delta
-  if since < watchInterval
-    then liftIO (writeIORef ref current {watchSince = since})
-    else do
-      stamp <- liftIO (stampOf (configFilePath (watchXdg current) (watchHome current)))
-      liftIO (writeIORef ref current {watchSince = 0, watchStamp = stamp})
-      when (stamp /= watchStamp current) $ do
-        again <- liftIO (reloadSettingsFrom (watchXdg current) (watchHome current))
-        case again of
-          Left reason -> say ("[CONFIG] The configuration is not taken again, what runs is kept: " ++ reason)
-          Right (settings, notes) -> do
-            mapM_ (say . ("[CONFIG] " ++)) notes
-            let (live, keyNotes) = liveFrom settings
-                running = watchRunning current
-                before = settingsConfiguration running
-                after = settingsConfiguration settings
-            mapM_ (say . ("[CONFIG] " ++)) keyNotes
-            reconfigure server live
-            forM_ [name | (name, changed) <- [("_outputScale", settingsOutputScale settings /= settingsOutputScale running), ("_xwayland", _xwayland after /= _xwayland before), ("_passthrough", _passthrough after /= _passthrough before)], changed] $ \name ->
-              say ("[CONFIG] " ++ name ++ " changed, which is taken at the start only: restart Simula for it")
-            say "[CONFIG] The configuration is taken again; the windows which are shown keep the scale they started with"
+  done <- liftIO (tryTakeMVar (watchResult current))
+  case done of
+    Just result -> do
+      liftIO (writeIORef ref current {watchBusy = False})
+      takeUp server current result
+    Nothing -> do
+      let since = watchSince current + delta
+      if since < watchInterval || watchBusy current
+        then liftIO (writeIORef ref current {watchSince = since})
+        else do
+          stamp <- liftIO (stampOf (configFilePath (watchXdg current) (watchHome current)))
+          if stamp == watchStamp current
+            then liftIO (writeIORef ref current {watchSince = 0})
+            else liftIO $ do
+              writeIORef ref current {watchSince = 0, watchStamp = stamp, watchBusy = True}
+              _ <- forkIO $ do
+                result <- try (reloadSettingsFrom (watchXdg current) (watchHome current))
+                putMVar (watchResult current) (either (\e -> Left (displayException (e :: SomeException))) id result)
+              pure ()
+
+-- | Takes what the thread made of the file.
+takeUp :: Server -> Watch -> Either String (Settings, [String]) -> GodotM ()
+takeUp server current again = case again of
+  Left reason -> say ("[CONFIG] The configuration is not taken again, what runs is kept: " ++ reason)
+  Right (settings, notes) -> do
+    mapM_ (say . ("[CONFIG] " ++)) notes
+    let (live, keyNotes) = liveFrom settings
+        running = watchRunning current
+        before = settingsConfiguration running
+        after = settingsConfiguration settings
+    mapM_ (say . ("[CONFIG] " ++)) keyNotes
+    reconfigure server live
+    forM_ [name | (name, changed) <- [("_outputScale", settingsOutputScale settings /= settingsOutputScale running), ("_xwayland", _xwayland after /= _xwayland before), ("_passthrough", _passthrough after /= _passthrough before)], changed] $ \name ->
+      say ("[CONFIG] " ++ name ++ " changed, which is taken at the start only: restart Simula for it")
+    say "[CONFIG] The configuration is taken again; the windows which are shown keep the scale they started with"
 
 type Self = Obj (ObjectTag (NodeTag (Node3DTag ())))
 
@@ -200,7 +222,8 @@ ready root = do
           xdg <- lookupEnv "XDG_CONFIG_HOME"
           home <- getHomeDirectory
           stamp <- stampOf (configFilePath xdg home)
-          newIORef (Watch 0 stamp settings xdg home)
+          result <- newEmptyMVar
+          newIORef (Watch 0 stamp settings xdg home result False)
         pure (started, watched)
       else pure (Nothing, Nothing)
   motion <- case debugHead debug of
