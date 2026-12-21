@@ -1,8 +1,9 @@
 { inputs, ... }:
-{
+
+let
   # The NixOS module which registers Simula as a session of the display managers
   # (ly, LightDM, GDM, SDDM, ...)
-  flake.nixosModules.simula =
+  simula-module =
     {
       config,
       lib,
@@ -40,6 +41,11 @@
         programs.xwayland.enable = lib.mkIf cfg.xwayland.enable (lib.mkDefault true);
       };
     };
+in
+
+{
+  flake.nixosModules.simula = simula-module;
+  flake.nixosModules.default = simula-module;
 
   perSystem =
     { pkgs, ... }:
