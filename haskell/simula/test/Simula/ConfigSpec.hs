@@ -30,12 +30,14 @@ import Simula.Config
       ),
     WindowResolution (WindowResolution),
     configDirectory,
+    configFilePath,
     defaultConfiguration,
     followsLayer,
     loadSettingsFrom,
     maxOutputScale,
     maxWindowSide,
     parseConfiguration,
+    reloadSettingsFrom,
     renderConfiguration,
     resolveDefaultWindowResolution,
     resolveDefaultWindowScale,
@@ -405,6 +407,28 @@ spec = do
       fmap _followLayers found `shouldBe` Right [Top]
     it "puts the fields which a file may leave out before the file" $
       withDefaults (Text.pack "{ a = 1 }") `shouldSatisfy` Text.isInfixOf (Text.pack "{ _workingDirectory = None Text, _followLayers = ")
+
+  describe "reloadSettingsFrom" $ do
+    it "reads the file again, and makes no file when there is none" $
+      withHome Nothing $ \home -> do
+        let path = configFilePath Nothing home
+        reloaded <- reloadSettingsFrom Nothing home
+        either (isIn "There is no ") (const False) reloaded `shouldBe` True
+        doesFileExist path `shouldReturn` False
+    it "takes what the file says now" $
+      withHome Nothing $ \home -> do
+        _ <- loadSettingsFrom Nothing home
+        let path = configFilePath Nothing home
+        edited <- Text.readFile path
+        Text.writeFile path (Text.replace (Text.pack "_defaultWindowScale = 1.0") (Text.pack "_defaultWindowScale = 2.0") edited)
+        reloaded <- reloadSettingsFrom Nothing home
+        fmap (settingsDefaultWindowScale . fst) reloaded `shouldBe` Right 2
+    it "reports a file which is wrong, and does not fall back to the defaults" $
+      withHome Nothing $ \home -> do
+        _ <- loadSettingsFrom Nothing home
+        Text.writeFile (configFilePath Nothing home) (Text.pack "{ this is not dhall")
+        reloaded <- reloadSettingsFrom Nothing home
+        either (isIn "Could not read ") (const False) reloaded `shouldBe` True
 
   describe "loadSettingsFrom" $ do
     it "makes the file with the defaults when there is none, and uses it" $

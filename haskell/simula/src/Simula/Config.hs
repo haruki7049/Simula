@@ -48,6 +48,8 @@ module Simula.Config
     Settings (..),
     loadSettings,
     loadSettingsFrom,
+    reloadSettingsFrom,
+    configFilePath,
   )
 where
 
@@ -543,6 +545,12 @@ loadSettingsFrom xdg home = do
             Failed _ reason -> (defaultConfiguration, ["Made " ++ path ++ " with the defaults, but could not read it; the defaults are used. " ++ reason])
     Loaded path found -> pure (found, ["Read " ++ path])
     Failed path reason -> pure (defaultConfiguration, ["Could not read " ++ path ++ "; the defaults are used. " ++ reason])
+  settingsFrom home configuration readNotes
+
+-- | Makes the settings of a configuration which was read; the notes before the ones about the
+-- settings are given.
+settingsFrom :: FilePath -> Configuration -> [String] -> IO (Settings, [String])
+settingsFrom home configuration readNotes = do
   let (wanted, pathNote) = resolveWorkingDirectory home (_workingDirectory configuration)
   exists <- doesDirectoryExist wanted
   let (startDirectory, existsNote)
@@ -562,3 +570,18 @@ loadSettingsFrom xdg home = do
       (windowSize, sizeNote) = resolveDefaultWindowResolution (_defaultWindowResolution configuration)
       (windowScale, windowScaleNote) = resolveDefaultWindowScale (_defaultWindowScale configuration)
   pure (Settings configuration startDirectory scale windowSize windowScale, notes)
+
+-- | The path of the configuration file, given @XDG_CONFIG_HOME@ and the home directory.
+configFilePath :: Maybe FilePath -> FilePath -> FilePath
+configFilePath xdg home = configDirectory xdg home </> configFileName
+
+-- | Reads the configuration file again while Simula runs. Unlike 'loadSettingsFrom' it makes
+-- no file and falls back to no defaults: Left is why the file could not be used, in which case
+-- the settings which run are to be kept.
+reloadSettingsFrom :: Maybe FilePath -> FilePath -> IO (Either String (Settings, [String]))
+reloadSettingsFrom xdg home = do
+  loaded <- loadConfiguration (configDirectory xdg home)
+  case loaded of
+    NoFile path -> pure (Left ("There is no " ++ path))
+    Failed path reason -> pure (Left ("Could not read " ++ path ++ ". " ++ reason))
+    Loaded path configuration -> Right <$> settingsFrom home configuration ["Read " ++ path ++ " again"]

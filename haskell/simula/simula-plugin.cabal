@@ -51,6 +51,7 @@ library
     Simula.Window
 
   build-depends:
+    , async
     , base
     , bytestring
     , containers
@@ -63,6 +64,7 @@ library
     , lens-family-core
     , process
     , text
+    , time
     , transformers
     , unix
     , unliftio
