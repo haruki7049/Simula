@@ -332,8 +332,9 @@ In the order they are to be made.
 
 The unit tests also run whenever Nix builds the packages, which `nix flake check` and CI do. The end-to-end tests are skipped
 in that build, as its sandbox has no `cage`; `nix flake check` runs them in a check of its own, `e2e`, which has `cage`,
-`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, `fcitx5`, `foot`, `python3`, the plugin of the package and the imported project. `just smoke`,
-`just smoke-gpu`, `just bench` and `just test-keys` are not run by CI; `just smoke-gpu` and `just bench` need a GPU, and `just test-keys` a tty. None of them runs a headset: what the headset shows, and
+`wl-clipboard`, `wev`, `Xwayland`, `xmessage`, `xclip`, `xwininfo`, `fcitx5`, `foot`, `python3`, the plugin of the package and the imported project. `nix flake check` runs `just smoke` as well, in a check of its own,
+`smoke`, which has Godot, the plugin of the package and the imported project. `just smoke-gpu`, `just bench` and `just test-keys` are not run by CI;
+`just smoke-gpu` and `just bench` need a GPU, and `just test-keys` a tty. None of them runs a headset: what the headset shows, and
 the pointer and the keyboard while it is worn, are tried by hand on a Quest 3 with WiVRn.
 
 ### Configuration
