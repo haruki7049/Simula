@@ -32,19 +32,17 @@ import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
 import Control.Monad (filterM, forM, forM_, join, unless, void, when, (>=>))
 import Data.Bits (complement, shiftR, (.&.), (.|.))
-import Data.ByteString qualified as B
-import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Either (isRight)
 import Data.List (find, partition)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
-import Data.Text qualified as T
-import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Error (errnoToIOError)
-import Foreign.C.Types (CInt)
-import Foreign.Marshal.Alloc (allocaBytes)
-import Foreign.Ptr (Ptr, castPtr, intPtrToPtr, nullPtr)
+import Foreign.Ptr
+  ( Ptr,
+    intPtrToPtr,
+    nullPtr,
+  )
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Godot.ClassTypes
@@ -63,7 +61,11 @@ import Godot.ClassTypes
     asObject,
   )
 import Godot.Classes.C (camera3DProjectRayNormal, camera3DProjectRayOrigin)
-import Godot.Classes.D (displayServerClipboardGet, displayServerClipboardHas, displayServerClipboardSet, displayServerGetName, displayServerSingleton, displayServerWindowGetNativeHandle)
+import Godot.Classes.D
+  ( displayServerGetName,
+    displayServerSingleton,
+    displayServerWindowGetNativeHandle,
+  )
 import Godot.Classes.G (geometryInstance3DSetMaterialOverride)
 import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputSetMouseMode, inputSingleton)
 import Godot.Classes.M (materialSetRenderPriority, meshInstance3DSetMesh, newMeshInstance3D)
@@ -107,7 +109,6 @@ import Godot.Enums.K (Key (..))
 import Godot.Enums.N (NodeInternalMode (..))
 import Godot.Enums.R (RenderingDeviceDriverResource (..), RenderingServerRenderingInfo (..))
 import Godot.Kinds.I (InputEventKind (..), inputEventKind)
-import Godot.Utility (gdPrint)
 import Godot.Variant (Variant (..))
 import Libinput (KeyEvent (KeyEvent), Libinput)
 import Libinput qualified
@@ -139,6 +140,7 @@ import Simula.Keybinding
     routeKey,
   )
 import Simula.Launch (clientEnvironment)
+import Simula.Wayland.Clipboard (emptyClipboard)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
 import Simula.Wayland.Perf
@@ -176,6 +178,7 @@ import Simula.Wayland.Present
     unlockLater,
     writeRing,
   )
+import Simula.Wayland.Selection (carryClipboard, copied)
 import Simula.Wayland.Stack
   ( PointerStep (Entered, Left', Moved),
     WheelStep (WheelStep),
@@ -213,6 +216,7 @@ import Simula.Wayland.Types
     newWindow,
     readState,
     reconfigure,
+    say,
     takeFromWindow,
     viewLogical,
     withWindow,
@@ -334,8 +338,6 @@ import Wlroots.Output
 import Wlroots.Seat
   ( Capability (HasKeyboard, HasPointer),
     DragRequest,
-    ReadResult (ReadDone, ReadFailed, ReadSome, ReadWaiting),
-    SelectionRequest,
     dragObey,
     dragRequestIcon,
     keyboardClearFocus,
@@ -354,11 +356,6 @@ import Wlroots.Seat
     seatRequestSetSelection,
     seatRequestStartDrag,
     seatSetCapabilities,
-    selectionClose,
-    selectionObey,
-    selectionOfferText,
-    selectionReadChunk,
-    selectionReadText,
   )
 import Wlroots.ShortcutsInhibit
   ( Shortcuts,
@@ -437,9 +434,6 @@ import Wlroots.Xwayland
   )
 
 -- State -----------------------------------------------------------------------
-
-say :: String -> GodotM ()
-say text = gdPrint (VariantString text) []
 
 readWindowCode :: Server -> GodotM Shader
 readWindowCode = pure . windowCode
@@ -616,10 +610,11 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   let scripted = case D.debugButton options of
         Just (pressed, released) -> [(fromIntegral pressed, True), (fromIntegral released, False)]
         Nothing -> []
-  stateRef <- newIORef (State Nothing Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) Nothing T.empty 0 [] [] scripted Nothing False)
+  stateRef <- newIORef (State Nothing Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) [] [] scripted Nothing False)
   relayRef <- newIORef Nothing
+  clipboardRef <- newIORef emptyClipboard
   liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -812,83 +807,6 @@ dragRequested w request = do
       let (x, y) = pointerAt current
       pointerNotifyEnter (seat w) (windowSurface window) x y
       pointerNotifyFrame (seat w)
-
--- The clipboard ---------------------------------------------------------------------
-
--- | The most of a copy which is carried between the clients and the PC, in bytes.
-copyLimit :: Int
-copyLimit = 4 * 1024 * 1024
-
--- | How often, in milliseconds, the clipboard of the PC is looked at for a new copy.
-hostLookInterval :: Word32
-hostLookInterval = 250
-
--- | A client copied: what it offers is what every client pastes from now on, and its text
--- (if it has any) is also carried to the clipboard of the PC.
-copied :: Server -> Ptr SelectionRequest -> GodotM ()
-copied w request = do
-  selectionObey (seat w) request
-  readNow <- copying <$> readState w
-  forM_ readNow (selectionClose . fst)
-  fd <- selectionReadText request
-  modifyState w (\s -> s {copying = fmap (,[]) fd})
-
--- | Carries the text of a copy of a client to the PC once it has been written, and a copy of
--- the PC to the clients, which the next frames do bit by bit.
-carryClipboard :: Server -> GodotM ()
-carryClipboard w = do
-  pending <- copying <$> readState w
-  case pending of
-    Just (fd, chunks) -> readCopy w fd chunks
-    -- A copy of a client which is on its way is not to be overwritten by an older one of the PC
-    Nothing -> lookAtHost w
-
-readCopy :: Server -> CInt -> [B.ByteString] -> GodotM ()
-readCopy w fd chunks = do
-  result <- liftIO $ allocaBytes 65536 $ \buffer ->
-    let go acc size = do
-          chunk <- selectionReadChunk fd buffer 65536
-          case chunk of
-            ReadSome n -> do
-              bytes <- B.packCStringLen (castPtr buffer, n)
-              if size + n > copyLimit then pure (Left Nothing) else go (bytes : acc) (size + n)
-            ReadWaiting -> pure (Left (Just acc))
-            ReadDone -> pure (Right acc)
-            ReadFailed -> pure (Left Nothing)
-     in go chunks (sum (map B.length chunks))
-  case result of
-    Left (Just acc) -> modifyState w (\s -> s {copying = Just (fd, acc)})
-    Left Nothing -> do
-      selectionClose fd
-      modifyState w (\s -> s {copying = Nothing})
-      say "[CLIPBOARD] A copy of a client could not be read, or is too large; the PC does not get it"
-    Right acc -> do
-      selectionClose fd
-      modifyState w (\s -> s {copying = Nothing})
-      case decodeUtf8' (B.concat (reverse acc)) of
-        Right text
-          | not (T.null text) -> do
-              modifyState w (\s -> s {sharedText = text})
-              server <- displayServerSingleton
-              displayServerClipboardSet server (T.unpack text)
-        _ -> pure ()
-
--- | Looks at the clipboard of the PC every so often, and when it has text which the clients
--- do not have, offers it to them.
-lookAtHost :: Server -> GodotM ()
-lookAtHost w = do
-  s <- readState w
-  when (clock s >= nextHostLook s) $ do
-    modifyState w (\t -> t {nextHostLook = clock s + hostLookInterval})
-    server <- displayServerSingleton
-    has <- displayServerClipboardHas server
-    when has $ do
-      text <- T.pack <$> displayServerClipboardGet server
-      when (not (T.null text) && text /= sharedText s) $ do
-        modifyState w (\t -> t {sharedText = text})
-        let bytes = encodeUtf8 text
-        worked <- liftIO (unsafeUseAsCStringLen bytes (selectionOfferText (seat w)))
-        unless worked $ say "[CLIPBOARD] The copy of the PC could not be offered to the clients"
 
 -- What it costs ---------------------------------------------------------------
 

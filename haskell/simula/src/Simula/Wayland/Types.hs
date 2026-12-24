@@ -17,6 +17,7 @@ module Simula.Wayland.Types
     getLive,
     reconfigure,
     readState,
+    say,
     modifyState,
     findWindow,
     withWindow,
@@ -25,16 +26,13 @@ module Simula.Wayland.Types
   )
 where
 
-import Data.ByteString qualified as B
 import Data.List
   ( find,
   )
 import Data.Set (Set)
-import Data.Text (Text)
 import Data.Word
   ( Word32,
   )
-import Foreign.C.Types (CInt)
 import Foreign.Ptr
   ( Ptr,
   )
@@ -55,6 +53,8 @@ import Godot.Core
     Obj,
     ObjectTag,
   )
+import Godot.Utility (gdPrint)
+import Godot.Variant (Variant (..))
 import Libinput
   ( Libinput,
   )
@@ -67,6 +67,7 @@ import Simula.Keybinding
     HoldBehavior (..),
     KeyState,
   )
+import Simula.Wayland.Clipboard (Clipboard)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Perf
   ( Perf,
@@ -277,14 +278,6 @@ data State = State
     -- | Where in the window under it the pointer was when the client heard of it last,
     -- in pixels, so that a client is told of a move and not of every frame
     pointerAt :: (Double, Double),
-    -- | The text which a client is writing for a copy which is on its way to the PC: the pipe
-    -- it is read from, and what has been read, the last chunk first
-    copying :: Maybe (CInt, [B.ByteString]),
-    -- | The text which the PC and the clients have in common since the last copy of either, so
-    -- that a copy is not carried back to where it came from
-    sharedText :: Text,
-    -- | Milliseconds of the clock at which the clipboard of the PC is looked at next
-    nextHostLook :: Word32,
     -- | What is listened to on every window of an X11 client, from the moment it is heard of
     -- (it has no Wayland surface to make a window of until it is associated with one)
     xwaylandHooks :: [(Ptr XwaylandSurface, [Listener])],
@@ -377,8 +370,13 @@ data Server = Server
     -- | What ties the clients with text fields to the input method (see "Simula.Wayland.InputMethod").
     -- Made once the server is, as it makes windows of the popups of the input method.
     inputMethod :: IORef (Maybe IME.Relay),
+    -- | The copies which are carried between the clients and the PC (see "Simula.Wayland.Selection")
+    clipboard :: IORef Clipboard,
     state :: IORef State
   }
+
+say :: String -> GodotM ()
+say text = gdPrint (VariantString text) []
 
 readState :: (MonadIO m) => Server -> m State
 readState = readIORef . state
