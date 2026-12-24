@@ -33,6 +33,7 @@
         ./nix/haskell.nix
         ./nix/packages.nix
         ./nix/e2e.nix
+        ./nix/nixos-module.nix
         ./nix/smoke.nix
       ];
     };
