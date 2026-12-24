@@ -47,6 +47,7 @@ library
     Simula.Wayland.Perf
     Simula.Wayland.Present
     Simula.Wayland.Stack
+    Simula.Wayland.Types
     Simula.Wayland.Vulkan
     Simula.Window
 
