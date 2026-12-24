@@ -39,6 +39,7 @@ library
     Simula.Keybinding
     Simula.Launch
     Simula.Wayland
+    Simula.Wayland.Clipboard
     Simula.Wayland.Damage
     Simula.Wayland.Graveyard
     Simula.Wayland.InputMethod
@@ -46,6 +47,7 @@ library
     Simula.Wayland.MemoryChoice
     Simula.Wayland.Perf
     Simula.Wayland.Present
+    Simula.Wayland.Selection
     Simula.Wayland.Stack
     Simula.Wayland.Types
     Simula.Wayland.Vulkan
@@ -86,6 +88,7 @@ test-suite simula-test
     Simula.DebugSpec
     Simula.KeybindingSpec
     Simula.LaunchSpec
+    Simula.Wayland.ClipboardSpec
     Simula.Wayland.DamageSpec
     Simula.Wayland.GraveyardSpec
     Simula.Wayland.KeymapSpec
@@ -97,6 +100,7 @@ test-suite simula-test
   build-tool-depends: hspec-discover:hspec-discover
   build-depends:
     , base
+    , bytestring
     , containers
     , directory
     , filepath
