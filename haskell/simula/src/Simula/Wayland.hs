@@ -133,10 +133,13 @@ import Simula.Keybinding
     Button (..),
     Command (..),
     Direction,
+    Hold (..),
     HoldBehavior (..),
     KeyRoute (..),
     Scale (..),
+    holdStep,
     initialKeyState,
+    letsGoWithKey,
     routeKey,
   )
 import Simula.Launch (clientEnvironment)
@@ -608,13 +611,15 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) [] [] False)
+  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture Nothing (0, 0) [] [] False)
   relayRef <- newIORef Nothing
   clipboardRef <- newIORef emptyClipboard
   scriptRef <- newIORef (Script.fromButton (D.debugButton options))
   listenersRef <- newIORef []
+  keysRef <- newIORef initialKeyState
+  buttonsRef <- newIORef Set.empty
   liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -1839,8 +1844,9 @@ routeKeyPress :: Server -> Word32 -> Key -> Bool -> Bool -> GodotM ()
 routeKeyPress w time code pressed echo = do
   current <- readState w
   now <- getLive w
-  let (route, keyState') = routeKey (liveBindings now) (captured current) code pressed echo (keyState current)
-  modifyState w (\s -> s {keyState = keyState'})
+  before <- readIORef (keys w)
+  let (route, after) = routeKey (liveBindings now) (captured current) code pressed echo before
+  writeIORef (keys w) after
   case route of
     RunCommand command -> runCommand command w
     Released command -> releaseCommand command w
@@ -1927,9 +1933,9 @@ quitGame w = do
 releaseCommand :: Command -> Server -> GodotM ()
 releaseCommand command w = do
   holdBehavior <- liveHolding <$> getLive w
-  case command of
-    Do (Hold button) | holdBehavior == WhileHeld -> releaseButton w button
-    Do MoveWindow | holdBehavior == WhileHeld -> dropGrab w
+  when (letsGoWithKey holdBehavior) $ case command of
+    Do (Hold button) -> releaseButton w button
+    Do MoveWindow -> dropGrab w
     _ -> pure ()
 
 -- | The ray of the pointer: straight ahead from the camera, which takes the point of
@@ -2034,24 +2040,24 @@ clickButton w button = sendButton w button True >> sendButton w button False
 
 pressButton :: Server -> Button -> GodotM ()
 pressButton w button = do
-  modifyState w (\s -> s {heldButtons = Set.insert button (heldButtons s)})
+  modifyIORef' (heldButtons w) (Set.insert button)
   sendButton w button True
 
 releaseButton :: Server -> Button -> GodotM ()
 releaseButton w button = do
-  modifyState w (\s -> s {heldButtons = Set.delete button (heldButtons s)})
+  modifyIORef' (heldButtons w) (Set.delete button)
   sendButton w button False
 
 -- | The key of 'Hold' is pressed: the button goes down, or, if one press holds and the
 -- next lets go, it goes up when it is down.
 holdButton :: Server -> Button -> GodotM ()
 holdButton w button = do
-  down <- Set.member button . heldButtons <$> readState w
+  down <- Set.member button <$> readIORef (heldButtons w)
   behavior <- liveHolding <$> getLive w
-  case (behavior, down) of
-    (_, False) -> pressButton w button
-    (Toggle, True) -> releaseButton w button
-    (WhileHeld, True) -> pure ()
+  case holdStep behavior down of
+    Take -> pressButton w button
+    Let -> releaseButton w button
+    Keep -> pure ()
 
 -- | Turns the wheel of the pointer by a step.
 scrollPointer :: Server -> Direction -> GodotM ()
@@ -2068,10 +2074,10 @@ moveWindow :: Server -> GodotM ()
 moveWindow w = do
   holding <- grab <$> readState w
   behavior <- liveHolding <$> getLive w
-  case (behavior, holding) of
-    (_, Nothing) -> void (startGrab w)
-    (Toggle, Just _) -> dropGrab w
-    (WhileHeld, Just _) -> pure ()
+  case holdStep behavior (isJust holding) of
+    Take -> void (startGrab w)
+    Let -> dropGrab w
+    Keep -> pure ()
 
 dropGrab :: Server -> GodotM ()
 dropGrab w = modifyState w (\s -> s {grab = Nothing})

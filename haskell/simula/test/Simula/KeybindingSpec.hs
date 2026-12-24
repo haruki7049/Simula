@@ -9,10 +9,14 @@ import Simula.Keybinding
     Binding (Binding),
     Button (ButtonLeft, ButtonRight),
     Command (Do, ToggleCapture),
+    Hold (..),
+    HoldBehavior (..),
     KeyRoute (..),
     Modifier (Meta, Shift),
     bindingsFrom,
+    holdStep,
     initialKeyState,
+    letsGoWithKey,
     routeKey,
   )
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -138,3 +142,17 @@ spec = do
     it "gives Ctrl, Shift and Space to the client, pressed and released" $
       playDefaults ([(key, True, False) | key <- keys] ++ [(key, False, False) | key <- reverse keys])
         `shouldBe` replicate 6 ToClient
+
+  describe "holdStep" $ do
+    it "takes hold when nothing is held, however the keys behave" $ do
+      holdStep WhileHeld False `shouldBe` Take
+      holdStep Toggle False `shouldBe` Take
+    it "lets go with the second press when one press holds and the next lets go" $
+      holdStep Toggle True `shouldBe` Let
+    it "leaves it as it is when a press comes while the key is held, as the key repeats" $
+      holdStep WhileHeld True `shouldBe` Keep
+
+  describe "letsGoWithKey" $
+    it "lets go with the key only when the key holds while it is down" $ do
+      letsGoWithKey WhileHeld `shouldBe` True
+      letsGoWithKey Toggle `shouldBe` False
