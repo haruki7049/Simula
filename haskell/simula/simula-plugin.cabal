@@ -47,6 +47,7 @@ library
     Simula.Wayland.MemoryChoice
     Simula.Wayland.Perf
     Simula.Wayland.Present
+    Simula.Wayland.Script
     Simula.Wayland.Selection
     Simula.Wayland.Stack
     Simula.Wayland.Types
@@ -94,6 +95,7 @@ test-suite simula-test
     Simula.Wayland.KeymapSpec
     Simula.Wayland.MemoryChoiceSpec
     Simula.Wayland.PerfSpec
+    Simula.Wayland.ScriptSpec
     Simula.Wayland.StackSpec
     Simula.WindowSpec
 

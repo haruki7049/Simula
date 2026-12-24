@@ -77,6 +77,7 @@ import Simula.Wayland.Present
     Presenter,
     Ring,
   )
+import Simula.Wayland.Script (Script)
 import UnliftIO.IORef
   ( IORef,
     atomicModifyIORef',
@@ -246,13 +247,7 @@ newWindow identifier kind parentId surface =
 
 -- | What changes while the compositor runs.
 data State = State
-  { shellListener :: Maybe Listener,
-    layerShellListener :: Maybe Listener,
-    -- | Obeys the clients which copy
-    selectionListener :: Maybe Listener,
-    -- | Starts the drags which clients ask for
-    dragListener :: Maybe Listener,
-    -- | The windows, the oldest first
+  { -- | The windows, the oldest first
     windows :: [Window],
     nextId :: WindowId,
     -- | The window with the keyboard focus
@@ -283,12 +278,6 @@ data State = State
     xwaylandHooks :: [(Ptr XwaylandSurface, [Listener])],
     -- | Hears of the windows of the X11 clients, and of the X server being ready
     xwaylandListeners :: [Listener],
-    -- | What the debugging entry @button@ has yet to do: the milliseconds after 'scriptBase' at which
-    -- the left button is pressed (True) or let go of (False), the first first
-    scriptedButton :: [(Word32, Bool)],
-    -- | The milliseconds of the clock at which the pointer first entered a window, which the times of
-    -- 'scriptedButton' are counted from
-    scriptBase :: Maybe Word32,
     -- | Whether a drag was going on when the pointer was last looked at
     dragging :: Bool
   }
@@ -372,6 +361,11 @@ data Server = Server
     inputMethod :: IORef (Maybe IME.Relay),
     -- | The copies which are carried between the clients and the PC (see "Simula.Wayland.Selection")
     clipboard :: IORef Clipboard,
+    -- | What the debugging entry @button@ has yet to do (see "Simula.Wayland.Script")
+    script :: IORef Script,
+    -- | What obeys the shells, the copies and the drags of the clients, which is stopped before
+    -- anything is destroyed (see 'stopServer')
+    listeners :: IORef [Listener],
     state :: IORef State
   }
 

@@ -178,6 +178,7 @@ import Simula.Wayland.Present
     unlockLater,
     writeRing,
   )
+import Simula.Wayland.Script qualified as Script
 import Simula.Wayland.Selection (carryClipboard, copied)
 import Simula.Wayland.Stack
   ( PointerStep (Entered, Left', Moved),
@@ -607,14 +608,13 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  let scripted = case D.debugButton options of
-        Just (pressed, released) -> [(fromIntegral pressed, True), (fromIntegral released, False)]
-        Nothing -> []
-  stateRef <- newIORef (State Nothing Nothing Nothing Nothing [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) [] [] scripted Nothing False)
+  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture initialKeyState Nothing Set.empty (0, 0) [] [] False)
   relayRef <- newIORef Nothing
   clipboardRef <- newIORef emptyClipboard
+  scriptRef <- newIORef (Script.fromButton (D.debugButton options))
+  listenersRef <- newIORef []
   liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -635,7 +635,8 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
       surfaces <- xwaylandNewSurface found >>= \announced -> listen announced (newXwaylandSurface created)
       ready <- on (xwaylandReady found) (say "[XWAYLAND] The X server is running")
       pure [surfaces, ready]
-  modifyState created (\s -> s {shellListener = Just listener, layerShellListener = Just layerListener, selectionListener = Just selectionHeard, dragListener = Just dragHeard, xwaylandListeners = xwaylandHeard})
+  writeIORef listenersRef [listener, layerListener, selectionHeard, dragHeard]
+  modifyState created (\s -> s {xwaylandListeners = xwaylandHeard})
   setMouseMode capture
   when capture $ holdShortcuts created True
   say $ case socket of
@@ -710,10 +711,7 @@ setMouseMode capture = do
 stopServer :: Server -> GodotM ()
 stopServer w = do
   s <- readState w
-  mapM_ unlisten (shellListener s)
-  mapM_ unlisten (layerShellListener s)
-  mapM_ unlisten (selectionListener s)
-  mapM_ unlisten (dragListener s)
+  readIORef (listeners w) >>= mapM_ unlisten
   mapM_ unlisten (xwaylandListeners s)
   readIORef (inputMethod w) >>= mapM_ IME.stopRelay
   forM_ (xwaylandHooks s) (mapM_ unlisten . snd)
@@ -772,21 +770,20 @@ processFrame delta w = do
   -- After the flush, which is what tells a client to write the text of its copy
   carryClipboard w
 
--- | Presses and lets go of the left button as the entry @button@ of @SIMULA_DEBUG@ says.
+-- | Presses and lets go of the left button as the entry @button@ of @SIMULA_DEBUG@ says (see
+-- "Simula.Wayland.Script").
 runScriptedButton :: Server -> GodotM ()
 runScriptedButton w = do
   s <- readState w
-  -- The times are counted from the first time the pointer is over a window
-  when (isNothing (scriptBase s) && not (null (scriptedButton s)) && isJust (hovered s)) $
-    modifyState w (\x -> x {scriptBase = Just (clock s)})
-  now <- readState w
-  case (scriptBase now, scriptedButton now) of
-    (Just base, (due, pressed) : rest) | clock now >= base + due -> do
-      modifyState w (\x -> x {scriptedButton = rest})
+  begun <- Script.begin (clock s) (isJust (hovered s)) <$> readIORef (script w)
+  writeIORef (script w) begun
+  case Script.due (clock s) begun of
+    Just (pressed, rest) -> do
+      writeIORef (script w) rest
       say ("[DEBUG] The left button is " ++ (if pressed then "pressed" else "let go of"))
       sendButton w ButtonLeft pressed
       runScriptedButton w
-    _ -> pure ()
+    Nothing -> pure ()
 
 -- Drag and drop ---------------------------------------------------------------------
 
