@@ -18,6 +18,7 @@ module Simula.Wayland.Types
     reconfigure,
     readState,
     say,
+    windowCount,
     on,
     measure,
     notePerf,
@@ -37,6 +38,7 @@ import Control.Monad (forM_)
 import Data.List
   ( find,
   )
+import Data.Maybe (isJust, isNothing)
 import Data.Set (Set)
 import Data.Word
   ( Word32,
@@ -446,3 +448,8 @@ measure w action = case perf w of
 -- | Counts something, if the costs are counted.
 notePerf :: (MonadIO m) => Server -> (Perf -> Perf) -> m ()
 notePerf w note = forM_ (perf w) $ \ref -> liftIO (modifyIORef' ref note)
+
+-- | The number of the windows of clients which are shown. The popups and the
+-- subsurfaces on them are not counted.
+windowCount :: Server -> GodotM Int
+windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (windowParent x)) . windows <$> readState w

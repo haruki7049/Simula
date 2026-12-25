@@ -42,6 +42,7 @@ library
     Simula.Wayland.Clipboard
     Simula.Wayland.Damage
     Simula.Wayland.Drag
+    Simula.Wayland.Focus
     Simula.Wayland.Graveyard
     Simula.Wayland.Hooks
     Simula.Wayland.InputMethod
@@ -49,6 +50,7 @@ library
     Simula.Wayland.Kinds
     Simula.Wayland.MemoryChoice
     Simula.Wayland.Perf
+    Simula.Wayland.Placement
     Simula.Wayland.Present
     Simula.Wayland.Presenting
     Simula.Wayland.Script

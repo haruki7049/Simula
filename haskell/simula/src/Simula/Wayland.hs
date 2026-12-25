@@ -30,7 +30,15 @@ where
 
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
-import Control.Monad (filterM, forM, forM_, join, unless, void, when, (>=>))
+import Control.Monad
+  ( forM,
+    forM_,
+    join,
+    unless,
+    void,
+    when,
+    (>=>),
+  )
 import Data.Bits (complement, shiftR, (.&.), (.|.))
 import Data.Either (isRight)
 import Data.Maybe (fromMaybe, isJust, isNothing)
@@ -50,7 +58,6 @@ import Godot.ClassTypes
   ( Camera3D,
     InputEvent,
     MeshInstance3D,
-    Node3D,
     Node3DTag,
     NodeTag,
     Shader,
@@ -71,8 +78,6 @@ import Godot.Classes.M (materialSetRenderPriority, meshInstance3DSetMesh, newMes
 import Godot.Classes.N
   ( newNode3D,
     node3DGetGlobalTransform,
-    node3DGetPosition,
-    node3DGetRotation,
     node3DGetScale,
     node3DSetGlobalPosition,
     node3DSetPosition,
@@ -140,6 +145,7 @@ import Simula.Keybinding
 import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Clipboard (emptyClipboard)
 import Simula.Wayland.Drag (dragEnded)
+import Simula.Wayland.Focus (focusWindow)
 import Simula.Wayland.Hooks (hook, unhook)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
@@ -152,8 +158,6 @@ import Simula.Wayland.Kinds
     isInitialCommit,
     isManaged,
     managedSize,
-    offsetOnParent,
-    setActivated,
     wantsFocus,
   )
 import Simula.Wayland.Perf
@@ -170,6 +174,7 @@ import Simula.Wayland.Perf
     reportDue,
     restart,
   )
+import Simula.Wayland.Placement (followHeads, headTarget, headTargetAt, placeDragIcon, placeDragIcons, placeInFront, placeOnParent)
 import Simula.Wayland.Present
   ( Presenter,
     addDamage,
@@ -186,7 +191,6 @@ import Simula.Wayland.Stack
     buttonCode,
     focusAfter,
     layerOf,
-    layerOffset,
     markerReach,
     nearest,
     pointerStep,
@@ -219,6 +223,7 @@ import Simula.Wayland.Types
     say,
     takeFromWindow,
     viewLogical,
+    windowCount,
     windowOfXwayland,
     withWindow,
   )
@@ -228,31 +233,20 @@ import Simula.Wayland.Vulkan
     renderNode,
   )
 import Simula.Window
-  ( approach,
-    approachAngle,
-    childCenter,
-    displayScale,
+  ( displayScale,
     facingHead,
-    followRate,
-    forwardOf,
     frameOfRows,
     grabOffset,
     grabbedPose,
     headAxes,
-    layerDepth,
     outputPixels,
     pixelsPerMeter,
-    placeAhead,
     rayHit,
     requestedSize,
     scaleOfFrame,
     scaledBy,
     spawnDistance,
-    spreadAngle,
-    turnAround,
     unscaled,
-    viewHeight,
-    viewWidth,
   )
 import System.Environment (getEnvironment)
 import System.IO (hPutStrLn, stderr)
@@ -323,7 +317,6 @@ import Wlroots.Seat
     keyboardClearFocus,
     keyboardCreate,
     keyboardDestroy,
-    keyboardEnter,
     keyboardKey,
     pointerClearFocus,
     pointerNotifyAxis,
@@ -402,11 +395,6 @@ import Wlroots.Xwayland
 
 readWindowCode :: Server -> GodotM Shader
 readWindowCode = pure . windowCode
-
--- | The number of the windows of clients which are shown. The popups and the
--- subsurfaces on them are not counted.
-windowCount :: Server -> GodotM Int
-windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (windowParent x)) . windows <$> readState w
 
 -- Life cycle ------------------------------------------------------------------
 
@@ -1156,91 +1144,6 @@ onMap w identifier = withWindow w identifier $ \window -> do
       mapped <- surfaceMapped (windowSurface child)
       when mapped $ onMap w (windowId child)
 
--- | The icon of a drag is shown where the pointer is, turned to face the head.
-placeDragIcon :: Server -> Node3D -> GodotM ()
-placeDragIcon w node = do
-  Transform3D _ point <- node3DGetGlobalTransform (marker w)
-  (_, yaw, pitch) <- headTarget w
-  node3DSetGlobalPosition node point
-  node3DSetRotation node (Vector3 pitch yaw 0)
-
--- | Keeps the icons of a drag at the pointer, which moves with the head.
-placeDragIcons :: Server -> GodotM ()
-placeDragIcons w = do
-  ws <- windows <$> readState w
-  forM_ [shown | window <- ws, isDragIcon window, Just shown <- [windowShown window]] $ \shown ->
-    placeDragIcon w (shownNode shown)
-
--- | Puts a node in front of the player, to the side of the windows which are open
--- already.
-placeInFront :: Server -> Node3D -> GodotM ()
-placeInFront w node = do
-  open <- windowCount w
-  Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
-  let ahead = turnAround (spreadAngle open) (forwardOf rowX rowY rowZ)
-      (position, yaw) = placeAhead origin ahead spawnDistance
-  node3DSetPosition node position
-  node3DSetRotation node (Vector3 0 yaw 0)
-  nodeAddChild (parent w) node False NodeInternalModeDisabled
-
--- | Where a window which follows the head would be now, and how it is turned.
-headTarget :: Server -> GodotM (Vector3, Float, Float)
-headTarget w = headTargetAt w spawnDistance
-
--- | The same at the distance in meters.
-headTargetAt :: Server -> Float -> GodotM (Vector3, Float, Float)
-headTargetAt w distance = do
-  Transform3D (Basis rowX rowY rowZ) origin <- node3DGetGlobalTransform (camera w)
-  pure (facingHead origin (forwardOf rowX rowY rowZ) distance)
-
--- | Moves the windows which follow the head toward their places in the view, a part
--- of the way each frame, so that the shake of the head does not reach them. A layer
--- surface goes where its anchors say (the top of the view for a bar at the top). A
--- window which has not been put in its place yet is put there at once.
-followHeads :: Double -> Server -> GodotM ()
-followHeads delta w = do
-  ws <- windows <$> readState w
-  following <- filterM (followsHead w) ws
-  unless (null following) $ do
-    (Vector3 tx ty tz, targetYaw, targetPitch) <- headTarget w
-    let step = approach followRate (realToFrac delta)
-        stepAngle = approachAngle followRate (realToFrac delta)
-        -- To the right, and upward, of a window which faces the player
-        (Vector3 rightX rightY rightZ, Vector3 upX upY upZ) = headAxes targetYaw targetPitch
-    forM_ following $ \window -> forM_ ((,) <$> windowShown window <*> windowView window) $ \(shown, view) -> do
-      edges <- case windowKind window of
-        KindLayer layer -> layerSurfaceAnchors layer
-        _ -> pure []
-      now <- getLive w
-      let (offsetX, offsetY) = layerOffset (viewWidth (liveWidthAngle now), viewHeight (liveAngle now)) (viewLogical view) edges
-          (right, up) = (offsetX / pixelsPerMeter, offsetY / pixelsPerMeter)
-          (goalX, goalY, goalZ) = (tx + rightX * right + upX * up, ty + rightY * right + upY * up, tz + rightZ * right + upZ * up)
-          node = shownNode shown
-      if windowSettled window
-        then do
-          Vector3 x y z <- node3DGetPosition node
-          Vector3 pitch yaw _ <- node3DGetRotation node
-          node3DSetPosition node (Vector3 (step x goalX) (step y goalY) (step z goalZ))
-          node3DSetRotation node (Vector3 (stepAngle pitch targetPitch) (stepAngle yaw targetYaw) 0)
-        else do
-          node3DSetPosition node (Vector3 goalX goalY goalZ)
-          node3DSetRotation node (Vector3 targetPitch targetYaw 0)
-          modifyWindow w (windowId window) (\x -> x {windowSettled = True})
-
--- | Puts a popup or a subsurface where its client says it is, on the quad of the
--- window it sits on. It is shown once it is known how large it is.
-placeOnParent :: Server -> Window -> GodotM ()
-placeOnParent w window = case (windowParent window, windowShown window, windowView window) of
-  (Just below, Just shown, Just view) -> do
-    s <- readState w
-    forM_ (findWindow below (windows s) >>= windowView) $ \underView -> do
-      offset <- offsetOnParent (findWindow below (windows s)) window
-      forM_ offset $ \place -> do
-        let (x, y) = childCenter (viewLogical underView) place (viewLogical view) pixelsPerMeter
-        node3DSetPosition (shownNode shown) (Vector3 x y layerDepth)
-        node3DSetVisible (shownNode shown) True
-  _ -> pure ()
-
 -- | The surface is no longer shown. The window may be mapped again.
 onUnmap :: Server -> WindowId -> GodotM ()
 onUnmap w identifier = do
@@ -1270,19 +1173,6 @@ onDestroy w identifier = do
   onUnmap w identifier
   withWindow w identifier (mapM_ unlisten . windowListeners)
   modifyState w (\s -> s {windows = filter ((/= identifier) . windowId) (windows s)})
-
--- | Gives the keyboard focus to the window.
-focusWindow :: Server -> WindowId -> GodotM ()
-focusWindow w identifier = do
-  s <- readState w
-  unless (focused s == Just identifier) $
-    forM_ (findWindow identifier (windows s)) $ \window -> do
-      forM_ (focused s >>= (`findWindow` windows s)) $ \old ->
-        setActivated old False
-      setActivated window True
-      keyboardEnter (keyboard w) (windowSurface window)
-      readIORef (inputMethod w) >>= mapM_ (`IME.relayFocus` Just (windowSurface window))
-      modifyState w (\x -> x {focused = Just identifier, focusHistory = identifier : filter (/= identifier) (focusHistory x)})
 
 -- Input -----------------------------------------------------------------------
 
