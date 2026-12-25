@@ -360,7 +360,7 @@ data Server = Server
     script :: IORef Script,
     -- | What obeys the shells, the copies and the drags of the clients, and hears of the windows of
     -- the X11 clients and of the X server being ready, which is stopped before
-    -- anything is destroyed (see 'stopServer')
+    -- anything is destroyed (@stopServer@ of "Simula.Wayland")
     listeners :: IORef [Listener],
     -- | The modifiers which are held, and the keys of the compositor which are down
     keys :: IORef KeyState,

@@ -330,8 +330,6 @@ import Wlroots.Xwayland
     xwaylandSetSeat,
   )
 
--- State -----------------------------------------------------------------------
-
 -- Life cycle ------------------------------------------------------------------
 
 -- | The device of the GPU which Godot renders with. The images of the windows are
