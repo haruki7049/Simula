@@ -9,14 +9,14 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (SomeException, bracket, finally, onException, try)
-import Control.Monad (forM_, unless, void)
+import Control.Monad (forM_, unless, void, when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, tails)
-import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
-import System.Environment (getEnvironment)
+import System.Directory (copyFile, createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
+import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.IO (IOMode (..), hClose, hGetContents', hGetLine, hIsEOF, hPutStr, hSetEncoding, openFile, openTempFile, stderr, utf8)
+import System.IO (IOMode (..), hClose, hGetContents', hGetLine, hIsEOF, hPutStr, hPutStrLn, hSetEncoding, openFile, openTempFile, stderr, utf8)
 import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
 import System.Posix.Temp (mkdtemp)
@@ -131,7 +131,7 @@ main = hspec $ do
     case lacking of
       Just reason -> it "gives the keyboard to the client which fuzzel starts" $ pendingWith reason
       Nothing ->
-        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt")] (Just launcherConfiguration)) $
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt")] (Just (launcherConfiguration 1))) $
           -- Every round is a launcher and a client of its own, one after the other as a person does,
           -- and each has to get the keyboard focus and the keys
           it "gives the keyboard to the client which fuzzel starts" $ \simula -> do
@@ -152,22 +152,26 @@ main = hspec $ do
     -- tells a small server of the test when it has loaded, which keys it hears and, now and then,
     -- that a frame was drawn (requestAnimationFrame, which waits for the compositor), so that
     -- "no input" and "no screen updates" are told apart. Once with dmabuf=copy, once without.
-    lacking <- runIO (maybe (missingTools ["fuzzel", "firefox", "python3", "pkill"]) (pure . Just) missing)
-    forM_ [("without dmabuf=copy", ""), ("with dmabuf=copy", ",dmabuf=copy")] $ \(label, entry) -> do
-      let title = "gives the keyboard and the frames to Firefox, which fuzzel starts, " ++ label
-      case lacking of
-        Just reason -> it title $ pendingWith reason
-        Nothing ->
-          aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt" ++ entry)] (Just launcherConfiguration)) $
+    lacking <- runIO (maybe (missingTools ["fuzzel", "firefox", "python3", "pkill", "fcitx5"]) (pure . Just) missing)
+    seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
+    forM_ ([("with the settings and the extensions of the profile in SIMULA_E2E_FIREFOX_PROFILE", "", False, 1) | True] ++ [("without dmabuf=copy", "", False, 1), ("with dmabuf=copy", ",dmabuf=copy", False, 1), ("with fcitx5 serving the seat", "", True, 1), ("at an output scale of 2", "", False, 2)]) $ \(label, entry, withInput, scale) -> do
+      let seeded = "SIMULA_E2E_FIREFOX_PROFILE" `isInfixOf` label
+          title = "gives the keyboard and the frames to Firefox, which fuzzel starts, " ++ label
+      case (lacking, seeded, seed) of
+        (Just reason, _, _) -> it title $ pendingWith reason
+        (_, True, Nothing) -> it title $ pendingWith "SIMULA_E2E_FIREFOX_PROFILE is not set"
+        _ ->
+          aroundAll (\tests -> withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt" ++ entry)] (Just (launcherConfiguration scale)) (\simula -> if withInput then withFcitx simula (tests simula) else tests simula)) $
             it title $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ forM_ [1 .. firefoxLaunches] $ \round' -> reportingTheGame simula $ do
               let hits = runtimeDir simula </> "page.log"
                   profile = runtimeDir simula </> ("profile" ++ show round')
                   url = "http://127.0.0.1:" ++ show port ++ "/page.html?" ++ show round'
                   mark what = "/hit/" ++ show round' ++ "/" ++ what
               createDirectoryIfMissing True profile
+              when seeded (forM_ seed (seedProfile profile))
               createDirectoryIfMissing True (runtimeDir simula </> "data" </> "applications")
               writeFile (runtimeDir simula </> "data" </> "applications" </> ("fxtest" ++ show round' ++ ".desktop")) $
-                unlines ["[Desktop Entry]", "Type=Application", "Name=fxtest" ++ show round', "Exec=env MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile " ++ profile ++ " " ++ url]
+                unlines ["[Desktop Entry]", "Type=Application", "Name=fxtest" ++ show round', "Exec=sh -c \"env MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile " ++ profile ++ " '" ++ url ++ "' >" ++ runtimeDir simula </> ("firefox" ++ show round' ++ ".log") ++ " 2>&1\""]
               typeKeys simula [[meta, keyP]]
               eventuallyLoggedWhere simula ("the launcher of round " ++ show round') $ \contents ->
                 length (filter ("A surface of the layer shell: launcher" `isInfixOf`) (lines contents)) >= round'
@@ -178,6 +182,10 @@ main = hspec $ do
               -- And it hears a key
               typeKeys simula [[keyA]]
               eventuallyFileWhere 150 hits "the key a" (mark "key-KeyA" `isInfixOf`)
+              -- What the game took the windows as, told for whoever reads the run
+              contents <- logOf simula
+              let ways = [way | way <- ["as a DMA-BUF", "in shared memory"], way' <- [length (filter (isInfixOf way) (lines contents))], way' > 0]
+              hPutStrLn stderr ("round " ++ show round' ++ " (" ++ label ++ "): windows " ++ unwords [way ++ " x" ++ show (length (filter (isInfixOf way) (lines contents))) | way <- ways])
 
   describe "an input method" $ do
     -- fcitx5 is the input method, foot the client with a text field, and the keys are typed into
@@ -536,7 +544,11 @@ missingInputMethod = do
 -- fcitx5 has a configuration, a session and a display of its own: the ones of the person who
 -- runs the tests are not for it, as it would take the place of their input method.
 withInputMethod :: (Simula -> IO ()) -> IO ()
-withInputMethod tests = withSimula $ \simula -> do
+withInputMethod tests = withSimula $ \simula -> withFcitx simula (tests simula)
+
+-- | Runs the action while fcitx5 serves the seat of the game, with a configuration of its own.
+withFcitx :: Simula -> IO a -> IO a
+withFcitx simula action = do
   inherited <- clientEnvironment simula
   let own = runtimeDir simula
       private = [("XDG_CONFIG_HOME", own </> "client-config"), ("XDG_DATA_HOME", own </> "client-data"), ("XDG_CACHE_HOME", own </> "client-cache")]
@@ -545,7 +557,7 @@ withInputMethod tests = withSimula $ \simula -> do
   bracket
     (createProcess (proc "fcitx5" []) {env = Just environment, std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
     (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle))
-    (\_ -> eventuallyLogged simula "[INPUT METHOD] An input method serves the seat" >> tests simula)
+    (\_ -> eventuallyLogged simula "[INPUT METHOD] An input method serves the seat" >> action)
 
 -- | Starts a terminal (foot) whose shell reads one line into a file, waits until the input method
 -- serves its text field, types the keys into cage, and returns the line which the shell has read.
@@ -756,10 +768,12 @@ missingTools wanted = do
     absent -> Just ("not found: " ++ unwords absent)
 
 -- | A binding which starts fuzzel, which is not among the ones the game has from the start.
-launcherConfiguration :: String
-launcherConfiguration =
+launcherConfiguration :: Int -> String
+launcherConfiguration scale =
   unlines
-    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_P\", _keyAction = Action.Shell \"fuzzel\" } ] }"
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_P\", _keyAction = Action.Shell \"fuzzel\" } ]",
+      ", _outputScale = " ++ show scale,
+      "}"
     ]
 
 -- | The entry of the applications which fuzzel finds in XDG_DATA_HOME: wev, which writes what it
@@ -853,6 +867,15 @@ withPageServer simula action = do
         wait 100 >>= action
     )
 
+-- | Copies the settings and the extensions of a profile into the profile of the test: not the
+-- cookies, the logins, the history or the session, which are the person's own.
+seedProfile :: FilePath -> FilePath -> IO ()
+seedProfile profile from = do
+  forM_ ["prefs.js", "user.js", "extensions.json", "extension-settings.json", "extension-preferences.json", "addons.json", "containers.json", "handlers.json", "xulstore.json", "search.json.mozlz4", "compatibility.ini"] $ \name -> do
+    there <- doesFileExist (from </> name)
+    when there (copyFile (from </> name) (profile </> name))
+  callProcess "cp" ["-r", from </> "extensions", profile </> "extensions"]
+
 -- | Stops the Firefox which the test started: they were told of the directory of the test.
 stopFirefox :: Simula -> IO ()
 stopFirefox simula = void (try (callProcess "pkill" ["-f", runtimeDir simula]) :: IO (Either SomeException ()))
@@ -862,6 +885,13 @@ reportingTheGame :: Simula -> IO a -> IO a
 reportingTheGame simula action = action `onException` do
   contents <- logOf simula
   hPutStr stderr (unlines (filter (\line -> any (`isInfixOf` line) ["[WAYLAND] Window", "layer shell", "keyboard focus"]) (lines contents)))
+  -- What Firefox said itself, and which of its processes are there
+  files <- listDirectory (runtimeDir simula)
+  forM_ [file | file <- files, "firefox" `isPrefixOf` file, ".log" `isSuffixOf` file] $ \file -> do
+    text <- readFile (runtimeDir simula </> file)
+    hPutStr stderr (file ++ ":\n" ++ unlines (reverse (take 15 (reverse (lines text)))))
+  (_, processes, _) <- readCreateProcessWithExitCode (proc "ps" ["-eo", "pid,stat,etimes,args", "--width", "200"]) ""
+  hPutStr stderr (unlines (filter (isInfixOf (runtimeDir simula)) (lines processes)))
 
 -- | Types the chords, one after the other: the keys of a chord go down in order, and up in the
 -- opposite order. The game takes the lines which are added to its file.
@@ -898,6 +928,8 @@ withSimulaIn :: Bool -> [(String, String)] -> Maybe String -> (Simula -> IO ()) 
 withSimulaIn underCage given configuration tests = do
   root <- repositoryRoot
   inherited <- getEnvironment
+  -- SIMULA_E2E_GPU leaves the GPU to the game, as on a tty, so that the clients can give it DMA-BUFs
+  let softwareVulkan' = [entry | Nothing <- [lookup "SIMULA_E2E_GPU" inherited], entry <- softwareVulkanEnvironment]
   directory <- mkdtemp "/tmp/simula-e2e"
   let extra = [(name, replaceAll "{directory}" directory value) | (name, value) <- given]
   forM_ configuration $ \text -> do
@@ -916,7 +948,7 @@ withSimulaIn underCage given configuration tests = do
           ("DEBUG", "1")
         ]
           ++ extra
-          ++ softwareVulkanEnvironment
+          ++ softwareVulkan'
           ++ filter ((`notElem` map fst extra) . fst) clean
       game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 100000 >" ++ show logFile ++ " 2>&1"
       stop handle = do
