@@ -613,7 +613,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture Nothing (0, 0))
+  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0)
   relayRef <- newIORef Nothing
   clipboardRef <- newIORef emptyClipboard
   scriptRef <- newIORef (Script.fromButton (D.debugButton options))
@@ -621,9 +621,13 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   keysRef <- newIORef initialKeyState
   buttonsRef <- newIORef Set.empty
   draggingRef <- newIORef False
+  importRef <- newIORef takesDmabuf
+  capturedRef <- newIORef capture
+  grabRef <- newIORef Nothing
+  pointerRef <- newIORef (0, 0)
   hooksRef <- newIORef []
   liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef hooksRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -808,7 +812,7 @@ dragRequested w request = do
     writeIORef (dragging w) True
     dragRequestIcon request >>= mapM_ (newDragIcon w)
     forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
-      let (x, y) = pointerAt current
+      (x, y) <- readIORef (pointerAt w)
       pointerNotifyEnter (seat w) (windowSurface window) x y
       pointerNotifyFrame (seat w)
 
@@ -1631,7 +1635,7 @@ noteCopyResult w identifier what size result = do
 -- waited for ('awaitFence') is not asked again.
 presentDmabuf :: Server -> WindowId -> Shown -> Ptr Buffer -> Dmabuf -> Bool -> GodotM Bool
 presentDmabuf w identifier shown current attributes awaited = do
-  working <- importWorks <$> readState w
+  working <- readIORef (importWorks w)
   -- A client which draws with a GPU commits before the GPU is done. Showing the
   -- buffer then would show a frame which is half drawn.
   explicit <- takeAcquire w identifier current
@@ -1670,7 +1674,7 @@ presentDmabuf w identifier shown current attributes awaited = do
       maybe copyDmabuf showImported imported
     refused reason = do
       say ("[WAYLAND] " ++ reason ++ "; DMA-BUFs are copied through the CPU from now on")
-      modifyState w (\s -> s {importWorks = False})
+      writeIORef (importWorks w) False
       pure Nothing
     kept fresh = do
       signal <- bufferDestroy current
@@ -1842,10 +1846,10 @@ serverInput event w = do
 -- keyboard focus.
 routeKeyPress :: Server -> Word32 -> Key -> Bool -> Bool -> GodotM ()
 routeKeyPress w time code pressed echo = do
-  current <- readState w
   now <- getLive w
   before <- readIORef (keys w)
-  let (route, after) = routeKey (liveBindings now) (captured current) code pressed echo before
+  isCaptured <- readIORef (captured w)
+  let (route, after) = routeKey (liveBindings now) isCaptured code pressed echo before
   writeIORef (keys w) after
   case route of
     RunCommand command -> runCommand command w
@@ -1952,7 +1956,8 @@ updatePointer w = do
   endDrag w
   current <- readState w
   ray <- headRay w
-  case grab current of
+  holding <- readIORef (grab w)
+  case holding of
     Just held -> carryWindow w held ray
     Nothing -> pointerOver w (clock current) ray
 
@@ -2002,13 +2007,13 @@ pointerOver w time ray@(origin, Vector3 dx dy dz) = do
       focusUnder w window
       pointerNotifyEnter (seat w) (windowSurface window) x y
       pointerNotifyFrame (seat w)
-      modifyState w (\s -> s {pointerAt = (x, y)})
+      writeIORef (pointerAt w) (x, y)
     (Moved, Just (_, _, x, y)) -> do
-      moved <- (/= (x, y)) . pointerAt <$> readState w
+      moved <- (/= (x, y)) <$> readIORef (pointerAt w)
       when moved $ do
         pointerNotifyMotion (seat w) time x y
         pointerNotifyFrame (seat w)
-        modifyState w (\s -> s {pointerAt = (x, y)})
+        writeIORef (pointerAt w) (x, y)
     (Left', _) -> pointerClearFocus (seat w)
     _ -> pure ()
 
@@ -2073,7 +2078,7 @@ scrollPointer w direction = do
 -- press holds and the next lets go, the window which is held is let go of.
 moveWindow :: Server -> GodotM ()
 moveWindow w = do
-  holding <- grab <$> readState w
+  holding <- readIORef (grab w)
   behavior <- liveHolding <$> getLive w
   case holdStep behavior (isJust holding) of
     Take -> void (startGrab w)
@@ -2081,7 +2086,7 @@ moveWindow w = do
     Keep -> pure ()
 
 dropGrab :: Server -> GodotM ()
-dropGrab w = modifyState w (\s -> s {grab = Nothing})
+dropGrab w = writeIORef (grab w) Nothing
 
 -- | Takes hold of the window of a client which is under the pointer. A popup, a layer
 -- surface, a subsurface and a window of an X11 client which the window manager leaves alone are not
@@ -2098,7 +2103,7 @@ startGrab w = do
           if managed
             then do
               Vector3 scale _ _ <- node3DGetScale (shownNode shown)
-              modifyState w (\s -> s {grab = Just (Grab (windowId window) distance (grabOffset (viewLogical view) (x, y) scale))})
+              writeIORef (grab w) (Just (Grab (windowId window) distance (grabOffset (viewLogical view) (x, y) scale)))
               focusWindow w (windowId window)
               pure True
             else pure False
@@ -2217,8 +2222,8 @@ closeFocused w = do
 -- of the PC cannot leave the window then.
 toggleCapture :: Server -> GodotM ()
 toggleCapture w = do
-  now <- not . captured <$> readState w
-  modifyState w (\s -> s {captured = now})
+  now <- not <$> readIORef (captured w)
+  writeIORef (captured w) now
   setMouseMode now
   holdShortcuts w now
   say ("[WAYLAND] The mouse is " ++ (if now then "captured" else "released"))
