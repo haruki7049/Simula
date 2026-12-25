@@ -264,12 +264,8 @@ data State = State
     -- | Whether the mouse is captured, so that it can be used with the window of the
     -- game out of sight
     captured :: Bool,
-    -- | The modifiers which are held, and the keys of the compositor which are down
-    keyState :: KeyState,
     -- | The window which the pointer holds, to move it
     grab :: Maybe Grab,
-    -- | The buttons of the pointer which are down
-    heldButtons :: Set Button,
     -- | Where in the window under it the pointer was when the client heard of it last,
     -- in pixels, so that a client is told of a move and not of every frame
     pointerAt :: (Double, Double),
@@ -366,6 +362,10 @@ data Server = Server
     -- | What obeys the shells, the copies and the drags of the clients, which is stopped before
     -- anything is destroyed (see 'stopServer')
     listeners :: IORef [Listener],
+    -- | The modifiers which are held, and the keys of the compositor which are down
+    keys :: IORef KeyState,
+    -- | The buttons of the pointer which are down
+    heldButtons :: IORef (Set Button),
     state :: IORef State
   }
 

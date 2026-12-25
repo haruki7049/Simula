@@ -13,6 +13,9 @@ module Simula.Keybinding
     Direction (..),
     Scale (..),
     HoldBehavior (..),
+    Hold (..),
+    holdStep,
+    letsGoWithKey,
     Action (..),
     Command (..),
     Binding (..),
@@ -71,6 +74,29 @@ data HoldBehavior
   | -- | One press of the key puts the button down, and the next one lets it go
     Toggle
   deriving (Eq, Show, Generic)
+
+-- | What the key of a hold does, given what it holds: whether the button is down, or the window
+-- is held.
+data Hold
+  = -- | Takes hold
+    Take
+  | -- | Lets go
+    Let
+  | -- | Leaves it as it is
+    Keep
+  deriving (Eq, Show)
+
+-- | What the press of a key which holds does, given whether it holds already. With one press which
+-- holds and one which lets go, the second one lets go; while the key is held, a second press
+-- (the key repeating) changes nothing.
+holdStep :: HoldBehavior -> Bool -> Hold
+holdStep _ False = Take
+holdStep Toggle True = Let
+holdStep WhileHeld True = Keep
+
+-- | Whether what a key holds is let go of when the key is.
+letsGoWithKey :: HoldBehavior -> Bool
+letsGoWithKey = (== WhileHeld)
 
 -- | The names of the alternatives of a union of the configuration are those of the
 -- constructors without the prefix, which keeps them from being those of 'Either'.
