@@ -273,9 +273,7 @@ data State = State
     -- (it has no Wayland surface to make a window of until it is associated with one)
     xwaylandHooks :: [(Ptr XwaylandSurface, [Listener])],
     -- | Hears of the windows of the X11 clients, and of the X server being ready
-    xwaylandListeners :: [Listener],
-    -- | Whether a drag was going on when the pointer was last looked at
-    dragging :: Bool
+    xwaylandListeners :: [Listener]
   }
 
 -- | What the configuration says which the compositor takes again when the file is read again.
@@ -366,6 +364,8 @@ data Server = Server
     keys :: IORef KeyState,
     -- | The buttons of the pointer which are down
     heldButtons :: IORef (Set Button),
+    -- | Whether a drag was going on when the pointer was last looked at (see "Simula.Wayland.Drag")
+    dragging :: IORef Bool,
     state :: IORef State
   }
 
