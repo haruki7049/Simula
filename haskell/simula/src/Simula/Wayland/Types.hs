@@ -68,6 +68,7 @@ import Simula.Keybinding
     KeyState,
   )
 import Simula.Wayland.Clipboard (Clipboard)
+import Simula.Wayland.Hooks (Hooks)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Perf
   ( Perf,
@@ -268,12 +269,7 @@ data State = State
     grab :: Maybe Grab,
     -- | Where in the window under it the pointer was when the client heard of it last,
     -- in pixels, so that a client is told of a move and not of every frame
-    pointerAt :: (Double, Double),
-    -- | What is listened to on every window of an X11 client, from the moment it is heard of
-    -- (it has no Wayland surface to make a window of until it is associated with one)
-    xwaylandHooks :: [(Ptr XwaylandSurface, [Listener])],
-    -- | Hears of the windows of the X11 clients, and of the X server being ready
-    xwaylandListeners :: [Listener]
+    pointerAt :: (Double, Double)
   }
 
 -- | What the configuration says which the compositor takes again when the file is read again.
@@ -357,7 +353,8 @@ data Server = Server
     clipboard :: IORef Clipboard,
     -- | What the debugging entry @button@ has yet to do (see "Simula.Wayland.Script")
     script :: IORef Script,
-    -- | What obeys the shells, the copies and the drags of the clients, which is stopped before
+    -- | What obeys the shells, the copies and the drags of the clients, and hears of the windows of
+    -- the X11 clients and of the X server being ready, which is stopped before
     -- anything is destroyed (see 'stopServer')
     listeners :: IORef [Listener],
     -- | The modifiers which are held, and the keys of the compositor which are down
@@ -366,6 +363,10 @@ data Server = Server
     heldButtons :: IORef (Set Button),
     -- | Whether a drag was going on when the pointer was last looked at (see "Simula.Wayland.Drag")
     dragging :: IORef Bool,
+    -- | What is listened to on every window of an X11 client, from the moment it is heard of
+    -- (it has no Wayland surface to make a window of until it is associated with one; see
+    -- "Simula.Wayland.Hooks")
+    xwaylandHooks :: IORef (Hooks (Ptr XwaylandSurface) Listener),
     state :: IORef State
   }
 

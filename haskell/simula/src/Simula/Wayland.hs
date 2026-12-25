@@ -145,6 +145,7 @@ import Simula.Keybinding
 import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Clipboard (emptyClipboard)
 import Simula.Wayland.Drag (dragEnded)
+import Simula.Wayland.Hooks (hook, unhook)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
 import Simula.Wayland.Perf
@@ -612,7 +613,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture Nothing (0, 0) [] [])
+  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture Nothing (0, 0))
   relayRef <- newIORef Nothing
   clipboardRef <- newIORef emptyClipboard
   scriptRef <- newIORef (Script.fromButton (D.debugButton options))
@@ -620,8 +621,9 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   keysRef <- newIORef initialKeyState
   buttonsRef <- newIORef Set.empty
   draggingRef <- newIORef False
+  hooksRef <- newIORef []
   liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -642,8 +644,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
       surfaces <- xwaylandNewSurface found >>= \announced -> listen announced (newXwaylandSurface created)
       ready <- on (xwaylandReady found) (say "[XWAYLAND] The X server is running")
       pure [surfaces, ready]
-  writeIORef listenersRef [listener, layerListener, selectionHeard, dragHeard]
-  modifyState created (\s -> s {xwaylandListeners = xwaylandHeard})
+  writeIORef listenersRef ([listener, layerListener, selectionHeard, dragHeard] ++ xwaylandHeard)
   setMouseMode capture
   when capture $ holdShortcuts created True
   say $ case socket of
@@ -719,9 +720,8 @@ stopServer :: Server -> GodotM ()
 stopServer w = do
   s <- readState w
   readIORef (listeners w) >>= mapM_ unlisten
-  mapM_ unlisten (xwaylandListeners s)
   readIORef (inputMethod w) >>= mapM_ IME.stopRelay
-  forM_ (xwaylandHooks s) (mapM_ unlisten . snd)
+  readIORef (xwaylandHooks w) >>= mapM_ (mapM_ unlisten . snd)
   forM_ (windows s) $ \window -> do
     mapM_ unlisten (windowListeners window)
     dropView w (windowId window)
@@ -1044,7 +1044,7 @@ newXwaylandSurface w xsurface = do
   dissociated <- on (xwaylandSurfaceDissociate xsurface) (dissociateXwayland w xsurface)
   requested <- xwaylandSurfaceRequestConfigure xsurface >>= \signal -> listen signal (configureRequest >=> answerConfigure)
   gone <- on (xwaylandSurfaceDestroy xsurface) (destroyXwayland w xsurface)
-  modifyState w (\s -> s {xwaylandHooks = (xsurface, [associated, dissociated, requested, gone]) : xwaylandHooks s})
+  modifyIORef' (xwaylandHooks w) (hook xsurface [associated, dissociated, requested, gone])
   -- The surface may be there already
   present <- xwaylandSurfaceSurface xsurface
   forM_ present (const (associateXwayland w xsurface))
@@ -1130,10 +1130,8 @@ dissociateXwayland w xsurface = do
 destroyXwayland :: Server -> Ptr XwaylandSurface -> GodotM ()
 destroyXwayland w xsurface = do
   dissociateXwayland w xsurface
-  hooks <- takeFromState w (\s -> (s {xwaylandHooks = filter ((/= xsurface) . fst) (xwaylandHooks s)}, concatMap snd (filter ((== xsurface) . fst) (xwaylandHooks s))))
+  hooks <- atomicModifyIORef' (xwaylandHooks w) (unhook xsurface)
   mapM_ unlisten hooks
-  where
-    takeFromState server = atomicModifyIORef' (state server)
 
 -- | Lets go of what was kept of a surface which is a window, or a popup, whose
 -- commits are heard of from the start.
