@@ -18,6 +18,9 @@ module Simula.Wayland.Types
     reconfigure,
     readState,
     say,
+    on,
+    measure,
+    notePerf,
     isDragIcon,
     windowOfXwayland,
     outputWidth,
@@ -30,6 +33,7 @@ module Simula.Wayland.Types
   )
 where
 
+import Control.Monad (forM_)
 import Data.List
   ( find,
   )
@@ -40,6 +44,7 @@ import Data.Word
 import Foreign.Ptr
   ( Ptr,
   )
+import GHC.Clock (getMonotonicTimeNSec)
 import Godot.ClassTypes
   ( Camera3D,
     MeshInstance3D,
@@ -119,6 +124,8 @@ import Wlroots.Wayland
     EventLoop,
     FdSource,
     Listener,
+    Signal,
+    listen,
   )
 import Wlroots.XdgShell
   ( Popup,
@@ -420,3 +427,22 @@ windowOfXwayland ws xsurface = find (\x -> case windowKind x of KindXwayland fou
 outputWidth, outputHeight :: Int
 outputWidth = 1920
 outputHeight = 1080
+
+-- | Listens to a signal which carries nothing.
+on :: GodotM (Ptr (Signal a)) -> GodotM () -> GodotM Listener
+on source action = source >>= \signal -> listen signal (\(_ :: Ptr a) -> action)
+
+-- | Runs the action, and tells how many milliseconds it took. The clock is read only
+-- when the costs are counted.
+measure :: Server -> GodotM a -> GodotM (a, Double)
+measure w action = case perf w of
+  Nothing -> (,0) <$> action
+  Just _ -> do
+    began <- liftIO getMonotonicTimeNSec
+    result <- action
+    end <- liftIO getMonotonicTimeNSec
+    pure (result, fromIntegral (end - began) / 1000000)
+
+-- | Counts something, if the costs are counted.
+notePerf :: (MonadIO m) => Server -> (Perf -> Perf) -> m ()
+notePerf w note = forM_ (perf w) $ \ref -> liftIO (modifyIORef' ref note)
