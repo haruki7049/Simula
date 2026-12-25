@@ -8,6 +8,7 @@ import Simula.Debug
         debugDeviceMemory,
         debugDirectUpload,
         debugHead,
+        debugInjectKeys,
         debugKeys,
         debugPerf,
         debugSmoke
@@ -18,7 +19,7 @@ import Simula.Debug
     parseDebug,
   )
 import Simula.DebugHead (Motion (..))
-import Test.Hspec (Spec, describe, it, shouldBe)
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
 spec = do
@@ -39,6 +40,10 @@ spec = do
     it "turns a motion of the head on" $
       map (debugHead . fst . parseDebug . Just) ["head-yaw", "head-pitch", "head-walk"]
         `shouldBe` [Just Yaw, Just Pitch, Just Walk]
+    it "takes the file of inject-keys" $
+      parseDebug (Just "keys,inject-keys=/tmp/keys.txt") `shouldBe` (noDebug {debugKeys = True, debugInjectKeys = Just "/tmp/keys.txt"}, [])
+    it "tells of inject-keys without a file" $
+      snd (parseDebug (Just "inject-keys")) `shouldSatisfy` (not . null)
     it "takes entries which are separated by commas" $
       parseDebug (Just "keys,head-yaw") `shouldBe` (noDebug {debugKeys = True, debugHead = Just Yaw}, [])
     it "takes the entries in any order" $

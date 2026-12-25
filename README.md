@@ -134,7 +134,9 @@ the ones which are not.
      keys which hold do, and the passthrough. The unions it uses (`Modifier`, `Action`, `Button`, `Direction`, `Scale`, `HoldBehavior` and
      `Layer`) are defined by Simula, so the file does not write them.
    - [x] `SIMULA_DEBUG`, the one variable of the environment for debugging (`keys`, `perf`, `button`, `head-yaw`, `head-pitch`,
-     `head-walk`, `dmabuf=copy`, `upload=direct`, `memory=device`, `smoke` and `bench`).
+     `head-walk`, `inject-keys=PATH`, `dmabuf=copy`, `upload=direct`, `memory=device`, `smoke` and `bench`).
+     `inject-keys=PATH` hands the keys which the lines of a file give (`<evdev code> <1|0>`, added while the game runs) to the
+     compositor as a keyboard would, so that the end-to-end tests type without a seat; `keys` also tells of the keyboard focus.
 
 1. **Head pointer and keyboard operation** (in place of the VR input of the original: the controllers and hand tracking
    are not used)

@@ -16,6 +16,8 @@
 -- * @button=1.5+4@: the left button of the pointer is pressed 1.5 seconds after the pointer first
 --   enters a window, and let go of 4 seconds after that, as if its key were held, so that a drag can
 --   be tried without a keyboard (the pointer is the head, as always).
+-- * @inject-keys=PATH@: the keys of the file are handed to the compositor as if a keyboard gave them
+--   (see "Simula.Wayland.Inject"), so that a test can type without a device. Needs no seat.
 -- * @smoke@: builds the scene without a headset, checks it and quits.
 -- * @bench@: runs the benchmark scenario by itself (see "Simula.Bench"). The driver of
 --   @just bench@ is told what to do by @bench-scales@ (like @1+2+4@), @bench-xr=off@,
@@ -52,13 +54,15 @@ data Debug = Debug
     -- | Whether the game is the smoke test
     debugSmoke :: Bool,
     -- | Whether the game runs the benchmark scenario
-    debugBench :: Bool
+    debugBench :: Bool,
+    -- | The file whose lines are keys which the game hears of as if a keyboard gave them
+    debugInjectKeys :: Maybe FilePath
   }
   deriving (Eq, Show)
 
 -- | Nothing turned on.
 noDebug :: Debug
-noDebug = Debug False False Nothing False False False Nothing False False
+noDebug = Debug False False Nothing False False False Nothing False False Nothing
 
 -- | The entries of the value, as names and their values: @a,b=c@ is @a@ and @b@ with @c@. The
 -- value is what follows the first @=@.
@@ -91,6 +95,10 @@ parseDebug = foldl step (noDebug, []) . entries
         Just value <- given = case parseButton value of
           Just times -> (current {debugButton = Just times}, notes)
           Nothing -> (current, notes ++ ["SIMULA_DEBUG has " ++ show (render name given) ++ ", which is not known; button takes two numbers of seconds, like button=1.5+4, with the second after the first"])
+      | name == "inject-keys",
+        Just path <- given,
+        not (null path) =
+          (current {debugInjectKeys = Just path}, notes)
       | name == "dmabuf" = valued "copy" (\x -> x {debugCopyDmabuf = True})
       | name == "upload" = valued "direct" (\x -> x {debugDirectUpload = True})
       | name == "memory" = valued "device" (\x -> x {debugDeviceMemory = True})
@@ -109,7 +117,7 @@ parseDebug = foldl step (noDebug, []) . entries
           | otherwise = (current, notes ++ ["SIMULA_DEBUG has " ++ show (render name given) ++ ", which is not known; " ++ name ++ " takes " ++ wanted])
 
     render name = maybe name (\v -> name ++ "=" ++ v)
-    known = "keys, perf, head-yaw, head-pitch, head-walk, button=, dmabuf=copy, upload=direct, memory=device, smoke, bench, bench-scales=, bench-xr=, bench-vsync= and bench-project="
+    known = "keys, perf, head-yaw, head-pitch, head-walk, button=, inject-keys=, dmabuf=copy, upload=direct, memory=device, smoke, bench, bench-scales=, bench-xr=, bench-vsync= and bench-project="
 
 -- | The seconds at which the button is pressed and let go of, as milliseconds: @1.5+4@ is
 -- @(1500, 4000)@. The second is after the first.

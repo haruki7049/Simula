@@ -348,6 +348,9 @@ data Server = Server
     -- | The keyboards of the seat, read with libinput. Only on the headless display server,
     -- which hears of no key from the engine; Nothing elsewhere, or when no seat could be opened.
     deviceKeys :: IORef (Maybe (Ptr Libinput)),
+    -- | The file whose lines are keys to hand over as a keyboard would (inject-keys in SIMULA_DEBUG,
+    -- see "Simula.Wayland.Inject"), and how many of its lines have been handed over. Nothing without it.
+    injectedKeys :: Maybe (FilePath, IORef Int),
     -- | The X server and the window manager of the X11 clients. Nothing when the configuration
     -- turns them off, or they could not be made.
     xwayland :: Maybe (Ptr Xwayland),

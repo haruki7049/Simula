@@ -122,6 +122,31 @@ main = hspec $ do
                 length (filter (\line -> "[WAYLAND] Window " `isPrefixOf` line && " pixels in shared memory" `isInfixOf` line) (lines contents)) >= 2
               eventuallyOutput output "DROPPED dragged from a Wayland client"
               eventuallyLogged simula "[DRAG] The icon of the drag is gone"
+  describe "a client which a launcher starts" $ do
+    -- The game runs as on a tty, with nothing under it, and the keys are given by the game's own
+    -- file (inject-keys of SIMULA_DEBUG). fuzzel is the launcher, which a binding of Meta+P starts,
+    -- and the client is wev, which tells in the log what it hears: where the keyboard focus goes
+    -- and which keys arrive.
+    lacking <- runIO (maybe missingLauncher (pure . Just) missing)
+    case lacking of
+      Just reason -> it "gives the keyboard to the client which fuzzel starts" $ pendingWith reason
+      Nothing ->
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt")] (Just launcherConfiguration)) $
+          -- Every round is a launcher and a client of its own, one after the other as a person does,
+          -- and each has to get the keyboard focus and the keys
+          it "gives the keyboard to the client which fuzzel starts" $ \simula -> do
+            createDirectoryIfMissing True (runtimeDir simula </> "data" </> "applications")
+            forM_ [1 .. launches] $ \round' -> do
+              let output = runtimeDir simula </> ("wev" ++ show round' ++ ".log")
+              writeFile (runtimeDir simula </> "data" </> "applications" </> ("wevtest" ++ show round' ++ ".desktop")) (wevEntry round' output)
+              -- Meta+P, then the name of the entry and Enter
+              typeKeys simula [[meta, keyP]]
+              eventuallyLoggedWhere simula ("the launcher of round " ++ show round') $ \contents ->
+                length (filter ("A surface of the layer shell: launcher" `isInfixOf`) (lines contents)) >= round'
+              typeKeys simula (map (: []) ([keyW, keyE, keyV, keyT, keyE, keyS, keyT, keyDigit round', keyEnter]))
+              eventuallyIn output "wl_keyboard] enter"
+              typeKeys simula [[keyA]]
+              eventuallyIn output "key: 38; state: 1 (pressed)"
   describe "an input method" $ do
     -- fcitx5 is the input method, foot the client with a text field, and the keys are typed into
     -- cage, which the game runs under, by a script (e2e/type_keys.py): cage has no keyboard
@@ -684,6 +709,71 @@ softwareVulkan = do
     Right _ -> False
     Left (_ :: SomeException) -> False
 
+-- The launcher and the keys ------------------------------------------------------------
+
+-- | Whether fuzzel and wev are there.
+missingLauncher :: IO (Maybe String)
+missingLauncher = do
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["fuzzel", "wev"]
+  pure $ case [tool | (tool, Nothing) <- tools] of
+    [] -> Nothing
+    absent -> Just ("not found: " ++ unwords absent)
+
+-- | A binding which starts fuzzel, which is not among the ones the game has from the start.
+launcherConfiguration :: String
+launcherConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_P\", _keyAction = Action.Shell \"fuzzel\" } ] }"
+    ]
+
+-- | The entry of the applications which fuzzel finds in XDG_DATA_HOME: wev, which writes what it
+-- hears to the file, a line at a time (fuzzel gives the program no output of its own).
+wevEntry :: Int -> FilePath -> String
+wevEntry number output = unlines ["[Desktop Entry]", "Type=Application", "Name=wevtest" ++ show number, "Exec=sh -c \"stdbuf -oL wev >" ++ output ++ " 2>&1\""]
+
+-- | Waits until the file has the text.
+eventuallyIn :: FilePath -> String -> Expectation
+eventuallyIn path needle = go (100 :: Int)
+  where
+    go n = do
+      there <- doesFileExist path
+      contents <- if there then readFile path >>= \text -> length text `seq` pure text else pure ""
+      if needle `isInfixOf` contents
+        then pure ()
+        else
+          if n == 0
+            then expectationFailure (path ++ " does not have: " ++ needle ++ "\n" ++ contents)
+            else threadDelay (200 * 1000) >> go (n - 1)
+
+-- | The codes of @linux/input-event-codes.h@.
+meta, keyP, keyW, keyE, keyV, keyT, keyS, keyA, keyEnter :: Int
+meta = 125
+keyP = 25
+keyW = 17
+keyE = 18
+keyV = 47
+keyT = 20
+keyS = 31
+keyA = 30
+keyEnter = 28
+
+-- | How many times a launcher starts a client in a row.
+launches :: Int
+launches = 5
+
+-- | The code of the key of a digit from 1 to 9.
+keyDigit :: Int -> Int
+keyDigit n = n + 1
+
+-- | Types the chords, one after the other: the keys of a chord go down in order, and up in the
+-- opposite order. The game takes the lines which are added to its file.
+typeKeys :: Simula -> [[Int]] -> IO ()
+typeKeys simula chords = do
+  appendFile (runtimeDir simula </> "keys.txt") (concatMap chord chords)
+  threadDelay (300 * 1000)
+  where
+    chord keys = unlines ([show k ++ " 1" | k <- keys] ++ [show k ++ " 0" | k <- reverse keys])
+
 -- Running the game --------------------------------------------------------------------
 
 -- | Starts the game as the only client of cage, waits until its compositor listens, runs the
@@ -698,10 +788,20 @@ withSimulaConfigured = withSimulaEnvironment []
 
 -- | The same, with variables of the environment for the game besides.
 withSimulaEnvironment :: [(String, String)] -> Maybe String -> (Simula -> IO ()) -> IO ()
-withSimulaEnvironment extra configuration tests = do
+withSimulaEnvironment = withSimulaIn True
+
+-- | Starts the game with nothing under it, as on a tty: no compositor and no display, so the
+-- game runs on the headless display server, the mouse is captured from the start and the key
+-- bindings work. @{directory}@ in the value of a variable is the directory of the test.
+withSimulaHeadless :: [(String, String)] -> Maybe String -> (Simula -> IO ()) -> IO ()
+withSimulaHeadless = withSimulaIn False
+
+withSimulaIn :: Bool -> [(String, String)] -> Maybe String -> (Simula -> IO ()) -> IO ()
+withSimulaIn underCage given configuration tests = do
   root <- repositoryRoot
   inherited <- getEnvironment
   directory <- mkdtemp "/tmp/simula-e2e"
+  let extra = [(name, replaceAll "{directory}" directory value) | (name, value) <- given]
   forM_ configuration $ \text -> do
     createDirectoryIfMissing True (directory </> "config" </> "Simula")
     writeFile (directory </> "config" </> "Simula" </> "config.dhall") text
@@ -732,7 +832,7 @@ withSimulaEnvironment extra configuration tests = do
         void (try (waitForProcess handle) :: IO (Either SomeException ExitCode))
   nowhere <- openFile "/dev/null" ReadWriteMode
   bracket
-    (createProcess (proc "cage" ["--", "sh", "-c", game]) {env = Just environment, create_group = True, std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
+    (createProcess ((if underCage then proc "cage" ["--", "sh", "-c", game] else proc "sh" ["-c", game])) {env = Just environment, create_group = True, std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
     (\(_, _, _, handle) -> stop handle)
     ( \(_, _, _, _) ->
         ( do
@@ -741,6 +841,15 @@ withSimulaEnvironment extra configuration tests = do
         )
           `finally` void (try (removeDirectoryRecursive directory) :: IO (Either SomeException ()))
     )
+
+-- | Every place where the first text is in the third is the second.
+replaceAll :: String -> String -> String -> String
+replaceAll needle replacement = go
+  where
+    go [] = []
+    go text@(c : rest)
+      | needle `isPrefixOf` text = replacement ++ go (drop (length needle) text)
+      | otherwise = c : go rest
 
 -- | Waits until the log of the game says which socket its compositor listens on.
 waitForSocket :: FilePath -> IO String

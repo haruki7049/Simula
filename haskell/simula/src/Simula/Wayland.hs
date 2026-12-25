@@ -143,6 +143,7 @@ import Simula.Wayland.Drag (dragEnded)
 import Simula.Wayland.Focus (focusWindow)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
+import Simula.Wayland.Inject qualified as Inject
 import Simula.Wayland.Kinds
   ( askForSize,
     closeWindow,
@@ -240,6 +241,7 @@ import Simula.Window
     unscaled,
   )
 import System.Environment (getEnvironment)
+import System.Directory (doesFileExist)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (ReadWrite), defaultFileFlags, openFd)
 import System.Posix.Types (Fd)
@@ -472,6 +474,9 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   node3DSetVisible ball False
   held <- keepShortcutsAway
   deviceKeysRef <- openDeviceKeys >>= newIORef
+  injectedRef <- forM (D.debugInjectKeys options) $ \path -> do
+    say ("[DEBUG] inject-keys in SIMULA_DEBUG: the keys of " ++ path ++ " are handed over as a keyboard would")
+    (,) path <$> newIORef 0
   when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
   benchRef <- if benching then Just <$> liftIO (newIORef (begin scenario)) else pure Nothing
   when benching $ say "[BENCH] bench in SIMULA_DEBUG: clients are started by themselves and measured, and the game is to be stopped when the log says done"
@@ -500,7 +505,7 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   pointerRef <- newIORef (0, 0)
   hooksRef <- newIORef []
   liveRef <- newIORef (Live directory hidden keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -872,6 +877,7 @@ openDeviceKeys = do
 -- fails is closed, and the game goes on without keys.
 pollDeviceKeys :: Server -> GodotM ()
 pollDeviceKeys w = do
+  injectKeys w
   opened <- readIORef (deviceKeys w)
   forM_ opened $ \input -> do
     dispatched <- Libinput.dispatch input
@@ -881,6 +887,17 @@ pollDeviceKeys w = do
         Libinput.close input
         writeIORef (deviceKeys w) Nothing
       Right () -> drainDeviceKeys w input
+
+-- | Hands over the keys which the file of @inject-keys@ has gained since the last frame.
+injectKeys :: Server -> GodotM ()
+injectKeys w = forM_ (injectedKeys w) $ \(path, handedRef) -> do
+  there <- liftIO (doesFileExist path)
+  when there $ do
+    contents <- liftIO (readFile path >>= \text -> length text `seq` pure text)
+    handed <- readIORef handedRef
+    let (keys, total) = Inject.fresh handed contents
+    writeIORef handedRef total
+    forM_ keys $ \(code, pressed) -> deviceKey w (KeyEvent code pressed 0)
 
 drainDeviceKeys :: Server -> Ptr Libinput -> GodotM ()
 drainDeviceKeys w input = do

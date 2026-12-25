@@ -485,6 +485,7 @@ onUnmap w identifier = do
     pointerClearFocus (seat w)
   when (focused s == Just identifier) $ do
     modifyState w (\x -> x {focused = Nothing})
+    when (debugKeys w) $ say ("[DEBUG] keyboard focus: none (window " ++ show identifier ++ " is gone)")
     keyboardClearFocus (seat w)
     readIORef (inputMethod w) >>= mapM_ (`IME.relayFocus` Nothing)
     -- The window which had the focus before gets it back
