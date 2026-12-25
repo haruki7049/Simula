@@ -8,7 +8,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
-import Control.Exception (SomeException, bracket, finally, try)
+import Control.Exception (SomeException, bracket, finally, onException, try)
 import Control.Monad (forM_, unless, void)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, tails)
@@ -16,7 +16,7 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
-import System.IO (IOMode (..), hClose, hGetContents', hGetLine, hIsEOF, hPutStr, hSetEncoding, openFile, openTempFile, utf8)
+import System.IO (IOMode (..), hClose, hGetContents', hGetLine, hIsEOF, hPutStr, hSetEncoding, openFile, openTempFile, stderr, utf8)
 import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
 import System.Posix.Temp (mkdtemp)
@@ -147,6 +147,38 @@ main = hspec $ do
               eventuallyIn output "wl_keyboard] enter"
               typeKeys simula [[keyA]]
               eventuallyIn output "key: 38; state: 1 (pressed)"
+  describe "Firefox which a launcher starts" $ do
+    -- The same as the test with wev, with the client which is the trouble: the page of Firefox
+    -- tells a small server of the test when it has loaded, which keys it hears and, now and then,
+    -- that a frame was drawn (requestAnimationFrame, which waits for the compositor), so that
+    -- "no input" and "no screen updates" are told apart. Once with dmabuf=copy, once without.
+    lacking <- runIO (maybe (missingTools ["fuzzel", "firefox", "python3", "pkill"]) (pure . Just) missing)
+    forM_ [("without dmabuf=copy", ""), ("with dmabuf=copy", ",dmabuf=copy")] $ \(label, entry) -> do
+      let title = "gives the keyboard and the frames to Firefox, which fuzzel starts, " ++ label
+      case lacking of
+        Just reason -> it title $ pendingWith reason
+        Nothing ->
+          aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt" ++ entry)] (Just launcherConfiguration)) $
+            it title $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ forM_ [1 .. firefoxLaunches] $ \round' -> reportingTheGame simula $ do
+              let hits = runtimeDir simula </> "page.log"
+                  profile = runtimeDir simula </> ("profile" ++ show round')
+                  url = "http://127.0.0.1:" ++ show port ++ "/page.html?" ++ show round'
+                  mark what = "/hit/" ++ show round' ++ "/" ++ what
+              createDirectoryIfMissing True profile
+              createDirectoryIfMissing True (runtimeDir simula </> "data" </> "applications")
+              writeFile (runtimeDir simula </> "data" </> "applications" </> ("fxtest" ++ show round' ++ ".desktop")) $
+                unlines ["[Desktop Entry]", "Type=Application", "Name=fxtest" ++ show round', "Exec=env MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile " ++ profile ++ " " ++ url]
+              typeKeys simula [[meta, keyP]]
+              eventuallyLoggedWhere simula ("the launcher of round " ++ show round') $ \contents ->
+                length (filter ("A surface of the layer shell: launcher" `isInfixOf`) (lines contents)) >= round'
+              typeKeys simula (map (: []) [keyF, keyX, keyT, keyE, keyS, keyT, keyDigit round', keyEnter])
+              -- The page has loaded, and has drawn frames
+              eventuallyFileWhere 900 hits ("the page of round " ++ show round' ++ " loaded") (mark "loaded" `isInfixOf`)
+              eventuallyFileWhere 150 hits "three frames" (\contents -> length (filter (mark "frame" `isInfixOf`) (lines contents)) >= 3)
+              -- And it hears a key
+              typeKeys simula [[keyA]]
+              eventuallyFileWhere 150 hits "the key a" (mark "key-KeyA" `isInfixOf`)
+
   describe "an input method" $ do
     -- fcitx5 is the input method, foot the client with a text field, and the keys are typed into
     -- cage, which the game runs under, by a script (e2e/type_keys.py): cage has no keyboard
@@ -713,8 +745,12 @@ softwareVulkan = do
 
 -- | Whether fuzzel and wev are there.
 missingLauncher :: IO (Maybe String)
-missingLauncher = do
-  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["fuzzel", "wev"]
+missingLauncher = missingTools ["fuzzel", "wev"]
+
+-- | What of the programs is not found.
+missingTools :: [String] -> IO (Maybe String)
+missingTools wanted = do
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) wanted
   pure $ case [tool | (tool, Nothing) <- tools] of
     [] -> Nothing
     absent -> Just ("not found: " ++ unwords absent)
@@ -733,16 +769,21 @@ wevEntry number output = unlines ["[Desktop Entry]", "Type=Application", "Name=w
 
 -- | Waits until the file has the text.
 eventuallyIn :: FilePath -> String -> Expectation
-eventuallyIn path needle = go (100 :: Int)
+eventuallyIn path needle = eventuallyFileWhere 100 path ("the text: " ++ needle) (needle `isInfixOf`)
+
+-- | Waits (that many times 0.2 seconds) until the contents of the file are what the test says; the
+-- description is what the failure says is missing.
+eventuallyFileWhere :: Int -> FilePath -> String -> (String -> Bool) -> Expectation
+eventuallyFileWhere tries path description found = go tries
   where
     go n = do
       there <- doesFileExist path
       contents <- if there then readFile path >>= \text -> length text `seq` pure text else pure ""
-      if needle `isInfixOf` contents
+      if found contents
         then pure ()
         else
           if n == 0
-            then expectationFailure (path ++ " does not have: " ++ needle ++ "\n" ++ contents)
+            then expectationFailure (path ++ " does not have " ++ description ++ "\n" ++ contents)
             else threadDelay (200 * 1000) >> go (n - 1)
 
 -- | The codes of @linux/input-event-codes.h@.
@@ -764,6 +805,63 @@ launches = 5
 -- | The code of the key of a digit from 1 to 9.
 keyDigit :: Int -> Int
 keyDigit n = n + 1
+
+-- | How many times a launcher starts Firefox in a row.
+firefoxLaunches :: Int
+firefoxLaunches = 3
+
+keyF, keyX :: Int
+keyF = 33
+keyX = 45
+
+-- | Runs a small server for the page of Firefox, which logs what it is asked for (to page.log, in
+-- the directory of the test), and gives the action its port.
+withPageServer :: Simula -> (Int -> IO a) -> IO a
+withPageServer simula action = do
+  let directory = runtimeDir simula </> "page"
+      logFile = runtimeDir simula </> "page.log"
+  createDirectoryIfMissing True directory
+  writeFile (directory </> "page.html") $
+    unlines
+      [ "<!doctype html><title>page</title><input autofocus>",
+        "<script>",
+        "const round = location.search.slice(1);",
+        "const hit = what => fetch('/hit/' + round + '/' + what).catch(() => {});",
+        "hit('loaded');",
+        "addEventListener('keydown', event => hit('key-' + event.code));",
+        "let last = 0;",
+        "function frame(time) { if (time - last > 500) { last = time; hit('frame'); } requestAnimationFrame(frame); }",
+        "requestAnimationFrame(frame);",
+        "</script>"
+      ]
+  output <- openFile logFile WriteMode
+  bracket
+    (createProcess (proc "python3" ["-u", "-m", "http.server", "0", "--bind", "127.0.0.1", "--directory", directory]) {std_out = UseHandle output, std_err = UseHandle output})
+    (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle) >> hClose output)
+    ( \_ -> do
+        let find = do
+              there <- doesFileExist logFile
+              contents <- if there then readFile logFile >>= \text -> length text `seq` pure text else pure ""
+              pure [read digits | line <- lines contents, "Serving HTTP" `isInfixOf` line, (_ : digits : _) <- [dropWhile (/= "port") (words line)], all (`elem` ['0' .. '9']) digits]
+            wait :: Int -> IO Int
+            wait n = do
+              ports <- find
+              case ports of
+                (port : _) -> pure port
+                [] | n == 0 -> expectationFailure "the server of the page did not start" >> pure 0
+                [] -> threadDelay (100 * 1000) >> wait (n - 1)
+        wait 100 >>= action
+    )
+
+-- | Stops the Firefox which the test started: they were told of the directory of the test.
+stopFirefox :: Simula -> IO ()
+stopFirefox simula = void (try (callProcess "pkill" ["-f", runtimeDir simula]) :: IO (Either SomeException ()))
+
+-- | Runs the test, and when it fails, tells what the game said of the windows and the focus first.
+reportingTheGame :: Simula -> IO a -> IO a
+reportingTheGame simula action = action `onException` do
+  contents <- logOf simula
+  hPutStr stderr (unlines (filter (\line -> any (`isInfixOf` line) ["[WAYLAND] Window", "layer shell", "keyboard focus"]) (lines contents)))
 
 -- | Types the chords, one after the other: the keys of a chord go down in order, and up in the
 -- opposite order. The game takes the lines which are added to its file.
