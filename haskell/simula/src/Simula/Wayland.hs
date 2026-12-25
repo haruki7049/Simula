@@ -409,17 +409,17 @@ windowShader =
 -- | Starts the compositor with the windows in the node. The camera gives the
 -- point of view of the mouse. Nothing if there is no Vulkan device to make the
 -- images on.
-startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> Bool -> D.Debug -> GodotM (Maybe Server)
-startServer object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options = do
+startServer :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [String] -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> Bool -> D.Debug -> GodotM (Maybe Server)
+startServer object cameraNode capture directory hidden keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options = do
   made <- presenterOf options
   case made of
     Nothing -> do
       say "[WAYLAND] The compositor needs a Vulkan renderer (Forward+ or Mobile); it is not started"
       pure Nothing
-    Just presenterValue -> Just <$> start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options presenterValue
+    Just presenterValue -> Just <$> start object cameraNode capture directory hidden keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options presenterValue
 
-start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> Bool -> D.Debug -> Presenter -> GodotM Server
-start object cameraNode capture directory keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options presenterValue = do
+start :: Obj (ObjectTag (NodeTag (Node3DTag ()))) -> Camera3D -> Bool -> FilePath -> [String] -> [Binding] -> (Layer -> Bool) -> Float -> Float -> HoldBehavior -> Int -> Maybe (Int, Int) -> Float -> Bool -> D.Debug -> Presenter -> GodotM Server
+start object cameraNode capture directory hidden keyBindings followed angle widthAngle holding scale windowSize windowScale withXwayland options presenterValue = do
   let debugging = D.debugKeys options
       benching = D.debugBench options
       measuring = D.debugPerf options || benching
@@ -499,7 +499,7 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
   grabRef <- newIORef Nothing
   pointerRef <- newIORef (0, 0)
   hooksRef <- newIORef []
-  liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
+  liveRef <- newIORef (Live directory hidden keyBindings followed angle widthAngle holding windowSize windowScale)
   let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
@@ -1156,9 +1156,9 @@ startOnDisplay w name program arguments = case socketName w of
   Nothing -> say "[WAYLAND] There is no socket to start a client on"
   Just socket -> do
     environment <- liftIO getEnvironment
-    directory <- liveDirectory <$> getLive w
+    live <- getLive w
     liftIO $ do
-      started <- try (createProcess (proc program arguments) {env = Just (clientEnvironment socket (xwaylandDisplay w) environment), cwd = Just directory})
+      started <- try (createProcess (proc program arguments) {env = Just (clientEnvironment (liveHidden live) socket (xwaylandDisplay w) environment), cwd = Just (liveDirectory live)})
       case started of
         Left failure -> hPutStrLn stderr ("[WAYLAND] Could not start " ++ name ++ ": " ++ show (failure :: IOException))
         -- Reaps the child when it ends

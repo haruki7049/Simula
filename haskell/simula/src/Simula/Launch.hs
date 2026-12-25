@@ -56,10 +56,15 @@ capturesMouse launch headsetRunning headless =
   startsCompositor launch && (headless || (launch == WithVR && headsetRunning))
 
 -- | The environment of a client which Simula starts: the environment of Simula, with
--- the display of Simula in the place of its own, and without the variable by which a
--- client finds the Hyprland that Simula may be running under. A client such as a bar
--- would take Simula for that Hyprland, and show its workspaces.
+-- the display of Simula in the place of its own, and without the variables which the
+-- configuration names (@_hiddenEnvironment@). What a variable of the compositor which
+-- Simula runs under tells a client (the Hyprland of @HYPRLAND_INSTANCE_SIGNATURE@, the
+-- sway of @SWAYSOCK@) is that compositor, and a client such as a bar would take Simula for
+-- it and show its workspaces. Which variables those are is not for Simula to know, so it
+-- hides only what the configuration lists.
 clientEnvironment ::
+  -- | The names of the variables to leave out (@_hiddenEnvironment@)
+  [String] ->
   -- | The name of the socket of Simula
   String ->
   -- | The display of the X server of Simula (@:1@), if it has one; an X11 client then finds it, and
@@ -68,7 +73,7 @@ clientEnvironment ::
   -- | The environment of Simula
   [(String, String)] ->
   [(String, String)]
-clientEnvironment socket xDisplay environment =
+clientEnvironment hiddenNames socket xDisplay environment =
   ("WAYLAND_DISPLAY", socket) : maybe id (\display -> (("DISPLAY", display) :)) xDisplay (filter (\(name, _) -> name `notElem` hidden) environment)
   where
-    hidden = ["WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"] ++ ["DISPLAY" | Just _ <- [xDisplay]]
+    hidden = "WAYLAND_DISPLAY" : hiddenNames ++ ["DISPLAY" | Just _ <- [xDisplay]]

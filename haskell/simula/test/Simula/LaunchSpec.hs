@@ -38,14 +38,20 @@ spec = do
 
   describe "clientEnvironment" $ do
     it "puts the display of Simula in the place of the one of the environment" $
-      clientEnvironment "wayland-9" Nothing [("HOME", "/h"), ("WAYLAND_DISPLAY", "wayland-1")]
+      clientEnvironment [] "wayland-9" Nothing [("HOME", "/h"), ("WAYLAND_DISPLAY", "wayland-1")]
         `shouldBe` [("WAYLAND_DISPLAY", "wayland-9"), ("HOME", "/h")]
-    it "does not tell a client of the Hyprland which Simula runs under" $
-      clientEnvironment "wayland-9" Nothing [("HYPRLAND_INSTANCE_SIGNATURE", "abc"), ("HOME", "/h")]
+    it "hides the variables which the configuration names" $
+      clientEnvironment ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"] "wayland-9" Nothing [("HYPRLAND_INSTANCE_SIGNATURE", "abc"), ("SWAYSOCK", "/run/sway"), ("HOME", "/h")]
         `shouldBe` [("WAYLAND_DISPLAY", "wayland-9"), ("HOME", "/h")]
+    it "hides nothing which the configuration does not name" $
+      clientEnvironment ["SWAYSOCK"] "wayland-9" Nothing [("HYPRLAND_INSTANCE_SIGNATURE", "abc"), ("SWAYSOCK", "/run/sway"), ("HOME", "/h")]
+        `shouldBe` [("WAYLAND_DISPLAY", "wayland-9"), ("HYPRLAND_INSTANCE_SIGNATURE", "abc"), ("HOME", "/h")]
+    it "hides no variable of a compositor when the configuration names none" $
+      clientEnvironment [] "wayland-9" Nothing [("HYPRLAND_INSTANCE_SIGNATURE", "abc"), ("HYPRLAND_CMD", "Hyprland"), ("HOME", "/h")]
+        `shouldBe` [("WAYLAND_DISPLAY", "wayland-9"), ("HYPRLAND_INSTANCE_SIGNATURE", "abc"), ("HYPRLAND_CMD", "Hyprland"), ("HOME", "/h")]
     it "leaves the display of the environment alone without an X server of Simula" $
-      clientEnvironment "wayland-9" Nothing [("DISPLAY", ":0"), ("HOME", "/h")]
+      clientEnvironment [] "wayland-9" Nothing [("DISPLAY", ":0"), ("HOME", "/h")]
         `shouldBe` [("WAYLAND_DISPLAY", "wayland-9"), ("DISPLAY", ":0"), ("HOME", "/h")]
     it "points an X11 client to the X server of Simula" $
-      clientEnvironment "wayland-9" (Just ":7") [("DISPLAY", ":0"), ("HOME", "/h")]
+      clientEnvironment [] "wayland-9" (Just ":7") [("DISPLAY", ":0"), ("HOME", "/h")]
         `shouldBe` [("WAYLAND_DISPLAY", "wayland-9"), ("DISPLAY", ":7"), ("HOME", "/h")]

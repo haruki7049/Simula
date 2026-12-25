@@ -74,9 +74,9 @@ the ones which are not.
    - [x] The keys of the compositor, which are the bindings of `_keyBindings` of the configuration (see below), and the
      key which captures the mouse.
    - [x] While the mouse is captured, the compositor which the game runs under is kept from taking its own shortcuts
-     (`keyboard-shortcuts-inhibit`; the game has to be a Wayland client), and `HYPRLAND_INSTANCE_SIGNATURE` is taken out
-     of the environment of the programs which Simula starts, so that a bar does not show the workspaces of the Hyprland
-     which Simula runs under.
+     (`keyboard-shortcuts-inhibit`; the game has to be a Wayland client), and the variables which `_hiddenEnvironment` of the
+     configuration names are taken out of the environment of the programs which Simula starts, so that a bar does not show
+     the workspaces of the Hyprland or the sway which Simula runs under (see "Configuration").
    - Not in this phase: X11 clients (they have a phase of their own, below), and the clipboard (it has a phase of its own, below).
      (Original: `SimulaServer.hs`, `SimulaViewSprite.hs`, `Types.hs`)
 
@@ -89,7 +89,7 @@ the ones which are not.
    | Action | Key by default | Does |
    | --- | --- | --- |
    | `TerminateWindow` | `Super` + `Backspace` | Asks the client of the window with the focus to close it |
-   | `Shell` | `Super` + `/` (`foot`, a terminal) | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory; `HYPRLAND_INSTANCE_SIGNATURE` is taken out of its environment, so that a bar does not show the workspaces of the Hyprland Simula runs under |
+   | `Shell` | `Super` + `/` (`foot`, a terminal) | Runs a command of the shell (`sh -c`), like `Action.Shell "firefox -new-window"`, on the compositor and in the working directory; the variables which `_hiddenEnvironment` names are taken out of its environment (see "Configuration") |
    | `Click Button` | `Super` + `Enter` (`Button.Left`), with `Shift` (`Button.Right`) or `Ctrl` (`Button.Middle`) | Presses the button of the pointer, and lets it go at once |
    | `Hold Button` | `Super` + `Space` (`Button.Left`) | Holds the button down, to drag or to select (see `_holdBehavior`) |
    | `Scroll Direction` | `Super` + `PageUp` (`Direction.Up`), `PageDown` (`Direction.Down`) | Turns the wheel by a step; `Direction.Left` and `Direction.Right` scroll sideways |
@@ -361,6 +361,7 @@ one of them is not read. `_keyBindings` is the only field the file must have. Th
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `_workingDirectory` | `Optional Text` | Where the programs which Simula starts begin. Without it, or with `None Text`, the home directory |
+| `_hiddenEnvironment` | `List Text` | The names of the variables of the environment which the programs which Simula starts do not get. A compositor which Simula runs under tells the programs it starts of itself with variables (`HYPRLAND_INSTANCE_SIGNATURE` for Hyprland, `SWAYSOCK` for sway), and a bar which gets them takes Simula for that compositor and shows its workspaces. Simula does not know which variables they are, so it hides only what is listed, and none without it. The file which Simula makes has a comment with the ones which were seen to leak on Hyprland and sway (`HYPRLAND_INSTANCE_SIGNATURE`, `HYPRLAND_CMD`, `SWAYSOCK`, `I3SOCK`). `WAYLAND_DISPLAY` and `DISPLAY` are always Simula's own. It is taken again when the file is read again |
 | `_followView` | `{ _height : Double, _width : Double }` | The view which those surfaces are put in, in degrees from its center; the view of a headset is smaller than its field of view. `_height` is the angle to its top and its bottom, where a bar anchored to an edge is put. `_width` is the same to its left and its right; a layer surface anchored to both sides (which asks for a width of 0) is as wide as that view. Both are between 1 and 80. Without it, `{ _height = 15.0, _width = 25.0 }` (both fields must be given) |
 | `_holdBehavior` | `HoldBehavior` | What the keys of `Action.Hold` and `Action.MoveWindow` do: `HoldBehavior.WhileHeld` holds while the key is down, and `HoldBehavior.Toggle` holds from one press of the key to the next. Without it, `WhileHeld` |
 | `_passthrough` | `Bool` | Experimental. Shows the room through the cameras of the headset, behind the windows, if the OpenXR runtime takes the alpha blend mode (the background of the view of the headset is made see-through). Without it, `False`, which leaves the room black. The lines of the log which start with `[PASSTHROUGH]` say whether the runtime took it |

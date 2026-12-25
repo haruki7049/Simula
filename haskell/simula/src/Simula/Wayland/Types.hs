@@ -281,6 +281,8 @@ data State = State
 data Live = Live
   { -- | The directory which the programs which are started begin in
     liveDirectory :: FilePath,
+    -- | The names of the variables of the environment which the programs which are started do not get
+    liveHidden :: [String],
     -- | What the keys of the compositor do while the mouse is captured
     liveBindings :: [Binding],
     -- | Whether the surfaces of a layer of the layer shell follow the head
