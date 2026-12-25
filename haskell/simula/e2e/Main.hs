@@ -154,6 +154,7 @@ main = hspec $ do
     -- "no input" and "no screen updates" are told apart. Once with dmabuf=copy, once without.
     lacking <- runIO (maybe (missingTools ["fuzzel", "firefox", "python3", "pkill", "fcitx5"]) (pure . Just) missing)
     seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
+    launchCount <- runIO launchesFromEnvironment
     forM_ ([("with the settings and the extensions of the profile in SIMULA_E2E_FIREFOX_PROFILE", "", False, 1) | True] ++ [("without dmabuf=copy", "", False, 1), ("with dmabuf=copy", ",dmabuf=copy", False, 1), ("with fcitx5 serving the seat", "", True, 1), ("at an output scale of 2", "", False, 2)]) $ \(label, entry, withInput, scale) -> do
       let seeded = "SIMULA_E2E_FIREFOX_PROFILE" `isInfixOf` label
           title = "gives the keyboard and the frames to Firefox, which fuzzel starts, " ++ label
@@ -162,7 +163,7 @@ main = hspec $ do
         (_, True, Nothing) -> it title $ pendingWith "SIMULA_E2E_FIREFOX_PROFILE is not set"
         _ ->
           aroundAll (\tests -> withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt" ++ entry)] (Just (launcherConfiguration scale)) (\simula -> if withInput then withFcitx simula (tests simula) else tests simula)) $
-            it title $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ forM_ [1 .. firefoxLaunches] $ \round' -> reportingTheGame simula $ do
+            it title $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ forM_ [1 .. launchCount] $ \round' -> reportingTheGame simula $ do
               let hits = runtimeDir simula </> "page.log"
                   profile = runtimeDir simula </> ("profile" ++ show round')
                   url = "http://127.0.0.1:" ++ show port ++ "/page.html?" ++ show round'
@@ -177,7 +178,7 @@ main = hspec $ do
                 length (filter ("A surface of the layer shell: launcher" `isInfixOf`) (lines contents)) >= round'
               typeKeys simula (map (: []) [keyF, keyX, keyT, keyE, keyS, keyT, keyDigit round', keyEnter])
               -- The page has loaded, and has drawn frames
-              eventuallyFileWhere 900 hits ("the page of round " ++ show round' ++ " loaded") (mark "loaded" `isInfixOf`)
+              eventuallyFileWhere 300 hits ("the page of round " ++ show round' ++ " loaded") (mark "loaded" `isInfixOf`)
               eventuallyFileWhere 150 hits "three frames" (\contents -> length (filter (mark "frame" `isInfixOf`) (lines contents)) >= 3)
               -- And it hears a key
               typeKeys simula [[keyA]]
@@ -824,6 +825,10 @@ keyDigit n = n + 1
 firefoxLaunches :: Int
 firefoxLaunches = 3
 
+-- | How many times, if SIMULA_E2E_LAUNCHES says (to catch what happens now and then).
+launchesFromEnvironment :: IO Int
+launchesFromEnvironment = maybe firefoxLaunches read <$> lookupEnv "SIMULA_E2E_LAUNCHES"
+
 keyF, keyX :: Int
 keyF = 33
 keyX = 45
@@ -884,7 +889,7 @@ stopFirefox simula = void (try (callProcess "pkill" ["-f", runtimeDir simula]) :
 reportingTheGame :: Simula -> IO a -> IO a
 reportingTheGame simula action = action `onException` do
   contents <- logOf simula
-  hPutStr stderr (unlines (filter (\line -> any (`isInfixOf` line) ["[WAYLAND] Window", "layer shell", "keyboard focus"]) (lines contents)))
+  hPutStr stderr (unlines (filter (\line -> not (any (`isInfixOf` line) ["Clipboard is not supported", "clipboard_get", "VK_", "quirks.", "createInfo", "appinfo"])) (lines contents)))
   -- What Firefox said itself, and which of its processes are there
   files <- listDirectory (runtimeDir simula)
   forM_ [file | file <- files, "firefox" `isPrefixOf` file, ".log" `isSuffixOf` file] $ \file -> do
@@ -950,7 +955,7 @@ withSimulaIn underCage given configuration tests = do
           ++ extra
           ++ softwareVulkan'
           ++ filter ((`notElem` map fst extra) . fst) clean
-      game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 100000 >" ++ show logFile ++ " 2>&1"
+      game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 1000000000 >" ++ show logFile ++ " 2>&1"
       stop handle = do
         group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)
         case group of
