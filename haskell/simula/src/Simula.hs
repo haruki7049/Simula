@@ -100,7 +100,7 @@ watchInterval = 0.5
 
 -- | What of the settings the compositor takes again, and the notes about the key bindings.
 liveFrom :: Settings -> (Live, [String])
-liveFrom settings = (Live (settingsWorkingDirectory settings) keyBindings (followsLayer (_followLayers configuration)) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior configuration) (settingsDefaultWindowSize settings) (settingsDefaultWindowScale settings), keyNotes)
+liveFrom settings = (Live (settingsWorkingDirectory settings) (_hiddenEnvironment configuration) keyBindings (followsLayer (_followLayers configuration)) (realToFrac (_height view)) (realToFrac (_width view)) (_holdBehavior configuration) (settingsDefaultWindowSize settings) (settingsDefaultWindowScale settings), keyNotes)
   where
     configuration = settingsConfiguration settings
     view = _followView configuration
@@ -217,7 +217,7 @@ ready root = do
           _ -> say "[PASSTHROUGH] _passthrough is on, but no headset runs; it has no effect"
         let (live, keyNotes) = liveFrom settings
         mapM_ (say . ("[CONFIG] " ++)) keyNotes
-        started <- startServer root camera (capturesMouse launch (isJust rig) headless) (liveDirectory live) (liveBindings live) (liveFollows live) (liveAngle live) (liveWidthAngle live) (liveHolding live) (settingsOutputScale settings) (liveWindowSize live) (liveWindowScale live) (_xwayland (settingsConfiguration settings)) debug
+        started <- startServer root camera (capturesMouse launch (isJust rig) headless) (liveDirectory live) (liveHidden live) (liveBindings live) (liveFollows live) (liveAngle live) (liveWidthAngle live) (liveHolding live) (settingsOutputScale settings) (liveWindowSize live) (liveWindowScale live) (_xwayland (settingsConfiguration settings)) debug
         watched <- forM started $ \_ -> liftIO $ do
           xdg <- lookupEnv "XDG_CONFIG_HOME"
           home <- getHomeDirectory

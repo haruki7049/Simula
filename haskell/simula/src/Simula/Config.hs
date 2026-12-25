@@ -132,6 +132,10 @@ data Configuration = Configuration
   { _keyBindings :: [KeyboardShortcut],
     -- | Where the programs which Simula starts begin. Not in the original.
     _workingDirectory :: Maybe String,
+    -- | The names of the variables of the environment which the programs which Simula starts do
+    -- not get: those by which a program finds the compositor which Simula runs under. None by
+    -- default. Not in the original.
+    _hiddenEnvironment :: [String],
     -- | The layers of the layer shell whose surfaces follow the head. Not in the
     -- original.
     _followLayers :: [Layer],
@@ -214,6 +218,7 @@ defaultConfiguration =
           KeyboardShortcut [Meta, Shift] "KEY_ESCAPE" Quit
         ],
       _workingDirectory = Nothing,
+      _hiddenEnvironment = [],
       _followLayers = [Bottom, Top, Overlay],
       _followView = FollowView {_height = 15, _width = 25},
       _holdBehavior = WhileHeld,
@@ -269,6 +274,18 @@ renderConfiguration configuration =
         "-- _workingDirectory is where the programs which Simula starts begin. It is not in the",
         "-- original. `None Text` is the home directory; `Some \"~/work\"` is a directory in it. A path",
         "-- is absolute, or starts with ~ for the home directory.",
+        "--",
+        "-- _hiddenEnvironment are the names of the variables of the environment which the programs which",
+        "-- Simula starts do not get. Simula runs under a compositor, which tells the programs it starts",
+        "-- of itself with some variables; a program such as a bar which gets them would take Simula for",
+        "-- that compositor, and show its workspaces. Simula does not know which they are: it hides only",
+        "-- what is listed, and none by default. WAYLAND_DISPLAY and DISPLAY are always Simula's own. The",
+        "-- variables which were seen to be told of the compositor under Simula are, for Hyprland and for sway:",
+        "--",
+        "--   _hiddenEnvironment = [ \"HYPRLAND_INSTANCE_SIGNATURE\", \"HYPRLAND_CMD\", \"SWAYSOCK\", \"I3SOCK\" ]",
+        "--",
+        "-- It is taken again when the file is read again, and the programs which are started after that",
+        "-- do not get them. It is not in the original.",
         "--",
         "-- _followLayers are the layers of the layer shell (Background, Bottom, Top, Overlay) whose",
         "-- surfaces follow the head, like the visor of a helmet, a little behind it, and go where",
@@ -343,15 +360,15 @@ generateConfiguration directory = do
 -- Simula made before did, keeps its definition.
 --
 -- The fields of the file take the place of the defaults, so a file which has no
--- @_workingDirectory@ is taken to have @None Text@, and one which has no
--- @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@, @_outputScale@,
+-- @_workingDirectory@ is taken to have @None Text@, one which has no @_hiddenEnvironment@ is taken
+-- to hide none, and one which has no @_followLayers@, @_followView@, @_holdBehavior@, @_passthrough@, @_outputScale@,
 -- @_defaultWindowResolution@, @_defaultWindowScale@ or @_xwayland@ is taken to have those of
 -- 'defaultConfiguration'.
 withDefaults :: Text -> Text
 withDefaults contents =
   Text.concat
     [ typeDefinitions,
-      Text.pack ("{ _workingDirectory = None Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ ", _defaultWindowResolution = None { _width : Natural, _height : Natural }, _defaultWindowScale = " ++ show (_defaultWindowScale defaultConfiguration) ++ ", _xwayland = " ++ (if _xwayland defaultConfiguration then "True" else "False") ++ " }\n  // ("),
+      Text.pack ("{ _workingDirectory = None Text, _hiddenEnvironment = [] : List Text, _followLayers = " ++ followLayersText ++ ", _followView = { _height = " ++ show (_height (_followView defaultConfiguration)) ++ ", _width = " ++ show (_width (_followView defaultConfiguration)) ++ " }, _holdBehavior = HoldBehavior." ++ show (_holdBehavior defaultConfiguration) ++ ", _passthrough = " ++ (if _passthrough defaultConfiguration then "True" else "False") ++ ", _outputScale = " ++ show (_outputScale defaultConfiguration) ++ ", _defaultWindowResolution = None { _width : Natural, _height : Natural }, _defaultWindowScale = " ++ show (_defaultWindowScale defaultConfiguration) ++ ", _xwayland = " ++ (if _xwayland defaultConfiguration then "True" else "False") ++ " }\n  // ("),
       contents,
       -- A comment at the end of the file would take the bracket along with it
       Text.pack "\n  )\n"

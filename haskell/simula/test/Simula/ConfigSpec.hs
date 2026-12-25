@@ -11,6 +11,7 @@ import Simula.Config
         _defaultWindowScale,
         _followLayers,
         _followView,
+        _hiddenEnvironment,
         _holdBehavior,
         _keyBindings,
         _outputScale,
@@ -195,6 +196,20 @@ spec = do
       withDirectory `shouldNotBe` text
       found <- parseConfiguration "." withDirectory
       fmap _workingDirectory found `shouldBe` Right (Just "/srv/work")
+    it "takes a file without _hiddenEnvironment to hide none" $ do
+      text <- sample
+      found <- parseConfiguration "." text
+      fmap _hiddenEnvironment found `shouldBe` Right []
+    it "reads _hiddenEnvironment" $ do
+      text <- sample
+      let named = withField "_hiddenEnvironment = [ \"HYPRLAND_INSTANCE_SIGNATURE\", \"SWAYSOCK\" ]" text
+      named `shouldNotBe` text
+      found <- parseConfiguration "." named
+      fmap _hiddenEnvironment found `shouldBe` Right ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"]
+    it "does not take a _hiddenEnvironment which is not a list of names" $ do
+      text <- sample
+      found <- parseConfiguration "." (withField "_hiddenEnvironment = \"SWAYSOCK\"" text)
+      found `shouldSatisfy` either (const True) (const False)
     it "takes a file without the layers which follow the head to have the defaults" $ do
       text <- sample
       found <- parseConfiguration "." text
@@ -387,6 +402,12 @@ spec = do
       found `shouldBe` Right defaultConfiguration
     it "says in a comment what the file is" $
       Text.unpack (renderConfiguration defaultConfiguration) `shouldSatisfy` isIn "-- The configuration of Simula"
+    it "shows as a comment the variables which were seen to tell of the compositor under Simula" $
+      Text.unpack (renderConfiguration defaultConfiguration)
+        `shouldSatisfy` isIn "--   _hiddenEnvironment = [ \"HYPRLAND_INSTANCE_SIGNATURE\", \"HYPRLAND_CMD\", \"SWAYSOCK\", \"I3SOCK\" ]"
+    it "hides none in the file which it makes" $ do
+      found <- parseConfiguration "." (renderConfiguration defaultConfiguration)
+      fmap _hiddenEnvironment found `shouldBe` Right []
     it "has the working directory, which is none" $
       Text.unpack (renderConfiguration defaultConfiguration) `shouldSatisfy` isIn "_workingDirectory = None Text"
     it "reads back a configuration with other values than the defaults" $ do
@@ -406,7 +427,7 @@ spec = do
       fmap _keyBindings found `shouldBe` Right [KeyboardShortcut [Meta] "KEY_A" (Shell "foot")]
       fmap _followLayers found `shouldBe` Right [Top]
     it "puts the fields which a file may leave out before the file" $
-      withDefaults (Text.pack "{ a = 1 }") `shouldSatisfy` Text.isInfixOf (Text.pack "{ _workingDirectory = None Text, _followLayers = ")
+      withDefaults (Text.pack "{ a = 1 }") `shouldSatisfy` Text.isInfixOf (Text.pack "{ _workingDirectory = None Text, _hiddenEnvironment = [] : List Text, _followLayers = ")
 
   describe "reloadSettingsFrom" $ do
     it "reads the file again, and makes no file when there is none" $
@@ -568,5 +589,7 @@ spec = do
       _outputScale defaultConfiguration `shouldBe` 1
     it "has no working directory in the defaults" $
       _workingDirectory defaultConfiguration `shouldBe` Nothing
+    it "hides no variable of the environment in the defaults" $
+      _hiddenEnvironment defaultConfiguration `shouldBe` []
   where
     isIn needle haystack = Text.pack needle `Text.isInfixOf` Text.pack haystack
