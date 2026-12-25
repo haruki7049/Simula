@@ -31,7 +31,8 @@ where
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
 import Control.Monad
-  ( forM,
+  ( filterM,
+    forM,
     forM_,
     unless,
     void,
@@ -262,6 +263,7 @@ import Wlroots.Compositor
     dataDeviceManagerCreate,
     subcompositorCreate,
     surfaceMapped,
+    surfacePointAcceptsInput,
     surfaceSendFrameDone,
     viewporterCreate,
   )
@@ -796,7 +798,10 @@ windowAt w (origin, direction) = do
       let frame = frameOfRows place rowX rowY rowZ
       pure [(window, distance, x, y) | Just (distance, x, y) <- [rayHit (unscaled frame) (viewLogical view) (pixelsPerMeter / scaleOfFrame frame) origin direction]]
     _ -> pure []
-  pure (nearest (concat hits))
+  -- A surface which takes no input where the ray hits it (Firefox leaves the subsurface which it
+  -- draws on with none) lets the window below it have the pointer
+  taking <- filterM (\(window, _, x, y) -> surfacePointAcceptsInput (windowSurface window) x y) (concat hits)
+  pure (nearest taking)
 
 -- | The ray which the mouse at the position makes, from the camera.
 rayOf :: Server -> (Float, Float) -> GodotM (Vector3, Vector3)
