@@ -258,18 +258,7 @@ data State = State
     -- | The window with the pointer
     hovered :: Maybe WindowId,
     -- | Milliseconds since the node was ready
-    clock :: Word32,
-    -- | Whether the GPU of Godot has taken the DMA-BUFs so far. When it has not,
-    -- they are copied through the CPU.
-    importWorks :: Bool,
-    -- | Whether the mouse is captured, so that it can be used with the window of the
-    -- game out of sight
-    captured :: Bool,
-    -- | The window which the pointer holds, to move it
-    grab :: Maybe Grab,
-    -- | Where in the window under it the pointer was when the client heard of it last,
-    -- in pixels, so that a client is told of a move and not of every frame
-    pointerAt :: (Double, Double)
+    clock :: Word32
   }
 
 -- | What the configuration says which the compositor takes again when the file is read again.
@@ -363,6 +352,17 @@ data Server = Server
     heldButtons :: IORef (Set Button),
     -- | Whether a drag was going on when the pointer was last looked at (see "Simula.Wayland.Drag")
     dragging :: IORef Bool,
+    -- | Whether the GPU of Godot has taken the DMA-BUFs so far. When it has not,
+    -- they are copied through the CPU.
+    importWorks :: IORef Bool,
+    -- | Whether the mouse is captured, so that it can be used with the window of the
+    -- game out of sight
+    captured :: IORef Bool,
+    -- | The window which the pointer holds, to move it
+    grab :: IORef (Maybe Grab),
+    -- | Where in the window under it the pointer was when the client heard of it last,
+    -- in pixels, so that a client is told of a move and not of every frame
+    pointerAt :: IORef (Double, Double),
     -- | What is listened to on every window of an X11 client, from the moment it is heard of
     -- (it has no Wayland surface to make a window of until it is associated with one; see
     -- "Simula.Wayland.Hooks")
