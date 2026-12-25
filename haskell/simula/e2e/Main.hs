@@ -188,6 +188,37 @@ main = hspec $ do
               let ways = [way | way <- ["as a DMA-BUF", "in shared memory"], way' <- [length (filter (isInfixOf way) (lines contents))], way' > 0]
               hPutStrLn stderr ("round " ++ show round' ++ " (" ++ label ++ "): windows " ++ unwords [way ++ " x" ++ show (length (filter (isInfixOf way) (lines contents))) | way <- ways])
 
+  describe "the pointer in Firefox" $ do
+    -- Firefox is started by a binding, as the left button is pressed and let go of by the game
+    -- (button of SIMULA_DEBUG) once the pointer, which is the head, is over a window. The page
+    -- tells the server when it hears the button.
+    lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
+    case lacking of
+      Just reason -> it "gives the left button to Firefox" $ pendingWith reason
+      Nothing -> do
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt,button=3+5")] (Just directFirefoxConfiguration)) $
+          it "gives the left button to wev" $ \simula -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
+            let output = runtimeDir simula </> "wev.log"
+            writeFile (runtimeDir simula </> "firefox-command") ("stdbuf -oL wev >" ++ output ++ " 2>&1")
+            typeKeys simula [[meta, keyO]]
+            eventuallyIn output "wl_keyboard] enter"
+            eventuallyIn output "wl_pointer] enter"
+            eventuallyIn output "wl_pointer] button: serial"
+        forM_ [("while the head is still", "button=8+10"), ("while the head walks", "button=8+10,head-walk")] $ \(label, entry) ->
+          aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt," ++ entry)] (Just directFirefoxConfiguration)) $
+            it ("gives the left button to Firefox " ++ label) $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
+              let hits = runtimeDir simula </> "page.log"
+                  profile = runtimeDir simula </> "profile1"
+              createDirectoryIfMissing True profile
+              writeFile (runtimeDir simula </> "firefox-command") ("env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
+              typeKeys simula [[meta, keyO]]
+              eventuallyFileWhere 300 hits "the page loaded" ("/hit/1/loaded" `isInfixOf`)
+              when ("head-walk" `isInfixOf` entry) $ eventuallyFileWhere 150 hits "the pointer moving" ("/hit/1/mousemove" `isInfixOf`)
+              -- A head which walks may be off the window when the button goes down
+              unless ("head-walk" `isInfixOf` entry) $ do
+                eventuallyFileWhere 150 hits "the left button going down" ("/hit/1/mousedown" `isInfixOf`)
+                eventuallyFileWhere 150 hits "the left button going up" ("/hit/1/mouseup" `isInfixOf`)
+
   describe "an input method" $ do
     -- fcitx5 is the input method, foot the client with a text field, and the keys are typed into
     -- cage, which the game runs under, by a script (e2e/type_keys.py): cage has no keyboard
@@ -777,6 +808,14 @@ launcherConfiguration scale =
       "}"
     ]
 
+-- | A binding of Meta+O which starts the command that the test wrote in the file firefox-command
+-- of its directory (the port of the server is not known before the game starts).
+directFirefoxConfiguration :: String
+directFirefoxConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_O\", _keyAction = Action.Shell \"sh \\\"$XDG_RUNTIME_DIR/firefox-command\\\"\" } ] }"
+    ]
+
 -- | The entry of the applications which fuzzel finds in XDG_DATA_HOME: wev, which writes what it
 -- hears to the file, a line at a time (fuzzel gives the program no output of its own).
 wevEntry :: Int -> FilePath -> String
@@ -802,9 +841,10 @@ eventuallyFileWhere tries path description found = go tries
             else threadDelay (200 * 1000) >> go (n - 1)
 
 -- | The codes of @linux/input-event-codes.h@.
-meta, keyP, keyW, keyE, keyV, keyT, keyS, keyA, keyEnter :: Int
+meta, keyP, keyO, keyW, keyE, keyV, keyT, keyS, keyA, keyEnter :: Int
 meta = 125
 keyP = 25
+keyO = 24
 keyW = 17
 keyE = 18
 keyV = 47
@@ -848,6 +888,10 @@ withPageServer simula action = do
         "const hit = what => fetch('/hit/' + round + '/' + what).catch(() => {});",
         "hit('loaded');",
         "addEventListener('keydown', event => hit('key-' + event.code));",
+        "addEventListener('mousedown', event => hit('mousedown'));",
+        "addEventListener('mouseup', event => hit('mouseup'));",
+        "let moved = 0;",
+        "addEventListener('mousemove', event => { if (Date.now() - moved > 500) { moved = Date.now(); hit('mousemove'); } });",
         "let last = 0;",
         "function frame(time) { if (time - last > 500) { last = time; hit('frame'); } requestAnimationFrame(frame); }",
         "requestAnimationFrame(frame);",
@@ -895,6 +939,12 @@ reportingTheGame simula action = action `onException` do
   forM_ [file | file <- files, "firefox" `isPrefixOf` file, ".log" `isSuffixOf` file] $ \file -> do
     text <- readFile (runtimeDir simula </> file)
     hPutStr stderr (file ++ ":\n" ++ unlines (reverse (take 15 (reverse (lines text)))))
+    -- With WAYLAND_DEBUG, what the pointer and the keyboard were told
+    let events = [line | line <- lines text, any (`isInfixOf` line) ["wl_pointer#", "wl_keyboard#"], not ("-> " `isInfixOf` line)]
+    -- And how it set up its subsurfaces and what input they take
+    let setup = [line | line <- lines text, any (`isInfixOf` line) ["get_subsurface", "set_input_region", "create_region", "wl_region#"], "-> " `isInfixOf` line]
+    unless (null setup) $ hPutStr stderr (file ++ " set up its surfaces so:\n" ++ unlines (take 40 setup))
+    unless (null events) $ hPutStr stderr (file ++ " has " ++ show (length events) ++ " events of the pointer and the keyboard, " ++ show (length (filter (isInfixOf ".button(") events)) ++ " of them buttons and " ++ show (length (filter (isInfixOf ".leave(") events)) ++ " leaves; the first and the last:\n" ++ unlines (take 25 events ++ ["..."] ++ reverse (take 10 (reverse events))))
   (_, processes, _) <- readCreateProcessWithExitCode (proc "ps" ["-eo", "pid,stat,etimes,args", "--width", "200"]) ""
   hPutStr stderr (unlines (filter (isInfixOf (runtimeDir simula)) (lines processes)))
 
