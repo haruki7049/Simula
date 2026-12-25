@@ -43,6 +43,7 @@ library
     Simula.Wayland.Damage
     Simula.Wayland.Drag
     Simula.Wayland.Graveyard
+    Simula.Wayland.Hooks
     Simula.Wayland.InputMethod
     Simula.Wayland.Keymap
     Simula.Wayland.MemoryChoice
@@ -94,6 +95,7 @@ test-suite simula-test
     Simula.Wayland.DamageSpec
     Simula.Wayland.DragSpec
     Simula.Wayland.GraveyardSpec
+    Simula.Wayland.HooksSpec
     Simula.Wayland.KeymapSpec
     Simula.Wayland.MemoryChoiceSpec
     Simula.Wayland.PerfSpec
