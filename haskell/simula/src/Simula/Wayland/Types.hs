@@ -18,6 +18,8 @@ module Simula.Wayland.Types
     reconfigure,
     readState,
     say,
+    readWindowCode,
+    newWindowMaterial,
     windowCount,
     on,
     measure,
@@ -58,6 +60,7 @@ import Godot.ClassTypes
     ShaderMaterial,
     Texture2DRD,
   )
+import Godot.Classes.S (newShaderMaterial, shaderMaterialSetShader)
 import Godot.Core
   ( GodotM,
     MonadIO (..),
@@ -453,3 +456,13 @@ notePerf w note = forM_ (perf w) $ \ref -> liftIO (modifyIORef' ref note)
 -- subsurfaces on them are not counted.
 windowCount :: Server -> GodotM Int
 windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (windowParent x)) . windows <$> readState w
+
+readWindowCode :: Server -> GodotM Shader
+readWindowCode = pure . windowCode
+
+-- | A material of its own for a window, as each sets its own parameters.
+newWindowMaterial :: Shader -> GodotM ShaderMaterial
+newWindowMaterial code = do
+  material <- newShaderMaterial
+  shaderMaterialSetShader material (Just code)
+  pure material

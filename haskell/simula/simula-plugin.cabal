@@ -58,6 +58,7 @@ library
     Simula.Wayland.Stack
     Simula.Wayland.Types
     Simula.Wayland.Vulkan
+    Simula.Wayland.Windows
     Simula.Window
 
   build-depends:
