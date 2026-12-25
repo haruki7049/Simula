@@ -33,7 +33,9 @@ import Control.Exception (IOException, try)
 import Control.Monad (filterM, forM, forM_, join, unless, void, when, (>=>))
 import Data.Bits (complement, shiftR, (.&.), (.|.))
 import Data.Either (isRight)
-import Data.List (find, partition)
+import Data.List
+  ( partition,
+  )
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Word (Word32, Word64, Word8)
@@ -148,6 +150,19 @@ import Simula.Wayland.Drag (dragEnded)
 import Simula.Wayland.Hooks (hook, unhook)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
+import Simula.Wayland.Kinds
+  ( answerCommit,
+    answerInitialCommit,
+    askForSize,
+    closeWindow,
+    followsHead,
+    isInitialCommit,
+    isManaged,
+    managedSize,
+    offsetOnParent,
+    setActivated,
+    wantsFocus,
+  )
 import Simula.Wayland.Perf
   ( Perf,
     Rts (Rts),
@@ -195,7 +210,6 @@ import Simula.Wayland.Stack
     focusAfter,
     layerOf,
     layerOffset,
-    layerSize,
     markerReach,
     nearest,
     noteCopy,
@@ -217,14 +231,18 @@ import Simula.Wayland.Types
     WindowId,
     findWindow,
     getLive,
+    isDragIcon,
     modifyState,
     modifyWindow,
     newWindow,
+    outputHeight,
+    outputWidth,
     readState,
     reconfigure,
     say,
     takeFromWindow,
     viewLogical,
+    windowOfXwayland,
     withWindow,
   )
 import Simula.Wayland.Vulkan (Image (..), initVulkan, probeDmabuf, renderNode)
@@ -240,7 +258,6 @@ import Simula.Window
     grabOffset,
     grabbedPose,
     headAxes,
-    initialSize,
     layerDepth,
     logicalSize,
     outputPixels,
@@ -301,7 +318,6 @@ import Wlroots.Compositor
     dataDeviceManagerCreate,
     subcompositorCreate,
     subsurfaceDestroy,
-    subsurfacePosition,
     subsurfaceSurface,
     surfaceCommit,
     surfaceMap,
@@ -316,22 +332,15 @@ import Wlroots.Compositor
   )
 import Wlroots.InputMethod (InputPopup, inputPopupDestroy, inputPopupSurface)
 import Wlroots.LayerShell
-  ( KeyboardInteractivity (NoKeyboard),
-    Layer,
+  ( Layer,
     LayerSurface,
     layerShellCreate,
     layerShellNewSurface,
     layerSurfaceAnchors,
-    layerSurfaceClose,
-    layerSurfaceConfigure,
-    layerSurfaceDesiredSize,
     layerSurfaceDestroy,
-    layerSurfaceInitialCommit,
-    layerSurfaceKeyboardInteractivity,
     layerSurfaceLayer,
     layerSurfaceNamespace,
     layerSurfaceNewPopup,
-    layerSurfaceSizeChanged,
     layerSurfaceSurface,
   )
 import Wlroots.Output
@@ -395,19 +404,11 @@ import Wlroots.XdgShell
   ( Popup,
     Toplevel,
     popupDestroy,
-    popupInitialCommit,
     popupNewPopup,
-    popupParent,
-    popupPosition,
-    popupScheduleConfigure,
     popupSurface,
     toplevelDestroy,
-    toplevelGeometry,
-    toplevelInitialCommit,
     toplevelNewPopup,
     toplevelSendClose,
-    toplevelSetActivated,
-    toplevelSetSize,
     toplevelSurface,
     xdgShellCreate,
     xdgShellNewToplevel,
@@ -422,10 +423,8 @@ import Wlroots.Xwayland
     xwaylandNewSurface,
     xwaylandReady,
     xwaylandSetSeat,
-    xwaylandSurfaceActivate,
     xwaylandSurfaceAssociate,
     xwaylandSurfaceClass,
-    xwaylandSurfaceClose,
     xwaylandSurfaceConfigure,
     xwaylandSurfaceDestroy,
     xwaylandSurfaceDissociate,
@@ -436,7 +435,6 @@ import Wlroots.Xwayland
     xwaylandSurfaceRequestConfigure,
     xwaylandSurfaceSurface,
     xwaylandSurfaceTitle,
-    xwaylandSurfaceWantsFocus,
   )
 
 -- State -----------------------------------------------------------------------
@@ -450,14 +448,6 @@ windowCount :: Server -> GodotM Int
 windowCount w = length . filter (\x -> isJust (windowShown x) && isNothing (windowParent x)) . windows <$> readState w
 
 -- Life cycle ------------------------------------------------------------------
-
--- | The size in units of the output, which tells the clients how large the screen
--- is. Nothing is drawn on it. Its size in pixels is that many more by the scale of
--- the output (see 'outputPixels'), so that the units, which what is put in the room
--- goes by, are the same whatever the scale is.
-outputWidth, outputHeight :: Int
-outputWidth = 1920
-outputHeight = 1080
 
 -- | The device of the GPU which Godot renders with. The images of the windows are
 -- made on it, so the renderer has to be one which uses it (Forward+ or Mobile).
@@ -970,18 +960,6 @@ newLayerSurface w layer = do
   say ("[WAYLAND] A surface of the layer shell: " ++ fromMaybe "(no name)" name)
   modifyState w (\s -> s {windows = windows s ++ [newWindow identifier (KindLayer layer) Nothing surface (gone : popups : common)]})
 
--- | Tells the client of a layer surface how large it is: as large as it asks for,
--- and as large as the output in a direction in which it asks for 0. A surface which
--- follows the head is as wide as its view in the width, not as the output.
-configureLayer :: Server -> Ptr LayerSurface -> GodotM ()
-configureLayer w layer = do
-  asked <- layerSurfaceDesiredSize layer
-  now <- getLive w
-  follows <- liveFollows now <$> layerSurfaceLayer layer
-  let wide = if follows then viewWidth (liveWidthAngle now) else outputWidth
-      (width, height) = layerSize (wide, outputHeight) asked
-  layerSurfaceConfigure layer width height
-
 -- | A client has opened a popup on a window (or on another popup): a menu, or a
 -- tooltip. It is shown once the client has drawn it, on a quad in front of the one
 -- of the window.
@@ -1063,10 +1041,6 @@ answerConfigure request = do
   (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
   xwaylandSurfaceConfigure xsurface (if popup then requestPosition request else (x, y)) (requestSize request)
 
--- | The window of the room which shows the X11 window, if it has one.
-windowOfXwayland :: [Window] -> Ptr XwaylandSurface -> Maybe Window
-windowOfXwayland ws xsurface = find (\x -> case windowKind x of KindXwayland found -> found == xsurface; _ -> False) ws
-
 -- | The X11 window has its Wayland surface: it becomes a window of the room.
 associateXwayland :: Server -> Ptr XwaylandSurface -> GodotM ()
 associateXwayland w xsurface = do
@@ -1144,31 +1118,13 @@ letGoOfKept surface = surfaceTakeKept surface >>= mapM_ bufferUnlock
 
 onCommit :: Server -> WindowId -> GodotM ()
 onCommit w identifier = withWindow w identifier $ \window -> do
-  initial <- case windowKind window of
-    KindToplevel toplevel -> toplevelInitialCommit toplevel
-    KindPopup popup -> popupInitialCommit popup
-    KindLayer layer -> layerSurfaceInitialCommit layer
-    KindSubsurface _ -> pure False
-    KindDragIcon -> pure False
-    KindXwayland _ -> pure False
-    KindInputPopup _ _ -> pure False
+  initial <- isInitialCommit window
   -- The first commit has to be answered with a configure event, or the client does
-  -- not get to draw. For a window, 0 by 0 lets the client choose its size, unless the
-  -- configuration names the size which a window starts with.
+  -- not get to draw
   if initial
-    then case windowKind window of
-      KindToplevel toplevel -> getLive w >>= \now -> uncurry (toplevelSetSize toplevel) (initialSize (liveWindowSize now))
-      KindPopup popup -> popupScheduleConfigure popup
-      KindLayer layer -> configureLayer w layer
-      KindSubsurface _ -> pure ()
-      KindDragIcon -> pure ()
-      KindXwayland _ -> pure ()
-      KindInputPopup _ _ -> pure ()
+    then answerInitialCommit w window
     else do
-      -- A layer surface which asks for another size is told what it gets
-      case windowKind window of
-        KindLayer layer -> layerSurfaceSizeChanged layer >>= \changed -> when changed (configureLayer w layer)
-        _ -> pure ()
+      answerCommit w window
       -- The images lack what the client has changed
       changed <- surfaceDamage (windowSurface window)
       forM_ changed $ \box ->
@@ -1329,16 +1285,6 @@ followHeads delta w = do
           node3DSetRotation node (Vector3 targetPitch targetYaw 0)
           modifyWindow w (windowId window) (\x -> x {windowSettled = True})
 
--- | Whether a window follows the head of the player, like the visor of a helmet,
--- though a little behind it: the layer surfaces of the layers which the
--- configuration names do, and the rest stays where it was put.
-followsHead :: Server -> Window -> GodotM Bool
-followsHead w window = case windowKind window of
-  KindLayer layer -> do
-    now <- getLive w
-    liveFollows now <$> layerSurfaceLayer layer
-  _ -> pure False
-
 -- | Puts a popup or a subsurface where its client says it is, on the quad of the
 -- window it sits on. It is shown once it is known how large it is.
 placeOnParent :: Server -> Window -> GodotM ()
@@ -1352,30 +1298,6 @@ placeOnParent w window = case (windowParent window, windowShown window, windowVi
         node3DSetPosition (shownNode shown) (Vector3 x y layerDepth)
         node3DSetVisible (shownNode shown) True
   _ -> pure ()
-
--- | Where the top left corner of the surface of a popup or a subsurface is, in
--- pixels from that of the surface it sits on, which is given. Nothing if it sits on nothing now.
-offsetOnParent :: Maybe Window -> Window -> GodotM (Maybe (Double, Double))
-offsetOnParent below window = case windowKind window of
-  KindToplevel _ -> pure Nothing
-  KindLayer _ -> pure Nothing
-  KindDragIcon -> pure Nothing
-  -- Both are placed in the coordinates of the X screen: the window is where it is from the other
-  KindXwayland xsurface -> case fmap windowKind below of
-    Just (KindXwayland under) -> do
-      (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
-      (underX, underY, _, _) <- xwaylandSurfaceGeometry under
-      pure (Just (fromIntegral (x - underX), fromIntegral (y - underY)))
-    _ -> pure Nothing
-  -- The position of a popup is worked out from its parent, which may be gone
-  KindPopup popup -> popupParent popup >>= maybe (pure Nothing) (const (Just <$> popupPosition popup))
-  -- Just under the cursor of the text field
-  KindInputPopup _ spot -> do
-    (x, y, _, height) <- readIORef spot
-    pure (Just (fromIntegral x, fromIntegral (y + height)))
-  KindSubsurface subsurface -> do
-    (x, y) <- subsurfacePosition subsurface
-    pure (Just (fromIntegral x, fromIntegral y))
 
 -- | The surface is no longer shown. The window may be mapped again.
 onUnmap :: Server -> WindowId -> GodotM ()
@@ -1419,24 +1341,6 @@ focusWindow w identifier = do
       keyboardEnter (keyboard w) (windowSurface window)
       readIORef (inputMethod w) >>= mapM_ (`IME.relayFocus` Just (windowSurface window))
       modifyState w (\x -> x {focused = Just identifier, focusHistory = identifier : filter (/= identifier) (focusHistory x)})
-
--- | Whether the window takes the keyboard: a window of a client does, a layer surface
--- does if it asks for it, a window of an X11 client does unless the window manager leaves it alone
--- and its type does not say it wants it, and a popup or a subsurface never does.
-wantsFocus :: Window -> GodotM Bool
-wantsFocus window = case windowKind window of
-  KindToplevel _ -> pure True
-  KindLayer layer -> (/= NoKeyboard) <$> layerSurfaceKeyboardInteractivity layer
-  KindXwayland xsurface -> xwaylandSurfaceWantsFocus xsurface
-  _ -> pure False
-
--- | Tells the client whether its window has the focus. Only a window of a client has
--- one; a popup or a subsurface is not told.
-setActivated :: Window -> Bool -> GodotM ()
-setActivated window activated = case windowKind window of
-  KindToplevel toplevel -> toplevelSetActivated toplevel activated
-  KindXwayland xsurface -> xwaylandSurfaceActivate xsurface activated
-  _ -> pure ()
 
 -- | Gives up what the window shows: its images, the DMA-BUFs it has made images,
 -- and the buffers it holds.
@@ -1799,11 +1703,6 @@ windowAt w (origin, direction) = do
     _ -> pure []
   pure (nearest (concat hits))
 
-isDragIcon :: Window -> Bool
-isDragIcon window = case windowKind window of
-  KindDragIcon -> True
-  _ -> False
-
 -- | The ray which the mouse at the position makes, from the camera.
 rayOf :: Server -> (Float, Float) -> GodotM (Vector3, Vector3)
 rayOf w (x, y) = (,) <$> camera3DProjectRayOrigin (camera w) (Vector2 x y) <*> camera3DProjectRayNormal (camera w) (Vector2 x y)
@@ -2142,38 +2041,6 @@ settleZoom w = do
           Vector3 now _ _ <- node3DGetScale (shownNode shown)
           when (abs (now - scale) > 1.0e-4) $ node3DSetScale (shownNode shown) (Vector3 scale scale scale)
 
--- | Whether the window is one of a client which the player moves and scales: a window of the
--- xdg shell, or a window of an X11 client which the window manager manages, not one which it
--- leaves alone (a menu), which its client puts.
-isManaged :: Window -> GodotM Bool
-isManaged window = case windowKind window of
-  KindToplevel _ -> pure True
-  KindXwayland xsurface -> not <$> xwaylandSurfaceIsPopup xsurface
-  _ -> pure False
-
--- | The size in units of the surface which the client of a window which 'isManaged' gives it
--- now. For a window of an X11 client it is the size in the X screen, which is the same at the
--- scale of 1 which Xwayland draws at.
-managedSize :: Window -> GodotM (Maybe (Int, Int))
-managedSize window = case windowKind window of
-  KindToplevel toplevel -> do
-    Box _ _ width height <- toplevelGeometry toplevel
-    pure (Just (width, height))
-  KindXwayland xsurface -> do
-    managed <- isManaged window
-    (_, _, width, height) <- xwaylandSurfaceGeometry xsurface
-    pure (if managed then Just (width, height) else Nothing)
-  _ -> pure Nothing
-
--- | Asks the client of the window to draw it at the size.
-askForSize :: Window -> Int -> Int -> GodotM ()
-askForSize window width height = case windowKind window of
-  KindToplevel toplevel -> toplevelSetSize toplevel width height
-  KindXwayland xsurface -> do
-    (x, y, _, _) <- xwaylandSurfaceGeometry xsurface
-    xwaylandSurfaceConfigure xsurface (x, y) (width, height)
-  _ -> pure ()
-
 -- | Gives a key to the keyboard of the seat, which hands it to the window with the focus, if
 -- there is one. The keyboard hears of every key all the same: it keeps what is held, and
 -- the next window to get the focus is told of that. A release which was kept from it, as the
@@ -2211,11 +2078,7 @@ startOnDisplay w name program arguments = case socketName w of
 closeFocused :: Server -> GodotM ()
 closeFocused w = do
   s <- readState w
-  forM_ (focused s >>= (`findWindow` windows s)) $ \window -> case windowKind window of
-    KindToplevel toplevel -> toplevelSendClose toplevel
-    KindLayer layer -> layerSurfaceClose layer
-    KindXwayland xsurface -> xwaylandSurfaceClose xsurface
-    _ -> pure ()
+  forM_ (focused s >>= (`findWindow` windows s)) closeWindow
 
 -- | Captures the mouse, or gives it back. A captured mouse moves the ball in the
 -- room and can be used with the window of the game out of sight; the real mouse
