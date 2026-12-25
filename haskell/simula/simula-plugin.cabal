@@ -46,6 +46,7 @@ library
     Simula.Wayland.Hooks
     Simula.Wayland.InputMethod
     Simula.Wayland.Keymap
+    Simula.Wayland.Kinds
     Simula.Wayland.MemoryChoice
     Simula.Wayland.Perf
     Simula.Wayland.Present

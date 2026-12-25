@@ -18,6 +18,10 @@ module Simula.Wayland.Types
     reconfigure,
     readState,
     say,
+    isDragIcon,
+    windowOfXwayland,
+    outputWidth,
+    outputHeight,
     modifyState,
     findWindow,
     withWindow,
@@ -399,3 +403,20 @@ takeFromWindow w identifier f = atomicModifyIORef' (state w) $ \s ->
     Just window ->
       let (changed, result) = f window
        in (s {windows = [if windowId other == identifier then changed else other | other <- windows s]}, Just result)
+
+isDragIcon :: Window -> Bool
+isDragIcon window = case windowKind window of
+  KindDragIcon -> True
+  _ -> False
+
+-- | The window of the room which shows the X11 window, if it has one.
+windowOfXwayland :: [Window] -> Ptr XwaylandSurface -> Maybe Window
+windowOfXwayland ws xsurface = find (\x -> case windowKind x of KindXwayland found -> found == xsurface; _ -> False) ws
+
+-- | The size in units of the output, which tells the clients how large the screen
+-- is. Nothing is drawn on it. Its size in pixels is that many more by the scale of
+-- the output (see 'outputPixels'), so that the units, which what is put in the room
+-- goes by, are the same whatever the scale is.
+outputWidth, outputHeight :: Int
+outputWidth = 1920
+outputHeight = 1080
