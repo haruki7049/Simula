@@ -219,6 +219,34 @@ main = hspec $ do
                 eventuallyFileWhere 150 hits "the left button going down" ("/hit/1/mousedown" `isInfixOf`)
                 eventuallyFileWhere 150 hits "the left button going up" ("/hit/1/mouseup" `isInfixOf`)
 
+  describe "the screen of Firefox" $ do
+    -- The keys of a client are heard, and what the client draws in answer has to be shown: with
+    -- perf in SIMULA_DEBUG the game tells once a second how many frames of windows it showed. Ctrl+T
+    -- opens a tab and Ctrl+W closes it, which Firefox draws again and again for a moment. This is
+    -- the test of "Firefox hears the keys, and its screen does not change".
+    lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
+    case lacking of
+      Just reason -> it "shows what Firefox draws when it hears keys" $ pendingWith reason
+      Nothing -> forM_ [(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True)] $ \(label, configuration, grabbing) ->
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt")] (Just configuration)) $
+          it ("shows what Firefox draws when it hears keys" ++ label) $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
+            let hits = runtimeDir simula </> "page.log"
+                profile = runtimeDir simula </> "profile1"
+            createDirectoryIfMissing True profile
+            writeFile (runtimeDir simula </> "firefox-command") ("env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
+            typeKeys simula [[meta, keyO]]
+            eventuallyFileWhere 300 hits "the page loaded" ("/hit/1/loaded" `isInfixOf`)
+            -- Let what the start draws settle, then count from here
+            threadDelay (3 * 1000 * 1000)
+            when grabbing $ typeKeys simula [[meta, keyM]] >> threadDelay (1000 * 1000)
+            before <- length . presentsOf <$> logOf simula
+            forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyT]] >> threadDelay (400 * 1000)
+            forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyW]] >> threadDelay (400 * 1000)
+            threadDelay (2 * 1000 * 1000)
+            shown <- drop before . presentsOf <$> logOf simula
+            hPutStrLn stderr ("frames of windows shown in every second after the keys" ++ label ++ ": " ++ show shown)
+            sum shown `shouldSatisfy` (>= 50)
+
   describe "an input method" $ do
     -- fcitx5 is the input method, foot the client with a text field, and the keys are typed into
     -- cage, which the game runs under, by a script (e2e/type_keys.py): cage has no keyboard
@@ -816,6 +844,13 @@ directFirefoxConfiguration =
     [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_O\", _keyAction = Action.Shell \"sh \\\"$XDG_RUNTIME_DIR/firefox-command\\\"\" } ] }"
     ]
 
+-- | The same, with Meta+M besides, which holds the window under the pointer.
+grabbingFirefoxConfiguration :: String
+grabbingFirefoxConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_O\", _keyAction = Action.Shell \"sh \\\"$XDG_RUNTIME_DIR/firefox-command\\\"\" }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_M\", _keyAction = Action.MoveWindow } ] }"
+    ]
+
 -- | The entry of the applications which fuzzel finds in XDG_DATA_HOME: wev, which writes what it
 -- hears to the file, a line at a time (fuzzel gives the program no output of its own).
 wevEntry :: Int -> FilePath -> String
@@ -841,8 +876,10 @@ eventuallyFileWhere tries path description found = go tries
             else threadDelay (200 * 1000) >> go (n - 1)
 
 -- | The codes of @linux/input-event-codes.h@.
-meta, keyP, keyO, keyW, keyE, keyV, keyT, keyS, keyA, keyEnter :: Int
+meta, ctrl, keyM, keyP, keyO, keyW, keyE, keyV, keyT, keyS, keyA, keyEnter :: Int
 meta = 125
+ctrl = 29
+keyM = 50
 keyP = 25
 keyO = 24
 keyW = 17
@@ -868,6 +905,16 @@ firefoxLaunches = 3
 -- | How many times, if SIMULA_E2E_LAUNCHES says (to catch what happens now and then).
 launchesFromEnvironment :: IO Int
 launchesFromEnvironment = maybe firefoxLaunches read <$> lookupEnv "SIMULA_E2E_LAUNCHES"
+
+-- | What the lines of perf in the log say about how many frames of windows were shown (presents), one
+-- number for every second which was told of.
+presentsOf :: String -> [Int]
+presentsOf contents = [read digits | line <- lines contents, "[PERF]" `isInfixOf` line, Just rest <- [after "; presents " line], let digits = takeWhile (`elem` ['0' .. '9']) rest, not (null digits)]
+  where
+    after needle haystack = case [drop (length needle) t | t <- tails haystack, needle `isPrefixOf` t] of
+      found : _ -> Just found
+      [] -> Nothing
+
 
 keyF, keyX :: Int
 keyF = 33
@@ -1005,7 +1052,7 @@ withSimulaIn underCage given configuration tests = do
           ++ extra
           ++ softwareVulkan'
           ++ filter ((`notElem` map fst extra) . fst) clean
-      game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 1000000000 >" ++ show logFile ++ " 2>&1"
+      game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 1000000000 ${SIMULA_E2E_MAX_FPS:+--max-fps $SIMULA_E2E_MAX_FPS} >" ++ show logFile ++ " 2>&1"
       stop handle = do
         group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)
         case group of
