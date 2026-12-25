@@ -50,6 +50,7 @@ library
     Simula.Wayland.MemoryChoice
     Simula.Wayland.Perf
     Simula.Wayland.Present
+    Simula.Wayland.Presenting
     Simula.Wayland.Script
     Simula.Wayland.Selection
     Simula.Wayland.Stack
