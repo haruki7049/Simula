@@ -144,6 +144,7 @@ import Simula.Keybinding
   )
 import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Clipboard (emptyClipboard)
+import Simula.Wayland.Drag (dragEnded)
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
 import Simula.Wayland.Perf
@@ -611,15 +612,16 @@ start object cameraNode capture directory keyBindings followed angle widthAngle 
         rid <- viewportGetViewportRid found
         server <- renderingServerSingleton
         renderingServerViewportSetMeasureRenderTime server rid True
-  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture Nothing (0, 0) [] [] False)
+  stateRef <- newIORef (State [] 1 Nothing [] Nothing 0 takesDmabuf capture Nothing (0, 0) [] [])
   relayRef <- newIORef Nothing
   clipboardRef <- newIORef emptyClipboard
   scriptRef <- newIORef (Script.fromButton (D.debugButton options))
   listenersRef <- newIORef []
   keysRef <- newIORef initialKeyState
   buttonsRef <- newIORef Set.empty
+  draggingRef <- newIORef False
   liveRef <- newIORef (Live directory keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -803,7 +805,7 @@ dragRequested w request = do
   -- when the pointer enters it: the one it is over has to be told it has
   when started $ do
     current <- readState w
-    modifyState w (\x -> x {dragging = True})
+    writeIORef (dragging w) True
     dragRequestIcon request >>= mapM_ (newDragIcon w)
     forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
       let (x, y) = pointerAt current
@@ -1960,11 +1962,12 @@ updatePointer w = do
 -- is told that the pointer is in it once more, as it is when the pointer enters it.
 endDrag :: Server -> GodotM ()
 endDrag w = do
-  was <- dragging <$> readState w
+  was <- readIORef (dragging w)
   when was $ do
     going <- seatDragging (seat w)
-    unless going $ do
-      modifyState w (\x -> x {dragging = False, hovered = Nothing})
+    when (dragEnded was going) $ do
+      writeIORef (dragging w) False
+      modifyState w (\x -> x {hovered = Nothing})
       -- The icon goes with the drag, though its client may keep the surface for a while
       icons <- filter isDragIcon . windows <$> readState w
       forM_ icons (onDestroy w . windowId)
