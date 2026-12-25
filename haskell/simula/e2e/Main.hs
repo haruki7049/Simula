@@ -224,17 +224,27 @@ main = hspec $ do
     -- perf in SIMULA_DEBUG the game tells once a second how many frames of windows it showed. Ctrl+T
     -- opens a tab and Ctrl+W closes it, which Firefox draws again and again for a moment. This is
     -- the test of "Firefox hears the keys, and its screen does not change".
+    seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
     lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
     case lacking of
       Just reason -> it "shows what Firefox draws when it hears keys" $ pendingWith reason
-      Nothing -> forM_ [(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True)] $ \(label, configuration, grabbing) ->
+      Nothing -> forM_ ([(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True), (" at an output scale of 2", scaledFirefoxConfiguration 2, False), (" started by fuzzel at an output scale of 2", launcherConfiguration 2, False)] ++ [(" with the profile of SIMULA_E2E_FIREFOX_PROFILE at an output scale of 2", scaledFirefoxConfiguration 2, False) | Just _ <- [seed]]) $ \(label, configuration, grabbing) ->
         aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt")] (Just configuration)) $
           it ("shows what Firefox draws when it hears keys" ++ label) $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
             let hits = runtimeDir simula </> "page.log"
                 profile = runtimeDir simula </> "profile1"
             createDirectoryIfMissing True profile
+            when ("SIMULA_E2E_FIREFOX_PROFILE" `isInfixOf` label) (forM_ seed (seedProfile profile))
             writeFile (runtimeDir simula </> "firefox-command") ("env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
-            typeKeys simula [[meta, keyO]]
+            if "fuzzel" `isInfixOf` label
+              then do
+                createDirectoryIfMissing True (runtimeDir simula </> "data" </> "applications")
+                writeFile (runtimeDir simula </> "data" </> "applications" </> "fxtest1.desktop") $
+                  unlines ["[Desktop Entry]", "Type=Application", "Name=fxtest1", "Exec=sh -c \"env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1\""]
+                typeKeys simula [[meta, keyP]]
+                eventuallyLoggedWhere simula "the launcher" $ \contents -> "A surface of the layer shell: launcher" `isInfixOf` contents
+                typeKeys simula (map (: []) [keyF, keyX, keyT, keyE, keyS, keyT, keyDigit 1, keyEnter])
+              else typeKeys simula [[meta, keyO]]
             eventuallyFileWhere 300 hits "the page loaded" ("/hit/1/loaded" `isInfixOf`)
             -- Let what the start draws settle, then count from here
             threadDelay (3 * 1000 * 1000)
@@ -842,6 +852,15 @@ directFirefoxConfiguration :: String
 directFirefoxConfiguration =
   unlines
     [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_O\", _keyAction = Action.Shell \"sh \\\"$XDG_RUNTIME_DIR/firefox-command\\\"\" } ] }"
+    ]
+
+-- | The same as 'directFirefoxConfiguration', at the scale of the output.
+scaledFirefoxConfiguration :: Int -> String
+scaledFirefoxConfiguration scale =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_O\", _keyAction = Action.Shell \"sh \\\"$XDG_RUNTIME_DIR/firefox-command\\\"\" } ]",
+      ", _outputScale = " ++ show scale,
+      "}"
     ]
 
 -- | The same, with Meta+M besides, which holds the window under the pointer.
