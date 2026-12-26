@@ -230,10 +230,10 @@ main = hspec $ do
     -- for a moment, as the button of a mouse is.
     lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
     case lacking of
-      Just reason -> it "holds the button for a moment" $ pendingWith reason
+      Just reason -> it "holds the button for a moment and hides the modifiers" $ pendingWith reason
       Nothing ->
         aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt")] (Just clickingFirefoxConfiguration)) $
-          it "holds the button for a moment" $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
+          it "holds the button for a moment and hides the modifiers" $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
             let hits = runtimeDir simula </> "page.log"
                 profile = runtimeDir simula </> "profile1"
             createDirectoryIfMissing True profile
@@ -241,8 +241,15 @@ main = hspec $ do
             typeKeys simula [[meta, keyO]]
             eventuallyFileWhere 300 hits "the page loaded" ("/hit/1/loaded" `isInfixOf`)
             threadDelay (3 * 1000 * 1000)
-            typeKeys simula [[meta, keyEnter]]
+            -- Meta stays down for a second, as it does under the finger of a person
+            appendFile (runtimeDir simula </> "keys.txt") (unlines [show meta ++ " 1", show keyEnter ++ " 1", show keyEnter ++ " 0"])
             eventuallyFileWhere 150 hits "the click" ("/hit/1/click" `isInfixOf`)
+            threadDelay (1000 * 1000)
+            appendFile (runtimeDir simula </> "keys.txt") (show meta ++ " 0\n")
+            threadDelay (300 * 1000)
+            pageLog <- readFile hits
+            -- a page does other things for a click with Meta (the buttons of YouTube and of Niconico did nothing)
+            ("/hit/1/click-plain" `isInfixOf` pageLog) `shouldBe` True
             firefoxLog <- readFile (runtimeDir simula </> "firefox1.log")
             let buttons = [(read time :: Int, state) | line <- lines firefoxLog, "wl_pointer#" `isInfixOf` line, ".button(" `isInfixOf` line, not ("->" `isInfixOf` line), [_, time, "272", state] <- [lastFour (words (map (\c -> if c `elem` ",()" then ' ' else c) line))]]
                 lastFour tokens = drop (length tokens - 4) tokens
@@ -1070,7 +1077,7 @@ withPageServer simula action = do
         "addEventListener('keydown', event => hit('key-' + event.code));",
         "addEventListener('mousedown', event => hit('mousedown'));",
         "addEventListener('mouseup', event => hit('mouseup'));",
-        "for (const name of ['pointerdown', 'pointerup', 'click', 'auxclick', 'contextmenu']) addEventListener(name, event => hit(name));",
+        "for (const name of ['pointerdown', 'pointerup', 'click', 'auxclick', 'contextmenu']) addEventListener(name, event => hit(name + (event.metaKey ? '-meta' : '-plain')));",
         "let moved = 0;",
         "addEventListener('mousemove', event => { if (Date.now() - moved > 500) { moved = Date.now(); hit('mousemove'); } });",
         "let last = 0;",
