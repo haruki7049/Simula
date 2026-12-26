@@ -9,7 +9,7 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (SomeException, bracket, finally, onException, try)
-import Control.Monad (forM_, unless, void, when)
+import Control.Monad (forM, forM_, unless, void, when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, tails)
 import System.Directory (copyFile, createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
@@ -256,6 +256,31 @@ main = hspec $ do
             shown <- drop before . presentsOf <$> logOf simula
             hPutStrLn stderr ("frames of windows shown in every second after the keys" ++ label ++ ": " ++ show shown)
             sum shown `shouldSatisfy` (>= 50)
+
+  describe "a Firefox which is started again and again" $ do
+    -- Firefox is started again and again, with a page which changes its color every frame. Every start
+    -- is a window to be shown: with perf in SIMULA_DEBUG the game tells how many frames of windows it
+    -- showed each second. (A page which animates with CSS stops being redrawn by Firefox about two
+    -- seconds after the start, under cage as well, so the page is drawn by a script.)
+    lacking <- runIO (maybe (missingTools ["firefox", "timeout"]) (pure . Just) missing)
+    case lacking of
+      Just reason -> it "shows what every start of Firefox draws" $ pendingWith reason
+      Nothing ->
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt")] (Just (scaledFirefoxConfiguration 2))) $
+          it "shows what every start of Firefox draws" $ \simula -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
+            let animation = runtimeDir simula </> "anim.html"
+            writeFile animation "<!doctype html><body style=\"margin:0\"><script>function f(t){document.body.style.background='hsl('+(t/10%360)+',80%,50%)';requestAnimationFrame(f)}requestAnimationFrame(f)</script></body>"
+            series <- forM [1 .. 4 :: Int] $ \launch -> do
+              writeFile (runtimeDir simula </> "firefox-command") $
+                "dir=$(mktemp -d " ++ runtimeDir simula </> "profileXXXXXX" ++ "); timeout -s TERM 8 env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile \"$dir\" \"file://" ++ animation ++ "\" >" ++ runtimeDir simula </> ("firefox" ++ show launch ++ ".log") ++ " 2>&1; rm -rf \"$dir\""
+              before <- length . presentsOf <$> logOf simula
+              typeKeys simula [[meta, keyO]]
+              threadDelay (11 * 1000 * 1000)
+              shown <- drop before . presentsOf <$> logOf simula
+              hPutStrLn stderr ("frames of windows shown in every second after the start " ++ show launch ++ ": " ++ show shown)
+              pure shown
+            -- Each start is shown in more than the first seconds
+            forM_ series $ \shown -> length (filter (> 0) shown) `shouldSatisfy` (>= 5)
 
   describe "an input method" $ do
     -- fcitx5 is the input method, foot the client with a text field, and the keys are typed into
