@@ -10,8 +10,6 @@ module Simula.Bench
     chromiumPage,
     chromiumBurstPage,
     firefoxLaunch,
-    firefoxBurstLaunches,
-    firefoxBurstLaunchSeconds,
     stalledSeconds,
     burstLaunches,
     burstLaunchSeconds,
@@ -97,8 +95,6 @@ data Client
     -- the player's browser was seen to show nothing new while it heard the keys, so this tells whether
     -- a browser of this kind goes on to be shown.
     Firefox
-  | -- | Firefox with the page of 'ChromiumBurst', started again and again (see 'firefoxBurstLaunches')
-    FirefoxBurst
   deriving (Eq, Show)
 
 -- | The program and the arguments which start the client.
@@ -148,25 +144,6 @@ clientCommand Firefox =
         ++ "; status=$?; rm -rf \"$dir\"; exit $status"
     ]
   )
-clientCommand FirefoxBurst =
-  ( "sh",
-    [ "-c",
-      "for i in $(seq 1 "
-        ++ show firefoxBurstLaunches
-        ++ "); do dir=$(mktemp -d); timeout -s TERM "
-        ++ show firefoxBurstLaunchSeconds
-        ++ " "
-        ++ firefoxLaunch chromiumBurstPage
-        ++ "; rm -rf \"$dir\"; done"
-    ]
-  )
-
--- | How many times 'FirefoxBurst' starts the browser, and for how many seconds each time. Firefox
--- takes a few seconds to show its window, so the time is longer than that of Chromium.
-firefoxBurstLaunches, firefoxBurstLaunchSeconds :: Int
-firefoxBurstLaunches = 15
-firefoxBurstLaunchSeconds = 8
-
 -- | The command which starts Firefox with the page, in the profile in @$dir@: the one of the player is
 -- left alone and no other instance of the browser takes the window over.
 firefoxLaunch :: String -> String
@@ -214,7 +191,6 @@ clientMoves _ = True
 -- | Whether the client is started again and again, so that it has no window for a short time now and then.
 clientRestarts :: Client -> Bool
 clientRestarts ChromiumBurst = True
-clientRestarts FirefoxBurst = True
 clientRestarts _ = False
 
 -- | How many windows the client opens.
@@ -258,7 +234,7 @@ scenario :: [Phase]
 scenario =
   Phase "idle" Nothing Nothing 8
     : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) (secondsOf client)
-      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst, Firefox, FirefoxBurst],
+      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst, Firefox],
         (label, distance) <- distancesOf client
       ]
   where
@@ -266,7 +242,6 @@ scenario =
     -- The distance does not matter to the stop of the browser, so it is measured near only, for long
     distancesOf ChromiumBurst = [("near", 0.6)]
     distancesOf Firefox = [("near", 0.6)]
-    distancesOf FirefoxBurst = [("near", 0.6)]
     distancesOf FootMany = [("near", 0.6), ("mid", 1.5)]
     distancesOf FootManyStill = [("near", 0.6), ("mid", 1.5)]
     distancesOf _ = [("near", 0.6), ("mid", 1.5), ("far", 3.0)]
@@ -274,7 +249,6 @@ scenario =
     -- is there until the phase ends
     secondsOf ChromiumBurst = 120
     secondsOf Firefox = 30
-    secondsOf FirefoxBurst = 120
     secondsOf _ = 15
     clientName Foot = "foot"
     clientName FootStill = "still"
@@ -285,7 +259,6 @@ scenario =
     clientName Chromium = "chromium"
     clientName ChromiumBurst = "burst"
     clientName Firefox = "firefox"
-    clientName FirefoxBurst = "firefoxburst"
 
 -- | How many of the first seconds of a phase are left out of its numbers: a client takes some
 -- time to appear, and its window to be drawn.
