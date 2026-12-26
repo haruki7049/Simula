@@ -351,6 +351,9 @@ data Server = Server
     -- | The file whose lines are keys to hand over as a keyboard would (inject-keys in SIMULA_DEBUG,
     -- see "Simula.Wayland.Inject"), and how many of its lines have been handed over. Nothing without it.
     injectedKeys :: Maybe (FilePath, IORef Int),
+    -- | The path which a picture of the game is saved by every two seconds (screenshot in SIMULA_DEBUG),
+    -- and when the last was saved, in milliseconds of the clock. Nothing without it.
+    screenshots :: Maybe (FilePath, IORef Int),
     -- | The X server and the window manager of the X11 clients. Nothing when the configuration
     -- turns them off, or they could not be made.
     xwayland :: Maybe (Ptr Xwayland),

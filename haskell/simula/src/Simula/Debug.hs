@@ -56,13 +56,15 @@ data Debug = Debug
     -- | Whether the game runs the benchmark scenario
     debugBench :: Bool,
     -- | The file whose lines are keys which the game hears of as if a keyboard gave them
-    debugInjectKeys :: Maybe FilePath
+    debugInjectKeys :: Maybe FilePath,
+    -- | The path which the pictures of the game are saved by (screenshot in SIMULA_DEBUG)
+    debugScreenshot :: Maybe FilePath
   }
   deriving (Eq, Show)
 
 -- | Nothing turned on.
 noDebug :: Debug
-noDebug = Debug False False Nothing False False False Nothing False False Nothing
+noDebug = Debug False False Nothing False False False Nothing False False Nothing Nothing
 
 -- | The entries of the value, as names and their values: @a,b=c@ is @a@ and @b@ with @c@. The
 -- value is what follows the first @=@.
@@ -99,6 +101,10 @@ parseDebug = foldl step (noDebug, []) . entries
         Just path <- given,
         not (null path) =
           (current {debugInjectKeys = Just path}, notes)
+      | name == "screenshot",
+        Just path <- given,
+        not (null path) =
+          (current {debugScreenshot = Just path}, notes)
       | name == "dmabuf" = valued "copy" (\x -> x {debugCopyDmabuf = True})
       | name == "upload" = valued "direct" (\x -> x {debugDirectUpload = True})
       | name == "memory" = valued "device" (\x -> x {debugDeviceMemory = True})
@@ -117,7 +123,7 @@ parseDebug = foldl step (noDebug, []) . entries
           | otherwise = (current, notes ++ ["SIMULA_DEBUG has " ++ show (render name given) ++ ", which is not known; " ++ name ++ " takes " ++ wanted])
 
     render name = maybe name (\v -> name ++ "=" ++ v)
-    known = "keys, perf, head-yaw, head-pitch, head-walk, button=, inject-keys=, dmabuf=copy, upload=direct, memory=device, smoke, bench, bench-scales=, bench-xr=, bench-vsync= and bench-project="
+    known = "keys, perf, head-yaw, head-pitch, head-walk, button=, inject-keys=, screenshot=, dmabuf=copy, upload=direct, memory=device, smoke, bench, bench-scales=, bench-xr=, bench-vsync= and bench-project="
 
 -- | The seconds at which the button is pressed and let go of, as milliseconds: @1.5+4@ is
 -- @(1500, 4000)@. The second is after the first.

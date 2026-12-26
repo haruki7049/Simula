@@ -71,7 +71,7 @@ import Godot.Classes.D
     displayServerSingleton,
     displayServerWindowGetNativeHandle,
   )
-import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputSetMouseMode, inputSingleton)
+import Godot.Classes.I (imageSavePng, inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputSetMouseMode, inputSingleton)
 import Godot.Classes.M
   ( meshInstance3DSetMesh,
     newMeshInstance3D,
@@ -98,7 +98,8 @@ import Godot.Classes.S
     sphereMeshSetHeight,
     sphereMeshSetRadius,
   )
-import Godot.Classes.V (viewportGetViewportRid, viewportGetVisibleRect)
+import Godot.Classes.T (texture2DGetImage)
+import Godot.Classes.V (viewportGetTexture, viewportGetViewportRid, viewportGetVisibleRect)
 import Godot.Core (Basis (..), GodotM, MonadIO (..), Obj, ObjectTag, RID (..), Rect2 (..), Transform3D (..), Vector2 (..), Vector3 (..))
 import Godot.Enums.D (DisplayServerHandleType (..))
 import Godot.Enums.I (InputMouseMode (..))
@@ -479,6 +480,9 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   injectedRef <- forM (D.debugInjectKeys options) $ \path -> do
     say ("[DEBUG] inject-keys in SIMULA_DEBUG: the keys of " ++ path ++ " are handed over as a keyboard would")
     (,) path <$> newIORef 0
+  screenshotRef <- forM (D.debugScreenshot options) $ \path -> do
+    say ("[DEBUG] screenshot in SIMULA_DEBUG: a picture of the game is saved every two seconds by " ++ path)
+    (,) path <$> newIORef (-100000)
   when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
   benchRef <- if benching then Just <$> liftIO (newIORef (begin scenario)) else pure Nothing
   when benching $ say "[BENCH] bench in SIMULA_DEBUG: clients are started by themselves and measured, and the game is to be stopped when the log says done"
@@ -507,7 +511,7 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   pointerRef <- newIORef (0, 0)
   hooksRef <- newIORef []
   liveRef <- newIORef (Live directory hidden keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef screenshotRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -647,6 +651,7 @@ processFrame delta w = do
   updatePointer w
   placeDragIcons w
   runScriptedButton w
+  saveScreenshot w
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
   advanceFrame (presenter w)
@@ -894,6 +899,21 @@ pollDeviceKeys w = do
       Right () -> drainDeviceKeys w input
 
 -- | Hands over the keys which the file of @inject-keys@ has gained since the last frame.
+-- | Saves what the camera of the game draws, every two seconds, if the entry screenshot of SIMULA_DEBUG
+-- asks for it: to the path, with the second of the clock and .png after it.
+saveScreenshot :: Server -> GodotM ()
+saveScreenshot w = forM_ (screenshots w) $ \(path, lastRef) -> do
+  now <- clock <$> readState w
+  before <- liftIO (readIORef lastRef)
+  when (fromIntegral now - before >= 2000) $ do
+    liftIO (writeIORef lastRef (fromIntegral now))
+    found <- nodeGetViewport (camera w)
+    forM_ found $ \viewport -> do
+      texture <- viewportGetTexture viewport
+      forM_ texture $ \shown -> do
+        image <- texture2DGetImage shown
+        forM_ image $ \picture -> imageSavePng picture (path ++ "-" ++ show (now `div` 1000) ++ ".png")
+
 injectKeys :: Server -> GodotM ()
 injectKeys w = forM_ (injectedKeys w) $ \(path, handedRef) -> do
   there <- liftIO (doesFileExist path)

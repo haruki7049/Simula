@@ -12,6 +12,7 @@ import Control.Exception (SomeException, bracket, finally, onException, try)
 import Control.Monad (forM, forM_, unless, void, when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, tails)
+import Data.Maybe (isJust)
 import System.Directory (copyFile, createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode (..))
@@ -19,6 +20,7 @@ import System.FilePath ((</>))
 import System.IO (IOMode (..), hClose, hGetContents', hGetLine, hIsEOF, hPutStr, hPutStrLn, hSetEncoding, openFile, openTempFile, stderr, utf8)
 import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
+import System.Posix.Files (createSymbolicLink)
 import System.Posix.Temp (mkdtemp)
 import System.Process
   ( CreateProcess (create_group, env, std_err, std_in, std_out),
@@ -225,16 +227,18 @@ main = hspec $ do
     -- opens a tab and Ctrl+W closes it, which Firefox draws again and again for a moment. This is
     -- the test of "Firefox hears the keys, and its screen does not change".
     seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
+    -- The file of the configuration of the player, if SIMULA_E2E_USER_CONFIG names it: it is read, not changed
+    userConfiguration <- runIO (lookupEnv "SIMULA_E2E_USER_CONFIG" >>= traverse readFile)
     lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
     case lacking of
       Just reason -> it "shows what Firefox draws when it hears keys" $ pendingWith reason
-      Nothing -> forM_ ([(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True), (" at an output scale of 2", scaledFirefoxConfiguration 2, False), (" started by fuzzel at an output scale of 2", launcherConfiguration 2, False)] ++ [(" with the profile of SIMULA_E2E_FIREFOX_PROFILE at an output scale of 2", scaledFirefoxConfiguration 2, False) | Just _ <- [seed]]) $ \(label, configuration, grabbing) ->
-        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt")] (Just configuration)) $
+      Nothing -> forM_ ([(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True), (" at an output scale of 2", scaledFirefoxConfiguration 2, False), (" started by fuzzel at an output scale of 2", launcherConfiguration 2, False)] ++ [(" with the profile of SIMULA_E2E_FIREFOX_PROFILE at an output scale of 2", scaledFirefoxConfiguration 2, False) | Just _ <- [seed]] ++ [(" started by fuzzel with the configuration of the player", text, False) | Just text <- [userConfiguration]]) $ \(label, configuration, grabbing) ->
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt,screenshot={directory}/shot")] (Just configuration)) $
           it ("shows what Firefox draws when it hears keys" ++ label) $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
             let hits = runtimeDir simula </> "page.log"
                 profile = runtimeDir simula </> "profile1"
             createDirectoryIfMissing True profile
-            when ("SIMULA_E2E_FIREFOX_PROFILE" `isInfixOf` label) (forM_ seed (seedProfile profile))
+            when (any (`isInfixOf` label) ["SIMULA_E2E_FIREFOX_PROFILE", "configuration of the player"]) (forM_ seed (seedProfile profile))
             writeFile (runtimeDir simula </> "firefox-command") ("env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
             if "fuzzel" `isInfixOf` label
               then do
@@ -254,6 +258,10 @@ main = hspec $ do
             forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyW]] >> threadDelay (400 * 1000)
             threadDelay (2 * 1000 * 1000)
             shown <- drop before . presentsOf <$> logOf simula
+            logText <- logOf simula
+            mapM_ (hPutStrLn stderr) (filter (\line -> "[VR]" `isInfixOf` line || "[PERF]" `isInfixOf` line || "[WAYLAND] Window" `isInfixOf` line) (lines logText))
+            firefoxLog <- readFile (runtimeDir simula </> "firefox1.log")
+            hPutStrLn stderr ("keys which Firefox was told of: " ++ show (length (filter (\line -> "wl_keyboard#" `isInfixOf` line && ".key(" `isInfixOf` line) (lines firefoxLog))))
             hPutStrLn stderr ("frames of windows shown in every second after the keys" ++ label ++ ": " ++ show shown)
             sum shown `shouldSatisfy` (>= 50)
 
@@ -1077,10 +1085,24 @@ withSimulaIn underCage given configuration tests = do
   -- SIMULA_E2E_GPU leaves the GPU to the game, as on a tty, so that the clients can give it DMA-BUFs
   let softwareVulkan' = [entry | Nothing <- [lookup "SIMULA_E2E_GPU" inherited], entry <- softwareVulkanEnvironment]
   directory <- mkdtemp "/tmp/simula-e2e"
-  let extra = [(name, replaceAll "{directory}" directory value) | (name, value) <- given]
+  -- SIMULA_E2E_DEBUG adds entries to SIMULA_DEBUG of the game, for trying one more thing on a test
+  let moreDebug = maybe "" ("," ++) (lookup "SIMULA_E2E_DEBUG" inherited)
+      extra = [(name, replaceAll "{directory}" directory value ++ (if name == "SIMULA_DEBUG" then moreDebug else "")) | (name, value) <- given]
   forM_ configuration $ \text -> do
     createDirectoryIfMissing True (directory </> "config" </> "Simula")
     writeFile (directory </> "config" </> "Simula" </> "config.dhall") text
+  -- SIMULA_E2E_XR runs the game with the headset: the runtime of OpenXR (WiVRn) is found by the
+  -- socket in the runtime directory and by the file of its configuration, which the directory
+  -- of the test hides
+  let wantsHeadset = isJust (lookup "SIMULA_E2E_XR" inherited)
+  openxrEnvironment <-
+    if wantsHeadset
+      then do
+        let home = maybe "" id (lookup "HOME" inherited)
+            runtimeJson = home </> ".config" </> "openxr" </> "1" </> "active_runtime.json"
+        forM_ (lookup "XDG_RUNTIME_DIR" inherited) $ \real -> createSymbolicLink (real </> "wivrn") (directory </> "wivrn")
+        pure [("XR_RUNTIME_JSON", runtimeJson)]
+      else pure []
   let logFile = directory </> "game.log"
       clean = [(k, v) | (k, v) <- inherited, k `notElem` ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DISPLAY"]]
       environment =
@@ -1090,13 +1112,15 @@ withSimulaIn underCage given configuration tests = do
           ("XDG_DATA_HOME", directory </> "data"),
           ("WLR_BACKENDS", "headless"),
           ("WLR_RENDERER", "pixman"),
-          ("WLR_LIBINPUT_NO_DEVICES", "1"),
-          ("DEBUG", "1")
+          ("WLR_LIBINPUT_NO_DEVICES", "1")
         ]
+          -- DEBUG keeps the game from starting VR
+          ++ [("DEBUG", "1") | not wantsHeadset]
           ++ extra
+          ++ openxrEnvironment
           ++ softwareVulkan'
           ++ filter ((`notElem` map fst extra) . fst) clean
-      game = "exec godot --path " ++ show (root </> "godot") ++ " --xr-mode off --quit-after 1000000000 ${SIMULA_E2E_MAX_FPS:+--max-fps $SIMULA_E2E_MAX_FPS} >" ++ show logFile ++ " 2>&1"
+      game = "exec godot --path " ++ show (root </> "godot") ++ " $(test -n \"$SIMULA_E2E_XR\" || echo --xr-mode off) --quit-after 1000000000 ${SIMULA_E2E_MAX_FPS:+--max-fps $SIMULA_E2E_MAX_FPS} >" ++ show logFile ++ " 2>&1"
       stop handle = do
         group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)
         case group of
@@ -1115,7 +1139,14 @@ withSimulaIn underCage given configuration tests = do
             name <- waitForSocket logFile
             tests (Simula directory name)
         )
-          `finally` void (try (removeDirectoryRecursive directory) :: IO (Either SomeException ()))
+          `finally` do
+            -- SIMULA_E2E_KEEP_PICTURES names a directory which the pictures of the game (screenshot) are copied to
+            kept <- pure (lookup "SIMULA_E2E_KEEP_PICTURES" inherited)
+            forM_ kept $ \target -> void (try (do
+              createDirectoryIfMissing True target
+              names <- listDirectory directory
+              forM_ [n | n <- names, ".png" `isSuffixOf` n] $ \n -> copyFile (directory </> n) (target </> n)) :: IO (Either SomeException ()))
+            void (try (removeDirectoryRecursive directory) :: IO (Either SomeException ()))
     )
 
 -- | Every place where the first text is in the third is the second.
