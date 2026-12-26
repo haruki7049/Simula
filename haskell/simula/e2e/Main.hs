@@ -254,9 +254,15 @@ main = hspec $ do
             threadDelay (3 * 1000 * 1000)
             when grabbing $ typeKeys simula [[meta, keyM]] >> threadDelay (1000 * 1000)
             before <- length . presentsOf <$> logOf simula
-            forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyT]] >> threadDelay (400 * 1000)
-            forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyW]] >> threadDelay (400 * 1000)
-            threadDelay (2 * 1000 * 1000)
+            -- SIMULA_E2E_BURSTS repeats the keys, to see a window which is used for a long time
+            bursts <- maybe 1 read <$> lookupEnv "SIMULA_E2E_BURSTS"
+            perBurst <- forM [1 .. bursts :: Int] $ \_ -> do
+              mark <- length . presentsOf <$> logOf simula
+              forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyT]] >> threadDelay (400 * 1000)
+              forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyW]] >> threadDelay (400 * 1000)
+              threadDelay (2 * 1000 * 1000)
+              sum . drop mark . presentsOf <$> logOf simula
+            when (bursts > 1) $ hPutStrLn stderr ("frames of windows shown in every burst of keys: " ++ show perBurst)
             shown <- drop before . presentsOf <$> logOf simula
             logText <- logOf simula
             mapM_ (hPutStrLn stderr) (filter (\line -> "[VR]" `isInfixOf` line || "[PERF]" `isInfixOf` line || "[WAYLAND] Window" `isInfixOf` line) (lines logText))
