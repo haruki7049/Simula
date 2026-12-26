@@ -239,7 +239,10 @@ main = hspec $ do
                 profile = runtimeDir simula </> "profile1"
             createDirectoryIfMissing True profile
             when (any (`isInfixOf` label) ["SIMULA_E2E_FIREFOX_PROFILE", "configuration of the player"]) (forM_ seed (seedProfile profile))
-            writeFile (runtimeDir simula </> "firefox-command") ("env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
+            -- SIMULA_E2E_FCITX starts fcitx5, an input method of the display, before Firefox (it ends by itself)
+            usesFcitx <- isJust <$> lookupEnv "SIMULA_E2E_FCITX"
+            let imStart = if usesFcitx then "XDG_CONFIG_HOME=" ++ runtimeDir simula </> "fcitx-config" ++ " timeout 90 fcitx5 >" ++ runtimeDir simula </> "fcitx.log" ++ " 2>&1 & sleep 3; " else ""
+            writeFile (runtimeDir simula </> "firefox-command") (imStart ++ "env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
             if "fuzzel" `isInfixOf` label
               then do
                 createDirectoryIfMissing True (runtimeDir simula </> "data" </> "applications")
@@ -266,6 +269,10 @@ main = hspec $ do
             shown <- drop before . presentsOf <$> logOf simula
             logText <- logOf simula
             mapM_ (hPutStrLn stderr) (filter (\line -> "[VR]" `isInfixOf` line || "[PERF]" `isInfixOf` line || "[WAYLAND] Window" `isInfixOf` line) (lines logText))
+            when (usesFcitx && not ("fuzzel" `isInfixOf` label)) $ do
+              fcitxLog <- readFile (runtimeDir simula </> "fcitx.log")
+              hPutStrLn stderr ("fcitx5 said: " ++ show (take 600 fcitxLog))
+              mapM_ (hPutStrLn stderr) (filter (\line -> "nput method" `isInfixOf` line || "IME" `isInfixOf` line) (lines logText))
             firefoxLog <- readFile (runtimeDir simula </> "firefox1.log")
             hPutStrLn stderr ("keys which Firefox was told of: " ++ show (length (filter (\line -> "wl_keyboard#" `isInfixOf` line && ".key(" `isInfixOf` line) (lines firefoxLog))))
             hPutStrLn stderr ("frames of windows shown in every second after the keys" ++ label ++ ": " ++ show shown)
