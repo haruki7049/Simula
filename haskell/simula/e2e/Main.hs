@@ -229,10 +229,12 @@ main = hspec $ do
     seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
     -- The file of the configuration of the player, if SIMULA_E2E_USER_CONFIG names it: it is read, not changed
     userConfiguration <- runIO (lookupEnv "SIMULA_E2E_USER_CONFIG" >>= traverse readFile)
+    -- SIMULA_E2E_SCALE is the output scale of the variant "at an output scale of 2", whose name does not change
+    scaleOfVariant <- runIO (maybe 2 read <$> lookupEnv "SIMULA_E2E_SCALE")
     lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
     case lacking of
       Just reason -> it "shows what Firefox draws when it hears keys" $ pendingWith reason
-      Nothing -> forM_ ([(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True), (" at an output scale of 2", scaledFirefoxConfiguration 2, False), (" started by fuzzel at an output scale of 2", launcherConfiguration 2, False)] ++ [(" with the profile of SIMULA_E2E_FIREFOX_PROFILE at an output scale of 2", scaledFirefoxConfiguration 2, False) | Just _ <- [seed]] ++ [(" started by fuzzel with the configuration of the player", text, False) | Just text <- [userConfiguration]]) $ \(label, configuration, grabbing) ->
+      Nothing -> forM_ ([(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True), (" at an output scale of 2", scaledFirefoxConfiguration scaleOfVariant, False), (" started by fuzzel at an output scale of 2", launcherConfiguration 2, False)] ++ [(" with the profile of SIMULA_E2E_FIREFOX_PROFILE at an output scale of 2", scaledFirefoxConfiguration 2, False) | Just _ <- [seed]] ++ [(" started by fuzzel with the configuration of the player", text, False) | Just text <- [userConfiguration]]) $ \(label, configuration, grabbing) ->
         aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt,screenshot={directory}/shot")] (Just configuration)) $
           it ("shows what Firefox draws when it hears keys" ++ label) $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
             let hits = runtimeDir simula </> "page.log"
