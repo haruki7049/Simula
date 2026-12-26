@@ -44,6 +44,7 @@ import Data.Maybe (isJust, isNothing)
 import Data.Set (Set)
 import Data.Word
   ( Word32,
+    Word64,
   )
 import Foreign.Ptr
   ( Ptr,
@@ -374,6 +375,9 @@ data Server = Server
     keys :: IORef KeyState,
     -- | The buttons of the pointer which are down
     heldButtons :: IORef (Set Button),
+    -- | The clicks whose button has not been let go of yet: the button, the clock when it went down and
+    -- the monotonic time in nanoseconds when it did (see @clickButton@ of "Simula.Wayland")
+    pendingClicks :: IORef [(Button, Word32, Word64)],
     -- | Whether a drag was going on when the pointer was last looked at (see "Simula.Wayland.Drag")
     dragging :: IORef Bool,
     -- | Whether the GPU of Godot has taken the DMA-BUFs so far. When it has not,

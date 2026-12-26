@@ -40,6 +40,7 @@ import Control.Monad
   )
 import Data.Bits (complement, shiftR, (.&.), (.|.))
 import Data.Either (isRight)
+import Data.List (partition)
 import Data.Maybe
   ( isJust,
     isNothing,
@@ -49,6 +50,7 @@ import Data.Word
   ( Word32,
     Word64,
   )
+import GHC.Clock (getMonotonicTimeNSec)
 import Foreign.C.Error (errnoToIOError)
 import Foreign.Ptr
   ( Ptr,
@@ -504,6 +506,7 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   listenersRef <- newIORef []
   keysRef <- newIORef initialKeyState
   buttonsRef <- newIORef Set.empty
+  clicksRef <- newIORef []
   draggingRef <- newIORef False
   importRef <- newIORef takesDmabuf
   capturedRef <- newIORef capture
@@ -511,7 +514,7 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   pointerRef <- newIORef (0, 0)
   hooksRef <- newIORef []
   liveRef <- newIORef (Live directory hidden keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef screenshotRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef screenshotRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef clicksRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -651,6 +654,7 @@ processFrame delta w = do
   updatePointer w
   placeDragIcons w
   runScriptedButton w
+  letGoOfClicks w
   saveScreenshot w
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
@@ -1071,9 +1075,33 @@ sendButton w button pressed = do
     pointerNotifyButton (seat w) (clock current) (buttonCode button) pressed
     pointerNotifyFrame (seat w)
 
--- | Presses the button and lets it go.
+-- | Presses the button, and lets it go a little later ('letGoOfClicks'). A button which goes
+-- down and up in the same instant is not a click to every page: the buttons of YouTube and of
+-- Niconico did nothing for it, and did for a button which was held for two frames.
 clickButton :: Server -> Button -> GodotM ()
-clickButton w button = sendButton w button True >> sendButton w button False
+clickButton w button = do
+  current <- readState w
+  now <- liftIO getMonotonicTimeNSec
+  sendButton w button True
+  liftIO (modifyIORef' (pendingClicks w) (++ [(button, clock current, now)]))
+
+-- | How long a click holds its button, in nanoseconds.
+clickDuration :: Word64
+clickDuration = 30 * 1000 * 1000
+
+-- | Lets go of the buttons of the clicks which have been held long enough, with the time of the
+-- clock which has passed since they went down, which is not what the clock says when the
+-- frames are shorter than a millisecond.
+letGoOfClicks :: Server -> GodotM ()
+letGoOfClicks w = do
+  pending <- liftIO (readIORef (pendingClicks w))
+  unless (null pending) $ do
+    now <- liftIO getMonotonicTimeNSec
+    let (due, waiting) = partition (\(_, _, pressed) -> now - pressed >= clickDuration) pending
+    liftIO (writeIORef (pendingClicks w) waiting)
+    forM_ due $ \(button, began, pressed) -> do
+      pointerNotifyButton (seat w) (began + fromIntegral ((now - pressed) `div` 1000000)) (buttonCode button) False
+      pointerNotifyFrame (seat w)
 
 pressButton :: Server -> Button -> GodotM ()
 pressButton w button = do
