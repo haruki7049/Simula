@@ -220,6 +220,36 @@ main = hspec $ do
               unless ("head-walk" `isInfixOf` entry) $ do
                 eventuallyFileWhere 150 hits "the left button going down" ("/hit/1/mousedown" `isInfixOf`)
                 eventuallyFileWhere 150 hits "the left button going up" ("/hit/1/mouseup" `isInfixOf`)
+                threadDelay (500 * 1000)
+                pageLog <- readFile hits
+                hPutStrLn stderr ("events which the page heard of: " ++ show [takeWhile (/= ' ') (drop 11 rest) | line <- lines pageLog, (_, rest) <- take 1 (filter (("GET /hit/1/" `isPrefixOf`) . snd) [(0 :: Int, r) | r <- tails line]), not ("frame" `isPrefixOf` drop 11 rest)])
+
+  describe "a click of the key binding" $ do
+    -- Action.Click let go of the button in the instant it pressed it, which some pages do not take
+    -- for a click (the buttons of YouTube and of Niconico did nothing for it): the button has to be held
+    -- for a moment, as the button of a mouse is.
+    lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
+    case lacking of
+      Just reason -> it "holds the button for a moment" $ pendingWith reason
+      Nothing ->
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt")] (Just clickingFirefoxConfiguration)) $
+          it "holds the button for a moment" $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
+            let hits = runtimeDir simula </> "page.log"
+                profile = runtimeDir simula </> "profile1"
+            createDirectoryIfMissing True profile
+            writeFile (runtimeDir simula </> "firefox-command") ("env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " 'http://127.0.0.1:" ++ show port ++ "/page.html?1' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
+            typeKeys simula [[meta, keyO]]
+            eventuallyFileWhere 300 hits "the page loaded" ("/hit/1/loaded" `isInfixOf`)
+            threadDelay (3 * 1000 * 1000)
+            typeKeys simula [[meta, keyEnter]]
+            eventuallyFileWhere 150 hits "the click" ("/hit/1/click" `isInfixOf`)
+            firefoxLog <- readFile (runtimeDir simula </> "firefox1.log")
+            let buttons = [(read time :: Int, state) | line <- lines firefoxLog, "wl_pointer#" `isInfixOf` line, ".button(" `isInfixOf` line, not ("->" `isInfixOf` line), [_, time, "272", state] <- [lastFour (words (map (\c -> if c `elem` ",()" then ' ' else c) line))]]
+                lastFour tokens = drop (length tokens - 4) tokens
+                times pressed = [time | (time, state) <- buttons, state == (if pressed then "1" else "0")]
+            case (times True, times False) of
+              (down : _, up : _) -> (up - down) `shouldSatisfy` (>= 30)
+              other -> expectationFailure ("the page did not hear both of the press and of the release: " ++ show other)
 
   describe "the screen of Firefox" $ do
     -- The keys of a client are heard, and what the client draws in answer has to be shown: with
@@ -279,6 +309,33 @@ main = hspec $ do
             hPutStrLn stderr ("keys which Firefox was told of: " ++ show (length (filter (\line -> "wl_keyboard#" `isInfixOf` line && ".key(" `isInfixOf` line) (lines firefoxLog))))
             hPutStrLn stderr ("frames of windows shown in every second after the keys" ++ label ++ ": " ++ show shown)
             sum shown `shouldSatisfy` (>= 50)
+
+  describe "a page of the net in Firefox" $ do
+    -- SIMULA_E2E_URL is a page to open in Firefox, which is clicked at the middle of the view by the game
+    -- (button of SIMULA_DEBUG) after a while; the pictures of the game (screenshot) show what happens,
+    -- and SIMULA_E2E_KEEP_PICTURES keeps them. Only for a look by hand, so it has no expectations.
+    address <- runIO (lookupEnv "SIMULA_E2E_URL")
+    seedForNet <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
+    -- SIMULA_E2E_CLICK=key clicks with the binding Meta+Enter (Action.Click, which lets go at once), else the game holds the button for a tenth of a second
+    clickWithKey <- runIO (isJust <$> lookupEnv "SIMULA_E2E_CLICK")
+    -- SIMULA_E2E_HOLD_END is the second at which the game lets go of the button, which goes down at 30
+    holdEnd <- runIO (maybe "30.1" id <$> lookupEnv "SIMULA_E2E_HOLD_END")
+    lacking <- runIO (maybe (missingTools ["firefox"]) (pure . Just) missing)
+    case (address, lacking) of
+      (Nothing, _) -> it "opens the page of SIMULA_E2E_URL" $ pendingWith "SIMULA_E2E_URL is not set"
+      (_, Just reason) -> it "opens the page of SIMULA_E2E_URL" $ pendingWith reason
+      (Just url, Nothing) ->
+        aroundAll (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt,screenshot={directory}/shot" ++ (if clickWithKey then "" else ",button=30+" ++ holdEnd))] (Just (if clickWithKey then clickingFirefoxConfiguration else scaledFirefoxConfiguration 2))) $
+          it "opens the page of SIMULA_E2E_URL" $ \simula -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
+            let profile = runtimeDir simula </> "profile1"
+            createDirectoryIfMissing True profile
+            forM_ seedForNet (seedProfile profile)
+            writeFile (runtimeDir simula </> "firefox-command") ("env MOZ_ENABLE_WAYLAND=1 WAYLAND_DEBUG=1 firefox --no-remote --profile " ++ profile ++ " '" ++ url ++ "' >" ++ runtimeDir simula </> "firefox1.log" ++ " 2>&1")
+            typeKeys simula [[meta, keyO]]
+            if clickWithKey then threadDelay (30 * 1000 * 1000) >> typeKeys simula [[meta, keyEnter]] >> threadDelay (20 * 1000 * 1000) else threadDelay (50 * 1000 * 1000)
+            firefoxLog <- readFile (runtimeDir simula </> "firefox1.log")
+            hPutStrLn stderr "titles and buttons which Firefox was told of:"
+            mapM_ (hPutStrLn stderr . take 160) [line | line <- lines firefoxLog, "set_title" `isInfixOf` line || ("wl_pointer#" `isInfixOf` line && ".button(" `isInfixOf` line)]
 
   describe "a Firefox which is started again and again" $ do
     -- Firefox is started again and again, with a page which changes its color every frame. Every start
@@ -902,6 +959,15 @@ directFirefoxConfiguration =
     [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_O\", _keyAction = Action.Shell \"sh \\\"$XDG_RUNTIME_DIR/firefox-command\\\"\" } ] }"
     ]
 
+-- | The same as 'scaledFirefoxConfiguration' 2, with Meta+Enter to click the left button and let go of it at once.
+clickingFirefoxConfiguration :: String
+clickingFirefoxConfiguration =
+  unlines
+    [ "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_O\", _keyAction = Action.Shell \"sh \\\"$XDG_RUNTIME_DIR/firefox-command\\\"\" }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_ENTER\", _keyAction = Action.Click Button.Left } ]",
+      ", _outputScale = 2",
+      "}"
+    ]
+
 -- | The same as 'directFirefoxConfiguration', at the scale of the output.
 scaledFirefoxConfiguration :: Int -> String
 scaledFirefoxConfiguration scale =
@@ -1004,6 +1070,7 @@ withPageServer simula action = do
         "addEventListener('keydown', event => hit('key-' + event.code));",
         "addEventListener('mousedown', event => hit('mousedown'));",
         "addEventListener('mouseup', event => hit('mouseup'));",
+        "for (const name of ['pointerdown', 'pointerup', 'click', 'auxclick', 'contextmenu']) addEventListener(name, event => hit(name));",
         "let moved = 0;",
         "addEventListener('mousemove', event => { if (Date.now() - moved > 500) { moved = Date.now(); hit('mousemove'); } });",
         "let last = 0;",
@@ -1135,7 +1202,7 @@ withSimulaIn underCage given configuration tests = do
           ++ openxrEnvironment
           ++ softwareVulkan'
           ++ filter ((`notElem` map fst extra) . fst) clean
-      game = "exec godot --path " ++ show (root </> "godot") ++ " $(test -n \"$SIMULA_E2E_XR\" || echo --xr-mode off) --quit-after 1000000000 ${SIMULA_E2E_MAX_FPS:+--max-fps $SIMULA_E2E_MAX_FPS} >" ++ show logFile ++ " 2>&1"
+      game = "exec godot --path " ++ show (root </> "godot") ++ " $(test -n \"$SIMULA_E2E_XR\" || echo --xr-mode off) --quit-after 1000000000 ${SIMULA_E2E_MAX_FPS:+--max-fps $SIMULA_E2E_MAX_FPS} ${SIMULA_E2E_RESOLUTION:+--resolution $SIMULA_E2E_RESOLUTION} >" ++ show logFile ++ " 2>&1"
       stop handle = do
         group <- try (getProcessGroupIDOf =<< maybe (fail "no pid") pure =<< getPid handle)
         case group of
