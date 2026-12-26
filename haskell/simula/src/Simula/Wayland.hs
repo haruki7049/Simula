@@ -298,9 +298,11 @@ import Wlroots.Seat
     pointerNotifyMotion,
     seatCreate,
     seatDragging,
+    seatHideModifiers,
     seatRequestSetSelection,
     seatRequestStartDrag,
     seatSetCapabilities,
+    seatShowModifiers,
   )
 import Wlroots.ShortcutsInhibit
   ( Shortcuts,
@@ -507,6 +509,7 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   keysRef <- newIORef initialKeyState
   buttonsRef <- newIORef Set.empty
   clicksRef <- newIORef []
+  hiddenRef <- newIORef Nothing
   draggingRef <- newIORef False
   importRef <- newIORef takesDmabuf
   capturedRef <- newIORef capture
@@ -514,7 +517,7 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   pointerRef <- newIORef (0, 0)
   hooksRef <- newIORef []
   liveRef <- newIORef (Live directory hidden keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef screenshotRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef clicksRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef screenshotRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef clicksRef hiddenRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -1082,6 +1085,10 @@ clickButton :: Server -> Button -> GodotM ()
 clickButton w button = do
   current <- readState w
   now <- liftIO getMonotonicTimeNSec
+  -- The modifiers of the binding (Meta) are held while the click is made, and a page does
+  -- other things for a click with a modifier; 'letGoOfClicks' tells the client of them again
+  seatHideModifiers (seat w)
+  liftIO (writeIORef (hiddenModifiers w) (Just now))
   sendButton w button True
   liftIO (modifyIORef' (pendingClicks w) (++ [(button, clock current, now)]))
 
@@ -1095,13 +1102,23 @@ clickDuration = 30 * 1000 * 1000
 letGoOfClicks :: Server -> GodotM ()
 letGoOfClicks w = do
   pending <- liftIO (readIORef (pendingClicks w))
+  now <- liftIO getMonotonicTimeNSec
   unless (null pending) $ do
-    now <- liftIO getMonotonicTimeNSec
     let (due, waiting) = partition (\(_, _, pressed) -> now - pressed >= clickDuration) pending
     liftIO (writeIORef (pendingClicks w) waiting)
     forM_ due $ \(button, began, pressed) -> do
+      -- A key of the person may have changed the modifiers since the press, which the client heard of
+      seatHideModifiers (seat w)
       pointerNotifyButton (seat w) (began + fromIntegral ((now - pressed) `div` 1000000)) (buttonCode button) False
       pointerNotifyFrame (seat w)
+      liftIO (writeIORef (hiddenModifiers w) (Just now))
+  -- The modifiers come back a while after the last button has gone up: a client reads the state of
+  -- the modifiers when it handles the click, which is not when it hears of it
+  hidden <- liftIO (readIORef (hiddenModifiers w))
+  stillWaiting <- liftIO (not . null <$> readIORef (pendingClicks w))
+  forM_ hidden $ \since -> when (not stillWaiting && now - since >= clickDuration) $ do
+    seatShowModifiers (seat w) (keyboard w)
+    liftIO (writeIORef (hiddenModifiers w) Nothing)
 
 pressButton :: Server -> Button -> GodotM ()
 pressButton w button = do

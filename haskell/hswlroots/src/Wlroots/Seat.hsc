@@ -27,6 +27,8 @@ module Wlroots.Seat
     keyboardSetGrab,
     seatForwardKey,
     seatForwardModifiers,
+    seatHideModifiers,
+    seatShowModifiers,
 
     -- * The cursor which a client asks for
     CursorRequest,
@@ -366,6 +368,20 @@ seatForwardModifiers :: (MonadIO m) => Ptr Seat -> Ptr () -> m ()
 seatForwardModifiers seat keyboard = liftIO $ do
   c_seatSetKeyboard seat keyboard
   c_seatKeyboardNotifyModifiers seat (keyboard `plusPtr` #{offset struct wlr_keyboard, modifiers})
+
+-- | Tells the client with the focus that no modifier is held, though the keyboard has some down:
+-- 'seatShowModifiers' puts them back. A click which the compositor makes while a key binding is
+-- held would be a click with that key to the page otherwise.
+seatHideModifiers :: (MonadIO m) => Ptr Seat -> m ()
+seatHideModifiers seat = liftIO $
+  allocaBytes #{size struct wlr_keyboard_modifiers} $ \none -> do
+    fillBytes none 0 #{size struct wlr_keyboard_modifiers}
+    c_seatKeyboardNotifyModifiers seat none
+
+-- | Tells the client with the focus which modifiers the keyboard holds now.
+seatShowModifiers :: (MonadIO m) => Ptr Seat -> Ptr Keyboard -> m ()
+seatShowModifiers seat keyboard = liftIO $
+  c_seatKeyboardNotifyModifiers seat (castPtr keyboard `plusPtr` #{offset struct wlr_keyboard, modifiers})
 
 -- The cursor which a client asks for ----------------------------------------------
 
