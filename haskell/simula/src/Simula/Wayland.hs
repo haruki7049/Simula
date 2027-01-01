@@ -50,13 +50,13 @@ import Data.Word
   ( Word32,
     Word64,
   )
-import GHC.Clock (getMonotonicTimeNSec)
 import Foreign.C.Error (errnoToIOError)
 import Foreign.Ptr
   ( Ptr,
     intPtrToPtr,
     nullPtr,
   )
+import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Godot.ClassTypes
   ( Camera3D,
@@ -145,9 +145,9 @@ import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Clipboard (emptyClipboard)
 import Simula.Wayland.Drag (dragEnded)
 import Simula.Wayland.Focus (focusWindow)
+import Simula.Wayland.Inject qualified as Inject
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
-import Simula.Wayland.Inject qualified as Inject
 import Simula.Wayland.Kinds
   ( askForSize,
     closeWindow,
@@ -244,8 +244,8 @@ import Simula.Window
     spawnDistance,
     unscaled,
   )
-import System.Environment (getEnvironment)
 import System.Directory (doesFileExist)
+import System.Environment (getEnvironment)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (ReadWrite), defaultFileFlags, openFd)
 import System.Posix.Types (Fd)

@@ -9,18 +9,18 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (SomeException, bracket, finally, onException, try)
-import Control.Monad (forM, forM_, unless, void, when)
+import Control.Monad (forM, forM_, replicateM, unless, void, when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, tails)
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import System.Directory (copyFile, createDirectoryIfMissing, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, removeDirectoryRecursive)
 import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO (IOMode (..), hClose, hGetContents', hGetLine, hIsEOF, hPutStr, hPutStrLn, hSetEncoding, openFile, openTempFile, stderr, utf8)
+import System.Posix.Files (createSymbolicLink)
 import System.Posix.Process (getProcessGroupIDOf)
 import System.Posix.Signals (sigKILL, sigTERM, signalProcessGroup)
-import System.Posix.Files (createSymbolicLink)
 import System.Posix.Temp (mkdtemp)
 import System.Process
   ( CreateProcess (create_group, env, std_err, std_in, std_out),
@@ -145,7 +145,7 @@ main = hspec $ do
               typeKeys simula [[meta, keyP]]
               eventuallyLoggedWhere simula ("the launcher of round " ++ show round') $ \contents ->
                 length (filter ("A surface of the layer shell: launcher" `isInfixOf`) (lines contents)) >= round'
-              typeKeys simula (map (: []) ([keyW, keyE, keyV, keyT, keyE, keyS, keyT, keyDigit round', keyEnter]))
+              typeKeys simula (map (: []) [keyW, keyE, keyV, keyT, keyE, keyS, keyT, keyDigit round', keyEnter])
               eventuallyIn output "wl_keyboard] enter"
               typeKeys simula [[keyA]]
               eventuallyIn output "key: 38; state: 1 (pressed)"
@@ -157,7 +157,7 @@ main = hspec $ do
     lacking <- runIO (maybe (missingTools ["fuzzel", "firefox", "python3", "pkill", "fcitx5"]) (pure . Just) missing)
     seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
     launchCount <- runIO launchesFromEnvironment
-    forM_ ([("with the settings and the extensions of the profile in SIMULA_E2E_FIREFOX_PROFILE", "", False, 1) | True] ++ [("without dmabuf=copy", "", False, 1), ("with dmabuf=copy", ",dmabuf=copy", False, 1), ("with fcitx5 serving the seat", "", True, 1), ("at an output scale of 2", "", False, 2)]) $ \(label, entry, withInput, scale) -> do
+    forM_ [("with the settings and the extensions of the profile in SIMULA_E2E_FIREFOX_PROFILE", "", False, 1), ("without dmabuf=copy", "", False, 1), ("with dmabuf=copy", ",dmabuf=copy", False, 1), ("with fcitx5 serving the seat", "", True, 1), ("at an output scale of 2", "", False, 2)] $ \(label, entry, withInput, scale) -> do
       let seeded = "SIMULA_E2E_FIREFOX_PROFILE" `isInfixOf` label
           title = "gives the keyboard and the frames to Firefox, which fuzzel starts, " ++ label
       case (lacking, seeded, seed) of
@@ -298,7 +298,7 @@ main = hspec $ do
             before <- length . presentsOf <$> logOf simula
             -- SIMULA_E2E_BURSTS repeats the keys, to see a window which is used for a long time
             bursts <- maybe 1 read <$> lookupEnv "SIMULA_E2E_BURSTS"
-            perBurst <- forM [1 .. bursts :: Int] $ \_ -> do
+            perBurst <- replicateM bursts $ do
               mark <- length . presentsOf <$> logOf simula
               forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyT]] >> threadDelay (400 * 1000)
               forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyW]] >> threadDelay (400 * 1000)
@@ -326,7 +326,7 @@ main = hspec $ do
     -- SIMULA_E2E_CLICK=key clicks with the binding Meta+Enter (Action.Click, which lets go at once), else the game holds the button for a tenth of a second
     clickWithKey <- runIO (isJust <$> lookupEnv "SIMULA_E2E_CLICK")
     -- SIMULA_E2E_HOLD_END is the second at which the game lets go of the button, which goes down at 30
-    holdEnd <- runIO (maybe "30.1" id <$> lookupEnv "SIMULA_E2E_HOLD_END")
+    holdEnd <- runIO (fromMaybe "30.1" <$> lookupEnv "SIMULA_E2E_HOLD_END")
     lacking <- runIO (maybe (missingTools ["firefox"]) (pure . Just) missing)
     case (address, lacking) of
       (Nothing, _) -> it "opens the page of SIMULA_E2E_URL" $ pendingWith "SIMULA_E2E_URL is not set"
@@ -1055,7 +1055,6 @@ presentsOf contents = [read digits | line <- lines contents, "[PERF]" `isInfixOf
       found : _ -> Just found
       [] -> Nothing
 
-
 keyF, keyX :: Int
 keyF = 33
 keyX = 45
@@ -1119,22 +1118,23 @@ stopFirefox simula = void (try (callProcess "pkill" ["-f", runtimeDir simula]) :
 
 -- | Runs the test, and when it fails, tells what the game said of the windows and the focus first.
 reportingTheGame :: Simula -> IO a -> IO a
-reportingTheGame simula action = action `onException` do
-  contents <- logOf simula
-  hPutStr stderr (unlines (filter (\line -> not (any (`isInfixOf` line) ["Clipboard is not supported", "clipboard_get", "VK_", "quirks.", "createInfo", "appinfo"])) (lines contents)))
-  -- What Firefox said itself, and which of its processes are there
-  files <- listDirectory (runtimeDir simula)
-  forM_ [file | file <- files, "firefox" `isPrefixOf` file, ".log" `isSuffixOf` file] $ \file -> do
-    text <- readFile (runtimeDir simula </> file)
-    hPutStr stderr (file ++ ":\n" ++ unlines (reverse (take 15 (reverse (lines text)))))
-    -- With WAYLAND_DEBUG, what the pointer and the keyboard were told
-    let events = [line | line <- lines text, any (`isInfixOf` line) ["wl_pointer#", "wl_keyboard#"], not ("-> " `isInfixOf` line)]
-    -- And how it set up its subsurfaces and what input they take
-    let setup = [line | line <- lines text, any (`isInfixOf` line) ["get_subsurface", "set_input_region", "create_region", "wl_region#"], "-> " `isInfixOf` line]
-    unless (null setup) $ hPutStr stderr (file ++ " set up its surfaces so:\n" ++ unlines (take 40 setup))
-    unless (null events) $ hPutStr stderr (file ++ " has " ++ show (length events) ++ " events of the pointer and the keyboard, " ++ show (length (filter (isInfixOf ".button(") events)) ++ " of them buttons and " ++ show (length (filter (isInfixOf ".leave(") events)) ++ " leaves; the first and the last:\n" ++ unlines (take 25 events ++ ["..."] ++ reverse (take 10 (reverse events))))
-  (_, processes, _) <- readCreateProcessWithExitCode (proc "ps" ["-eo", "pid,stat,etimes,args", "--width", "200"]) ""
-  hPutStr stderr (unlines (filter (isInfixOf (runtimeDir simula)) (lines processes)))
+reportingTheGame simula action =
+  action `onException` do
+    contents <- logOf simula
+    hPutStr stderr (unlines (filter (\line -> not (any (`isInfixOf` line) ["Clipboard is not supported", "clipboard_get", "VK_", "quirks.", "createInfo", "appinfo"])) (lines contents)))
+    -- What Firefox said itself, and which of its processes are there
+    files <- listDirectory (runtimeDir simula)
+    forM_ [file | file <- files, "firefox" `isPrefixOf` file, ".log" `isSuffixOf` file] $ \file -> do
+      text <- readFile (runtimeDir simula </> file)
+      hPutStr stderr (file ++ ":\n" ++ unlines (reverse (take 15 (reverse (lines text)))))
+      -- With WAYLAND_DEBUG, what the pointer and the keyboard were told
+      let events = [line | line <- lines text, any (`isInfixOf` line) ["wl_pointer#", "wl_keyboard#"], not ("-> " `isInfixOf` line)]
+      -- And how it set up its subsurfaces and what input they take
+      let setup = [line | line <- lines text, any (`isInfixOf` line) ["get_subsurface", "set_input_region", "create_region", "wl_region#"], "-> " `isInfixOf` line]
+      unless (null setup) $ hPutStr stderr (file ++ " set up its surfaces so:\n" ++ unlines (take 40 setup))
+      unless (null events) $ hPutStr stderr (file ++ " has " ++ show (length events) ++ " events of the pointer and the keyboard, " ++ show (length (filter (isInfixOf ".button(") events)) ++ " of them buttons and " ++ show (length (filter (isInfixOf ".leave(") events)) ++ " leaves; the first and the last:\n" ++ unlines (take 25 events ++ ["..."] ++ reverse (take 10 (reverse events))))
+    (_, processes, _) <- readCreateProcessWithExitCode (proc "ps" ["-eo", "pid,stat,etimes,args", "--width", "200"]) ""
+    hPutStr stderr (unlines (filter (isInfixOf (runtimeDir simula)) (lines processes)))
 
 -- | Types the chords, one after the other: the keys of a chord go down in order, and up in the
 -- opposite order. The game takes the lines which are added to its file.
@@ -1187,7 +1187,7 @@ withSimulaIn underCage given configuration tests = do
   openxrEnvironment <-
     if wantsHeadset
       then do
-        let home = maybe "" id (lookup "HOME" inherited)
+        let home = fromMaybe "" (lookup "HOME" inherited)
             runtimeJson = home </> ".config" </> "openxr" </> "1" </> "active_runtime.json"
         forM_ (lookup "XDG_RUNTIME_DIR" inherited) $ \real -> createSymbolicLink (real </> "wivrn") (directory </> "wivrn")
         pure [("XR_RUNTIME_JSON", runtimeJson)]
@@ -1221,7 +1221,7 @@ withSimulaIn underCage given configuration tests = do
         void (try (waitForProcess handle) :: IO (Either SomeException ExitCode))
   nowhere <- openFile "/dev/null" ReadWriteMode
   bracket
-    (createProcess ((if underCage then proc "cage" ["--", "sh", "-c", game] else proc "sh" ["-c", game])) {env = Just environment, create_group = True, std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
+    (createProcess (if underCage then proc "cage" ["--", "sh", "-c", game] else proc "sh" ["-c", game]) {env = Just environment, create_group = True, std_in = UseHandle nowhere, std_out = UseHandle nowhere, std_err = UseHandle nowhere})
     (\(_, _, _, handle) -> stop handle)
     ( \(_, _, _, _) ->
         ( do
@@ -1230,11 +1230,17 @@ withSimulaIn underCage given configuration tests = do
         )
           `finally` do
             -- SIMULA_E2E_KEEP_PICTURES names a directory which the pictures of the game (screenshot) are copied to
-            kept <- pure (lookup "SIMULA_E2E_KEEP_PICTURES" inherited)
-            forM_ kept $ \target -> void (try (do
-              createDirectoryIfMissing True target
-              names <- listDirectory directory
-              forM_ [n | n <- names, ".png" `isSuffixOf` n] $ \n -> copyFile (directory </> n) (target </> n)) :: IO (Either SomeException ()))
+            let kept = lookup "SIMULA_E2E_KEEP_PICTURES" inherited
+            forM_ kept $ \target ->
+              void
+                ( try
+                    ( do
+                        createDirectoryIfMissing True target
+                        names <- listDirectory directory
+                        forM_ [n | n <- names, ".png" `isSuffixOf` n] $ \n -> copyFile (directory </> n) (target </> n)
+                    ) ::
+                    IO (Either SomeException ())
+                )
             void (try (removeDirectoryRecursive directory) :: IO (Either SomeException ()))
     )
 

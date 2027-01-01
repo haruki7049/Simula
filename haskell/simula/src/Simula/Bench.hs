@@ -135,7 +135,6 @@ clientCommand ChromiumBurst =
         ++ "; rm -rf \"$dir\"; done"
     ]
   )
-
 clientCommand Firefox =
   ( "sh",
     [ "-c",
@@ -144,6 +143,7 @@ clientCommand Firefox =
         ++ "; status=$?; rm -rf \"$dir\"; exit $status"
     ]
   )
+
 -- | The command which starts Firefox with the page, in the profile in @$dir@: the one of the player is
 -- left alone and no other instance of the browser takes the window over.
 firefoxLaunch :: String -> String
