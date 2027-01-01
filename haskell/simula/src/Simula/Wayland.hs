@@ -1069,14 +1069,19 @@ focusUnder w window = do
 
 -- | Tells the window under the pointer that a button is pressed, or let go of. A press
 -- gives the window the focus too, as the pointer may have been put there by a window
--- which does not take it.
+-- which does not take it. A press goes nowhere without a window under the pointer; a
+-- release always goes to the seat, which keeps what is held: a drag ends with it, and
+-- takes every key and button of the clients while it goes on.
 sendButton :: Server -> Button -> Bool -> GodotM ()
 sendButton w button pressed = do
   current <- readState w
-  forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
-    when pressed $ focusUnder w window
-    pointerNotifyButton (seat w) (clock current) (buttonCode button) pressed
-    pointerNotifyFrame (seat w)
+  let under = hovered current >>= (`findWindow` windows current)
+      notify = do
+        pointerNotifyButton (seat w) (clock current) (buttonCode button) pressed
+        pointerNotifyFrame (seat w)
+  if pressed
+    then forM_ under $ \window -> focusUnder w window >> notify
+    else notify
 
 -- | Presses the button, and lets it go a little later ('letGoOfClicks'). A button which goes
 -- down and up in the same instant is not a click to every page: the buttons of YouTube and of
