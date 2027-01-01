@@ -118,6 +118,7 @@ import Wlroots.Compositor
     subsurfaceDestroy,
     subsurfaceSurface,
     surfaceCommit,
+    surfaceDestroy,
     surfaceMap,
     surfaceMapBuffered,
     surfaceMapped,
@@ -264,11 +265,15 @@ newDragIcon :: Server -> Ptr Surface -> GodotM ()
 newDragIcon w surface = do
   identifier <- freshId w
   common <- watchSurface w identifier surface
+  -- The client may destroy the surface before the compositor sees that the drag has ended (Firefox
+  -- does, as soon as its drop is done): the listeners have to go with it, as wlroots wants no listener
+  -- left on a surface which is destroyed
+  gone <- on (surfaceDestroy surface) (onDestroy w identifier)
   -- It has committed already, before it was heard of: that buffer is the first one to show
   earlier <- surfaceTakeKept surface
   scale <- surfaceScale surface
   units <- surfaceUnitsOf surface
-  let window = newWindow identifier KindDragIcon Nothing surface common
+  let window = newWindow identifier KindDragIcon Nothing surface (gone : common)
   modifyState w (\s -> s {windows = windows s ++ [window {windowBuffer = earlier, windowScale = scale, windowUnits = units, windowDirty = isJust earlier}]})
   mapped <- surfaceMapped surface
   when mapped $ onMap w identifier
@@ -485,6 +490,7 @@ onUnmap w identifier = do
     pointerClearFocus (seat w)
   when (focused s == Just identifier) $ do
     modifyState w (\x -> x {focused = Nothing})
+    when (debugKeys w) $ say ("[DEBUG] keyboard focus: none (window " ++ show identifier ++ " is gone)")
     keyboardClearFocus (seat w)
     readIORef (inputMethod w) >>= mapM_ (`IME.relayFocus` Nothing)
     -- The window which had the focus before gets it back

@@ -45,6 +45,7 @@ library
     Simula.Wayland.Focus
     Simula.Wayland.Graveyard
     Simula.Wayland.Hooks
+    Simula.Wayland.Inject
     Simula.Wayland.InputMethod
     Simula.Wayland.Keymap
     Simula.Wayland.Kinds
@@ -101,6 +102,7 @@ test-suite simula-test
     Simula.Wayland.DragSpec
     Simula.Wayland.GraveyardSpec
     Simula.Wayland.HooksSpec
+    Simula.Wayland.InjectSpec
     Simula.Wayland.KeymapSpec
     Simula.Wayland.MemoryChoiceSpec
     Simula.Wayland.PerfSpec

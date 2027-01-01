@@ -7,6 +7,7 @@ where
 import Control.Monad
   ( forM_,
     unless,
+    when,
   )
 import Godot.Core
   ( GodotM,
@@ -23,6 +24,7 @@ import Simula.Wayland.Types
     findWindow,
     modifyState,
     readState,
+    say,
   )
 import UnliftIO.IORef
   ( readIORef,
@@ -40,6 +42,7 @@ focusWindow w identifier = do
       forM_ (focused s >>= (`findWindow` windows s)) $ \old ->
         setActivated old False
       setActivated window True
+      when (debugKeys w) $ say ("[DEBUG] keyboard focus: window " ++ show identifier ++ " (was " ++ maybe "none" show (focused s) ++ ")")
       keyboardEnter (keyboard w) (windowSurface window)
       readIORef (inputMethod w) >>= mapM_ (`IME.relayFocus` Just (windowSurface window))
       modifyState w (\x -> x {focused = Just identifier, focusHistory = identifier : filter (/= identifier) (focusHistory x)})

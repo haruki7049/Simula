@@ -31,7 +31,8 @@ where
 import Control.Concurrent (forkIO)
 import Control.Exception (IOException, try)
 import Control.Monad
-  ( forM,
+  ( filterM,
+    forM,
     forM_,
     unless,
     void,
@@ -39,6 +40,7 @@ import Control.Monad
   )
 import Data.Bits (complement, shiftR, (.&.), (.|.))
 import Data.Either (isRight)
+import Data.List (partition)
 import Data.Maybe
   ( isJust,
     isNothing,
@@ -54,6 +56,7 @@ import Foreign.Ptr
     intPtrToPtr,
     nullPtr,
   )
+import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Godot.ClassTypes
   ( Camera3D,
@@ -70,7 +73,7 @@ import Godot.Classes.D
     displayServerSingleton,
     displayServerWindowGetNativeHandle,
   )
-import Godot.Classes.I (inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputSetMouseMode, inputSingleton)
+import Godot.Classes.I (imageSavePng, inputEventIsEcho, inputEventIsPressed, inputEventKeyGetKeyLabel, inputEventKeyGetKeycode, inputEventKeyGetPhysicalKeycode, inputEventKeyGetUnicode, inputSetMouseMode, inputSingleton)
 import Godot.Classes.M
   ( meshInstance3DSetMesh,
     newMeshInstance3D,
@@ -97,7 +100,8 @@ import Godot.Classes.S
     sphereMeshSetHeight,
     sphereMeshSetRadius,
   )
-import Godot.Classes.V (viewportGetViewportRid, viewportGetVisibleRect)
+import Godot.Classes.T (texture2DGetImage)
+import Godot.Classes.V (viewportGetTexture, viewportGetViewportRid, viewportGetVisibleRect)
 import Godot.Core (Basis (..), GodotM, MonadIO (..), Obj, ObjectTag, RID (..), Rect2 (..), Transform3D (..), Vector2 (..), Vector3 (..))
 import Godot.Enums.D (DisplayServerHandleType (..))
 import Godot.Enums.I (InputMouseMode (..))
@@ -141,6 +145,7 @@ import Simula.Launch (clientEnvironment)
 import Simula.Wayland.Clipboard (emptyClipboard)
 import Simula.Wayland.Drag (dragEnded)
 import Simula.Wayland.Focus (focusWindow)
+import Simula.Wayland.Inject qualified as Inject
 import Simula.Wayland.InputMethod qualified as IME
 import Simula.Wayland.Keymap (evdevKey, keyOfEvdev)
 import Simula.Wayland.Kinds
@@ -239,6 +244,7 @@ import Simula.Window
     spawnDistance,
     unscaled,
   )
+import System.Directory (doesFileExist)
 import System.Environment (getEnvironment)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (ReadWrite), defaultFileFlags, openFd)
@@ -260,6 +266,7 @@ import Wlroots.Compositor
     dataDeviceManagerCreate,
     subcompositorCreate,
     surfaceMapped,
+    surfacePointAcceptsInput,
     surfaceSendFrameDone,
     viewporterCreate,
   )
@@ -291,9 +298,11 @@ import Wlroots.Seat
     pointerNotifyMotion,
     seatCreate,
     seatDragging,
+    seatHideModifiers,
     seatRequestSetSelection,
     seatRequestStartDrag,
     seatSetCapabilities,
+    seatShowModifiers,
   )
 import Wlroots.ShortcutsInhibit
   ( Shortcuts,
@@ -472,6 +481,12 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   node3DSetVisible ball False
   held <- keepShortcutsAway
   deviceKeysRef <- openDeviceKeys >>= newIORef
+  injectedRef <- forM (D.debugInjectKeys options) $ \path -> do
+    say ("[DEBUG] inject-keys in SIMULA_DEBUG: the keys of " ++ path ++ " are handed over as a keyboard would")
+    (,) path <$> newIORef 0
+  screenshotRef <- forM (D.debugScreenshot options) $ \path -> do
+    say ("[DEBUG] screenshot in SIMULA_DEBUG: a picture of the game is saved every two seconds by " ++ path)
+    (,) path <$> newIORef (-100000)
   when debugging $ say "[DEBUG] keys in SIMULA_DEBUG: every key is told of in the log"
   benchRef <- if benching then Just <$> liftIO (newIORef (begin scenario)) else pure Nothing
   when benching $ say "[BENCH] bench in SIMULA_DEBUG: clients are started by themselves and measured, and the game is to be stopped when the log says done"
@@ -493,6 +508,8 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   listenersRef <- newIORef []
   keysRef <- newIORef initialKeyState
   buttonsRef <- newIORef Set.empty
+  clicksRef <- newIORef []
+  hiddenRef <- newIORef Nothing
   draggingRef <- newIORef False
   importRef <- newIORef takesDmabuf
   capturedRef <- newIORef capture
@@ -500,7 +517,7 @@ start object cameraNode capture directory hidden keyBindings followed angle widt
   pointerRef <- newIORef (0, 0)
   hooksRef <- newIORef []
   liveRef <- newIORef (Live directory hidden keyBindings followed angle widthAngle holding windowSize windowScale)
-  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
+  let created = Server object cameraNode ball code presenterValue displayPtr loopPtr seatPtr keyboardPtr (D.debugCopyDmabuf options) backendPtr socket liveRef held debugging perfRef benchRef scale deviceKeysRef injectedRef screenshotRef madeXwayland xDisplay relayRef clipboardRef scriptRef listenersRef keysRef buttonsRef clicksRef hiddenRef draggingRef importRef capturedRef grabRef pointerRef hooksRef stateRef
   -- The input method (fcitx5, say) is a client of the display, which serves the text fields of the others
   relay <- IME.startRelay displayPtr seatPtr keyboardPtr say (newInputPopup created)
   writeIORef relayRef (Just relay)
@@ -640,6 +657,8 @@ processFrame delta w = do
   updatePointer w
   placeDragIcons w
   runScriptedButton w
+  letGoOfClicks w
+  saveScreenshot w
   -- Frees what is due first, so that the clients hear of the buffers which are
   -- released now in the same flush
   advanceFrame (presenter w)
@@ -791,7 +810,10 @@ windowAt w (origin, direction) = do
       let frame = frameOfRows place rowX rowY rowZ
       pure [(window, distance, x, y) | Just (distance, x, y) <- [rayHit (unscaled frame) (viewLogical view) (pixelsPerMeter / scaleOfFrame frame) origin direction]]
     _ -> pure []
-  pure (nearest (concat hits))
+  -- A surface which takes no input where the ray hits it (Firefox leaves the subsurface which it
+  -- draws on with none) lets the window below it have the pointer
+  taking <- filterM (\(window, _, x, y) -> surfacePointAcceptsInput (windowSurface window) x y) (concat hits)
+  pure (nearest taking)
 
 -- | The ray which the mouse at the position makes, from the camera.
 rayOf :: Server -> (Float, Float) -> GodotM (Vector3, Vector3)
@@ -872,6 +894,7 @@ openDeviceKeys = do
 -- fails is closed, and the game goes on without keys.
 pollDeviceKeys :: Server -> GodotM ()
 pollDeviceKeys w = do
+  injectKeys w
   opened <- readIORef (deviceKeys w)
   forM_ opened $ \input -> do
     dispatched <- Libinput.dispatch input
@@ -881,6 +904,32 @@ pollDeviceKeys w = do
         Libinput.close input
         writeIORef (deviceKeys w) Nothing
       Right () -> drainDeviceKeys w input
+
+-- | Hands over the keys which the file of @inject-keys@ has gained since the last frame.
+-- | Saves what the camera of the game draws, every two seconds, if the entry screenshot of SIMULA_DEBUG
+-- asks for it: to the path, with the second of the clock and .png after it.
+saveScreenshot :: Server -> GodotM ()
+saveScreenshot w = forM_ (screenshots w) $ \(path, lastRef) -> do
+  now <- clock <$> readState w
+  before <- liftIO (readIORef lastRef)
+  when (fromIntegral now - before >= 2000) $ do
+    liftIO (writeIORef lastRef (fromIntegral now))
+    found <- nodeGetViewport (camera w)
+    forM_ found $ \viewport -> do
+      texture <- viewportGetTexture viewport
+      forM_ texture $ \shown -> do
+        image <- texture2DGetImage shown
+        forM_ image $ \picture -> imageSavePng picture (path ++ "-" ++ show (now `div` 1000) ++ ".png")
+
+injectKeys :: Server -> GodotM ()
+injectKeys w = forM_ (injectedKeys w) $ \(path, handedRef) -> do
+  there <- liftIO (doesFileExist path)
+  when there $ do
+    contents <- liftIO (readFile path >>= \text -> length text `seq` pure text)
+    handed <- readIORef handedRef
+    let (keys, total) = Inject.fresh handed contents
+    writeIORef handedRef total
+    forM_ keys $ \(code, pressed) -> deviceKey w (KeyEvent code pressed 0)
 
 drainDeviceKeys :: Server -> Ptr Libinput -> GodotM ()
 drainDeviceKeys w input = do
@@ -1020,18 +1069,61 @@ focusUnder w window = do
 
 -- | Tells the window under the pointer that a button is pressed, or let go of. A press
 -- gives the window the focus too, as the pointer may have been put there by a window
--- which does not take it.
+-- which does not take it. A press goes nowhere without a window under the pointer; a
+-- release always goes to the seat, which keeps what is held: a drag ends with it, and
+-- takes every key and button of the clients while it goes on.
 sendButton :: Server -> Button -> Bool -> GodotM ()
 sendButton w button pressed = do
   current <- readState w
-  forM_ (hovered current >>= (`findWindow` windows current)) $ \window -> do
-    when pressed $ focusUnder w window
-    pointerNotifyButton (seat w) (clock current) (buttonCode button) pressed
-    pointerNotifyFrame (seat w)
+  let under = hovered current >>= (`findWindow` windows current)
+      notify = do
+        pointerNotifyButton (seat w) (clock current) (buttonCode button) pressed
+        pointerNotifyFrame (seat w)
+  if pressed
+    then forM_ under $ \window -> focusUnder w window >> notify
+    else notify
 
--- | Presses the button and lets it go.
+-- | Presses the button, and lets it go a little later ('letGoOfClicks'). A button which goes
+-- down and up in the same instant is not a click to every page: the buttons of YouTube and of
+-- Niconico did nothing for it, and did for a button which was held for two frames.
 clickButton :: Server -> Button -> GodotM ()
-clickButton w button = sendButton w button True >> sendButton w button False
+clickButton w button = do
+  current <- readState w
+  now <- liftIO getMonotonicTimeNSec
+  -- The modifiers of the binding (Meta) are held while the click is made, and a page does
+  -- other things for a click with a modifier; 'letGoOfClicks' tells the client of them again
+  seatHideModifiers (seat w)
+  liftIO (writeIORef (hiddenModifiers w) (Just now))
+  sendButton w button True
+  liftIO (modifyIORef' (pendingClicks w) (++ [(button, clock current, now)]))
+
+-- | How long a click holds its button, in nanoseconds.
+clickDuration :: Word64
+clickDuration = 30 * 1000 * 1000
+
+-- | Lets go of the buttons of the clicks which have been held long enough, with the time of the
+-- clock which has passed since they went down, which is not what the clock says when the
+-- frames are shorter than a millisecond.
+letGoOfClicks :: Server -> GodotM ()
+letGoOfClicks w = do
+  pending <- liftIO (readIORef (pendingClicks w))
+  now <- liftIO getMonotonicTimeNSec
+  unless (null pending) $ do
+    let (due, waiting) = partition (\(_, _, pressed) -> now - pressed >= clickDuration) pending
+    liftIO (writeIORef (pendingClicks w) waiting)
+    forM_ due $ \(button, began, pressed) -> do
+      -- A key of the person may have changed the modifiers since the press, which the client heard of
+      seatHideModifiers (seat w)
+      pointerNotifyButton (seat w) (began + fromIntegral ((now - pressed) `div` 1000000)) (buttonCode button) False
+      pointerNotifyFrame (seat w)
+      liftIO (writeIORef (hiddenModifiers w) (Just now))
+  -- The modifiers come back a while after the last button has gone up: a client reads the state of
+  -- the modifiers when it handles the click, which is not when it hears of it
+  hidden <- liftIO (readIORef (hiddenModifiers w))
+  stillWaiting <- liftIO (not . null <$> readIORef (pendingClicks w))
+  forM_ hidden $ \since -> when (not stillWaiting && now - since >= clickDuration) $ do
+    seatShowModifiers (seat w) (keyboard w)
+    liftIO (writeIORef (hiddenModifiers w) Nothing)
 
 pressButton :: Server -> Button -> GodotM ()
 pressButton w button = do

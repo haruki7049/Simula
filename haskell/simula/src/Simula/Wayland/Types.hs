@@ -44,6 +44,7 @@ import Data.Maybe (isJust, isNothing)
 import Data.Set (Set)
 import Data.Word
   ( Word32,
+    Word64,
   )
 import Foreign.Ptr
   ( Ptr,
@@ -348,6 +349,12 @@ data Server = Server
     -- | The keyboards of the seat, read with libinput. Only on the headless display server,
     -- which hears of no key from the engine; Nothing elsewhere, or when no seat could be opened.
     deviceKeys :: IORef (Maybe (Ptr Libinput)),
+    -- | The file whose lines are keys to hand over as a keyboard would (inject-keys in SIMULA_DEBUG,
+    -- see "Simula.Wayland.Inject"), and how many of its lines have been handed over. Nothing without it.
+    injectedKeys :: Maybe (FilePath, IORef Int),
+    -- | The path which a picture of the game is saved by every two seconds (screenshot in SIMULA_DEBUG),
+    -- and when the last was saved, in milliseconds of the clock. Nothing without it.
+    screenshots :: Maybe (FilePath, IORef Int),
     -- | The X server and the window manager of the X11 clients. Nothing when the configuration
     -- turns them off, or they could not be made.
     xwayland :: Maybe (Ptr Xwayland),
@@ -368,6 +375,12 @@ data Server = Server
     keys :: IORef KeyState,
     -- | The buttons of the pointer which are down
     heldButtons :: IORef (Set Button),
+    -- | The clicks whose button has not been let go of yet: the button, the clock when it went down and
+    -- the monotonic time in nanoseconds when it did (see @clickButton@ of "Simula.Wayland")
+    pendingClicks :: IORef [(Button, Word32, Word64)],
+    -- | The monotonic time in nanoseconds of the last press or release of a click, while the clients are
+    -- told that no modifier is held (see @letGoOfClicks@ of "Simula.Wayland")
+    hiddenModifiers :: IORef (Maybe Word64),
     -- | Whether a drag was going on when the pointer was last looked at (see "Simula.Wayland.Drag")
     dragging :: IORef Bool,
     -- | Whether the GPU of Godot has taken the DMA-BUFs so far. When it has not,

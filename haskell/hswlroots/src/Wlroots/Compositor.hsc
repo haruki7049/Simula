@@ -22,6 +22,7 @@ module Wlroots.Compositor
     surfaceTextureSize,
     surfaceScale,
     surfaceSize,
+    surfacePointAcceptsInput,
     surfaceReadRgba,
 
     -- * Subsurfaces
@@ -42,7 +43,7 @@ where
 import Control.Monad.IO.Class (MonadIO (..))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Word (Word32, Word8)
-import Foreign.C.Types (CBool (..), CInt (..))
+import Foreign.C.Types (CBool (..), CDouble (..), CInt (..))
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Utils (fillBytes)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullPtr, plusPtr)
@@ -182,6 +183,16 @@ surfaceSize surface = liftIO $ do
   width <- peekByteOff surface #{offset struct wlr_surface, current.width} :: IO CInt
   height <- peekByteOff surface #{offset struct wlr_surface, current.height} :: IO CInt
   pure (fromIntegral width, fromIntegral height)
+
+foreign import capi unsafe "wlr/types/wlr_compositor.h wlr_surface_point_accepts_input"
+  c_surfacePointAcceptsInput :: Ptr Surface -> CDouble -> CDouble -> IO CBool
+
+-- | Whether the surface takes input at the point, given in its own units from its top left corner:
+-- what the client set with @wl_surface.set_input_region@, inside the surface. A client which draws
+-- with a subsurface of its own (Firefox does) leaves that one with no input at all, so that the
+-- window below it takes it. The subsurfaces of the surface are not looked at.
+surfacePointAcceptsInput :: (MonadIO m) => Ptr Surface -> Double -> Double -> m Bool
+surfacePointAcceptsInput surface x y = liftIO $ (/= 0) <$> c_surfacePointAcceptsInput surface (realToFrac x) (realToFrac y)
 
 -- Safe for the same reason as every call which reads from a renderer: it can reach a listener
 -- through the destruction of a buffer.

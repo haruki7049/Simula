@@ -9,6 +9,7 @@ module Simula.Bench
     clientCommand,
     chromiumPage,
     chromiumBurstPage,
+    firefoxLaunch,
     stalledSeconds,
     burstLaunches,
     burstLaunchSeconds,
@@ -89,6 +90,11 @@ data Client
     -- and was seen to stop drawing in the game after such a time. It is started again and again, as
     -- the stop does not come every time (see 'burstLaunches').
     ChromiumBurst
+  | -- | Firefox, on Wayland, with the page of 'Chromium': a window of a browser with its tabs and bars,
+    -- whose content is drawn on a subsurface (a DMA-BUF) and the rest in shared memory. A window of
+    -- the player's browser was seen to show nothing new while it heard the keys, so this tells whether
+    -- a browser of this kind goes on to be shown.
+    Firefox
   deriving (Eq, Show)
 
 -- | The program and the arguments which start the client.
@@ -129,6 +135,22 @@ clientCommand ChromiumBurst =
         ++ "; rm -rf \"$dir\"; done"
     ]
   )
+clientCommand Firefox =
+  ( "sh",
+    [ "-c",
+      "dir=$(mktemp -d) && "
+        ++ firefoxLaunch chromiumPage
+        ++ "; status=$?; rm -rf \"$dir\"; exit $status"
+    ]
+  )
+
+-- | The command which starts Firefox with the page, in the profile in @$dir@: the one of the player is
+-- left alone and no other instance of the browser takes the window over.
+firefoxLaunch :: String -> String
+firefoxLaunch page =
+  "env MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile \"$dir\" \"data:text/html,"
+    ++ page
+    ++ "\""
 
 -- | How many times 'ChromiumBurst' starts the browser, and for how many seconds each time. It stops
 -- drawing now and then right after it starts (about one start in ten, in what was measured), so it is
@@ -212,19 +234,21 @@ scenario :: [Phase]
 scenario =
   Phase "idle" Nothing Nothing 8
     : [ Phase (clientName client ++ "-" ++ label) (Just client) (Just distance) (secondsOf client)
-      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst],
+      | client <- [Foot, FootStill, FootBlank, FootMany, FootManyStill, Vkcube, Chromium, ChromiumBurst, Firefox],
         (label, distance) <- distancesOf client
       ]
   where
     -- A few windows are put near, where they overlap, and at the usual distance
     -- The distance does not matter to the stop of the browser, so it is measured near only, for long
     distancesOf ChromiumBurst = [("near", 0.6)]
+    distancesOf Firefox = [("near", 0.6)]
     distancesOf FootMany = [("near", 0.6), ("mid", 1.5)]
     distancesOf FootManyStill = [("near", 0.6), ("mid", 1.5)]
     distancesOf _ = [("near", 0.6), ("mid", 1.5), ("far", 3.0)]
     -- Long enough for a few tens of starts, and shorter than the starts there are, so that the browser
     -- is there until the phase ends
     secondsOf ChromiumBurst = 120
+    secondsOf Firefox = 30
     secondsOf _ = 15
     clientName Foot = "foot"
     clientName FootStill = "still"
@@ -234,6 +258,7 @@ scenario =
     clientName Vkcube = "vkcube"
     clientName Chromium = "chromium"
     clientName ChromiumBurst = "burst"
+    clientName Firefox = "firefox"
 
 -- | How many of the first seconds of a phase are left out of its numbers: a client takes some
 -- time to appear, and its window to be drawn.
