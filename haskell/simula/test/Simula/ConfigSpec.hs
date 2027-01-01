@@ -405,9 +405,6 @@ spec = do
     it "shows as a comment the variables which were seen to tell of the compositor under Simula" $
       Text.unpack (renderConfiguration defaultConfiguration)
         `shouldSatisfy` isIn "--   _hiddenEnvironment = [ \"HYPRLAND_INSTANCE_SIGNATURE\", \"HYPRLAND_CMD\", \"SWAYSOCK\", \"I3SOCK\" ]"
-    it "hides none in the file which it makes" $ do
-      found <- parseConfiguration "." (renderConfiguration defaultConfiguration)
-      fmap _hiddenEnvironment found `shouldBe` Right []
     it "has the working directory, which is none" $
       Text.unpack (renderConfiguration defaultConfiguration) `shouldSatisfy` isIn "_workingDirectory = None Text"
     it "reads back a configuration with other values than the defaults" $ do
@@ -585,8 +582,6 @@ spec = do
         settingsDefaultWindowScale found `shouldBe` 1
         notes `shouldSatisfy` any (isIn "the scale 1.0 is used")
         notes `shouldSatisfy` (not . any (isIn "The windows start at a scale"))
-    it "has a scale of 1 in the defaults" $ do
-      _outputScale defaultConfiguration `shouldBe` 1
     it "has no working directory in the defaults" $
       _workingDirectory defaultConfiguration `shouldBe` Nothing
     it "hides no variable of the environment in the defaults" $

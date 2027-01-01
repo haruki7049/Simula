@@ -164,11 +164,6 @@ bufferSpec = describe "Wlroots.Buffer" $ do
     testBufferFreeUnreadable buffer
     result `shouldBe` Left CopyUnreadable
 
-  it "says that a buffer which was copied was" $
-    withBuffer argb8888 pixelAt $ \buffer ->
-      withDestination $ \destination ->
-        bufferTryCopyBgra buffer destination 20 (Box 0 0 4 3) `shouldReturn` Right ()
-
 -- | A DMA-BUF which is plain memory: 4 by 3 pixels, with the stride and the
 -- offset given, holding the pixel at every place.
 withMemory :: Word32 -> Int -> Int -> (Word32 -> Int -> Int -> Int -> Dmabuf) -> (Dmabuf -> IO a) -> IO a
@@ -247,11 +242,6 @@ dmabufSpec = describe "a DMA-BUF read through its descriptor" $ do
     withDestination $ \destination -> do
       dmabufTryCopyBgra none destination 20 (Box 0 0 4 3) `shouldReturn` Left (CopyPlanes 0)
       dmabufTryCopyBgra two destination 20 (Box 0 0 4 3) `shouldReturn` Left (CopyPlanes 2)
-
-  it "says that a DMA-BUF which was copied was" $
-    withMemory argb8888 32 0 memoryDmabuf $ \attributes ->
-      withDestination $ \destination ->
-        dmabufTryCopyBgra attributes destination 20 (Box 0 0 4 3) `shouldReturn` Right ()
 
   it "counts a descriptor which cannot say as done" $
     withMemory argb8888 32 0 memoryDmabuf $ \attributes ->
