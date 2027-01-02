@@ -223,7 +223,7 @@ the ones which are not.
      used, so it is centered on the pointer). While it goes on, the keyboard goes to no client (the keys of the compositor still
      work); letting go of the button where no window takes the drop cancels it. A drag of a Wayland client
      onto a window of an X11 client is handed to the X server by wlroots (XDND); this was not tried by hand.
-     The end-to-end test drags a text from a client of its own to its own window and reads it there, with and without an icon;
+     The end-to-end test drags a text from a client of its own to its own window and reads it there, with and without an icon, and lets go of one over no window, which cancels it;
      the left button is pressed and let go of by the game itself (`button=1+3` of `SIMULA_DEBUG`, counted from the first time
      the pointer is over a window).
    - [x] `_defaultWindowResolution` is applied to the windows of X11 clients which the window manager manages: the X server is
