@@ -27,7 +27,7 @@ main = do
     ["test"] -> run "cabal" ["test", "all"] >>= exitWith
     ["bench"] -> run "cabal" ["bench", "simula", "--enable-benchmarks"] >>= exitWith
     ["clean"] -> clean
-    ["watch"] -> replaceWith "ghcid" ["--command=cabal repl all --enable-multi-repl --repl-options=-fobject-code"]
+    ["watch"] -> replaceWith "ghcid" ["--command=" ++ unwords (["cabal", "repl", "--enable-multi-repl", "--repl-options=-fobject-code"] ++ watched)]
     ["smoke"] -> Smoke.main >>= exitWith
     ["smoke-gpu"] -> SmokeGpu.main >>= exitWith
     ["test-keys"] -> TestKeys.main >>= exitWith
@@ -51,6 +51,12 @@ tasks =
     ("smoke-gpu", "shows the windows of real Wayland clients with a real GPU, and checks that they are drawn"),
     ("test-keys", "checks that the keys of a keyboard reach the game on the headless display server")
   ]
+
+-- | What `watch` loads: the plugin and the libraries of the repository. It is not `all`, as GHC
+-- panics ("GHC not built to link this way: LinkInMemory") when a library without modules, which
+-- hswlroots-tests has, is loaded together with other units.
+watched :: [String]
+watched = ["hslibinput:lib:hslibinput", "hswlroots:lib:hswlroots", "simula:lib:simula", "simula:flib:simula-plugin"]
 
 -- | Builds the plugin and installs it into godot/bin/linux.
 build :: IO ExitCode
