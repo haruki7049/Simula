@@ -4,7 +4,7 @@ version:       0.1.0.0
 license:       MIT
 build-type:    Simple
 
--- The tasks of the Justfile: `just <task>` runs `cabal run -v0 simula-scripts -- <task>`. They
+-- The tasks of the Justfile: `just <task>` runs `cabal run simula-scripts -- <task>`. They
 -- take the directory they are started in for the root of the repository, which is where `just`
 -- runs its recipes.
 common warnings

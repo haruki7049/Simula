@@ -1,4 +1,4 @@
--- | The tasks of the Justfile, one subcommand each: `cabal run -v0 simula-scripts -- build`.
+-- | The tasks of the Justfile, one subcommand each: `cabal run simula-scripts -- build`.
 -- They run in the root of the repository, which is the directory they are started in.
 module Main (main) where
 
