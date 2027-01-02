@@ -126,7 +126,9 @@ spec missing = do
     -- The keys of a client are heard, and what the client draws in answer has to be shown: with
     -- perf in SIMULA_DEBUG the game tells once a second how many frames of windows it showed. Ctrl+T
     -- opens a tab and Ctrl+W closes it, which Firefox draws again and again for a moment. This is
-    -- the test of "Firefox hears the keys, and its screen does not change".
+    -- the test of "Firefox hears the keys, and its screen does not change". How many frames that
+    -- makes depends on how fast the machine is, so they are not counted: after every key a frame has
+    -- to be shown, and the title says that the tabs were opened and closed.
     seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
     -- The file of the configuration of the player, if SIMULA_E2E_USER_CONFIG names it: it is read, not changed
     userConfiguration <- runIO (lookupEnv "SIMULA_E2E_USER_CONFIG" >>= traverse readFile)
@@ -162,8 +164,14 @@ spec missing = do
           bursts <- maybe 1 read <$> lookupEnv "SIMULA_E2E_BURSTS"
           perBurst <- replicateM bursts $ do
             mark <- length . presentsOf <$> logOf simula
-            forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyT]] >> threadDelay (400 * 1000)
-            forM_ [1 .. 5 :: Int] $ \_ -> typeKeys simula [[ctrl, keyW]] >> threadDelay (400 * 1000)
+            let firefoxOutput = runtimeDir simula </> "firefox1.log"
+            pageTitle <- lastTitleIn firefoxOutput
+            forM_ [1 .. 5 :: Int] $ \n -> showsAfter simula ("Ctrl+T, number " ++ show n) [ctrl, keyT]
+            eventuallyFileWhere 100 firefoxOutput "the title of a new tab" ((/= pageTitle) . lastTitle)
+            tabTitle <- lastTitleIn firefoxOutput
+            forM_ [1 .. 5 :: Int] $ \n -> showsAfter simula ("Ctrl+W, number " ++ show n) [ctrl, keyW]
+            -- Not the title of the page: a new profile may have a tab of Firefox itself beside it
+            eventuallyFileWhere 100 firefoxOutput "the title of a tab which was there before" ((/= tabTitle) . lastTitle)
             threadDelay (2 * 1000 * 1000)
             sum . drop mark . presentsOf <$> logOf simula
           when (bursts > 1) $ hPutStrLn stderr ("frames of windows shown in every burst of keys: " ++ show perBurst)
@@ -177,7 +185,6 @@ spec missing = do
           firefoxLog <- readFile (runtimeDir simula </> "firefox1.log")
           hPutStrLn stderr ("keys which Firefox was told of: " ++ show (length (filter (\line -> "wl_keyboard#" `isInfixOf` line && ".key(" `isInfixOf` line) (lines firefoxLog))))
           hPutStrLn stderr ("frames of windows shown in every second after the keys" ++ label ++ ": " ++ show shown)
-          sum shown `shouldSatisfy` (>= 50)
 
   describe "a page of the net in Firefox" $ do
     -- SIMULA_E2E_URL is a page to open in Firefox, which is clicked at the middle of the view by the game
@@ -224,3 +231,23 @@ spec missing = do
           pure shown
         -- Each start is shown in more than the first seconds
         forM_ series $ \shown -> length (filter (> 0) shown) `shouldSatisfy` (>= 5)
+
+-- | Types the chord, and waits until the game has shown a frame of a window since. The game tells of
+-- its frames once a second, so the first second may have frames from before the chord: a screen
+-- which stops is found by the next chord at the latest.
+showsAfter :: Simula -> String -> [Int] -> IO ()
+showsAfter simula name chord = do
+  before <- length . presentsOf <$> logOf simula
+  typeKeys simula [chord]
+  eventuallyLoggedWhere simula ("a frame of a window after " ++ name) (any (> 0) . drop before . presentsOf)
+
+-- | The last title in the file now. The file is read at once: read lazily, it would be read after the
+-- keys which are to change the title.
+lastTitleIn :: FilePath -> IO (Maybe String)
+lastTitleIn path = readFile path >>= \contents -> length contents `seq` pure (lastTitle contents)
+
+-- | The last title which Firefox gave its window, in its log with WAYLAND_DEBUG.
+lastTitle :: String -> Maybe String
+lastTitle contents = case [title | line <- lines contents, title <- take 1 (filter ("set_title(" `isPrefixOf`) (tails line))] of
+  [] -> Nothing
+  titles -> Just (last titles)
