@@ -31,7 +31,6 @@
         # The parts of this flake; `nix/toolchain.nix` has the Godot, tools and libraries they use
         ./nix/treefmt.nix
         ./nix/haskell.nix
-        ./nix/monado.nix
         ./nix/packages.nix
         ./nix/e2e.nix
         ./nix/nixos-module.nix

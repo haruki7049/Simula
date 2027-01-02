@@ -271,8 +271,8 @@ In the order they are to be made.
 
 1. **Other runtimes and clients**
 
-   - [x] Monado in `flake.nix` (that of nixpkgs), and how to start the game on it: the choice of the runtime is
-     left to the OpenXR loader (see "OpenXR runtimes" below).
+   - [x] How to start the game on Monado: the choice of the runtime is left to the OpenXR loader (see "OpenXR runtimes"
+     below). Monado is not in `flake.nix`; that of nixpkgs is used.
    - [ ] Verify on OpenXR runtimes other than WiVRn, such as Monado: the same behavior as with WiVRn. Monado has
      been tried only with its simulated headset (`SIMULATED_ENABLE=1`), on which the game starts an OpenXR session, and not
      with a real one.
@@ -340,7 +340,7 @@ To run the game on Monado, start its service, and name its runtime:
 
 ```sh
 nix build .#simula
-monado=$(nix build .#monado --no-link --print-out-paths)
+monado=$(nix build nixpkgs#monado --no-link --print-out-paths)
 
 XRT_NO_STDIN=1 $monado/bin/monado-service &
 XR_RUNTIME_JSON=$monado/share/openxr/1/openxr_monado.json ./result/bin/simula
