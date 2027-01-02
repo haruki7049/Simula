@@ -33,3 +33,11 @@ spec missing =
             length (filter (\line -> "[WAYLAND] Window " `isPrefixOf` line && " pixels in shared memory" `isInfixOf` line) (lines contents)) >= 2
           eventuallyOutput output "DROPPED dragged from a Wayland client"
           eventuallyLogged simula "[DRAG] The icon of the drag is gone"
+    runningIn (withGame "button=1+3") $
+      it "cancels a drag which is let go of over no window" $ \(simula, client) ->
+        withDndClient simula client ["away"] $ \output -> do
+          eventuallyOutput output "ENTERED"
+          -- The window takes no input from here on, so the pointer is over none
+          eventuallyLogged simula "[DEBUG] The left button is let go of"
+          eventuallyOutput output "CANCELLED"
+          eventuallyOutput output "LEFT"

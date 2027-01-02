@@ -164,9 +164,11 @@ foreign import ccall safe "wlr_seat_pointer_notify_frame"
 pointerNotifyFrame :: (MonadIO m) => Ptr Seat -> m ()
 pointerNotifyFrame a = liftIO (c_pointerNotifyFrame a)
 
-foreign import ccall safe "wlr_seat_pointer_clear_focus"
+foreign import ccall safe "wlr_seat_pointer_notify_clear_focus"
   c_pointerClearFocus :: Ptr Seat -> IO ()
 
+-- | Takes the pointer off every surface. It goes through the grab of the seat, so a drag which goes
+-- on leaves its window too, and is not dropped there when the button is let go of.
 pointerClearFocus :: (MonadIO m) => Ptr Seat -> m ()
 pointerClearFocus a = liftIO (c_pointerClearFocus a)
 

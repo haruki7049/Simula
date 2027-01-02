@@ -3,12 +3,15 @@
 
 -- | A client for the end-to-end tests of drag and drop. Its window is the source of a drag and its
 -- target at once: a press of the left button starts a drag of a text (with an icon, if asked for
--- by the first argument, "icon"), and the drop on its own window is read. What happens is said
--- on the standard output, one line each, which the test looks for:
+-- by the first argument, "icon"), and the drop on its own window is read. With the first argument
+-- "away", the window takes no input any more once the drag has entered it, so that the pointer is over
+-- no window while the drag goes on. What happens is said on the standard output, one line each, which
+-- the test looks for:
 --
 -- > READY            the window is up and the seat has a pointer
 -- > STARTED          a press started a drag
 -- > ENTERED          the drag entered the window
+-- > LEFT             the drag left the window without a drop
 -- > DROPPED <text>   the text which was dropped on the window
 -- > FINISHED         the source was told that the drop was done
 -- > CANCELLED        the source was told that the drag was cancelled
@@ -63,6 +66,9 @@ foreign import capi safe "wayland-client.h wl_display_dispatch_pending" c_dispat
 foreign import capi safe "poll.h poll" c_poll :: P -> CSize -> CInt -> IO CInt
 
 foreign import capi unsafe "wayland-client.h wl_compositor_create_surface" c_createSurface :: P -> IO P
+foreign import capi unsafe "wayland-client.h wl_compositor_create_region" c_createRegion :: P -> IO P
+foreign import capi unsafe "wayland-client.h wl_region_destroy" c_regionDestroy :: P -> IO ()
+foreign import capi unsafe "wayland-client.h wl_surface_set_input_region" c_surfaceSetInputRegion :: P -> P -> IO ()
 foreign import capi unsafe "wayland-client.h wl_surface_attach" c_surfaceAttach :: P -> P -> Int32 -> Int32 -> IO ()
 foreign import capi unsafe "wayland-client.h wl_surface_commit" c_surfaceCommit :: P -> IO ()
 foreign import capi unsafe "wayland-client.h wl_shm_create_pool" c_shmCreatePool :: P -> CInt -> Int32 -> IO P
@@ -131,10 +137,12 @@ windowBuffer = unsafePerformIO (newIORef nullPtr)
 {-# NOINLINE incoming #-}
 {-# NOINLINE windowBuffer #-}
 
-wantIcon, done :: IORef Bool
+wantIcon, goAway, done :: IORef Bool
 wantIcon = unsafePerformIO (newIORef False)
+goAway = unsafePerformIO (newIORef False)
 done = unsafePerformIO (newIORef False)
 {-# NOINLINE wantIcon #-}
+{-# NOINLINE goAway #-}
 {-# NOINLINE done #-}
 
 -- | The file descriptor which the dropped text is read from, or -1
@@ -294,7 +302,16 @@ deviceListener = unsafePerformIO $ do
     withCString "text/plain;charset=utf-8" (c_offerAccept offer serial)
     c_offerSetActions offer #{const WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY} #{const WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY}
     say "ENTERED"
-  slot t #{offset struct wl_data_device_listener, leave} wrap0 (\_ _ -> pure ())
+    away <- readIORef goAway
+    when away takeNoInput
+  slot t #{offset struct wl_data_device_listener, leave} wrap0 $ \_ _ -> guarded "leave" $ do
+    offer <- readIORef incoming
+    source <- readIORef reading
+    -- A drop is followed by a leave too, and its offer is still read from then
+    unless (offer == nullPtr || source >= 0) $ do
+      c_offerDestroy offer
+      writeIORef incoming nullPtr
+      say "LEFT"
   slot t #{offset struct wl_data_device_listener, motion} wrapWII (\_ _ _ _ _ -> pure ())
   slot t #{offset struct wl_data_device_listener, drop} wrap0 $ \_ _ -> guarded "drop" $ do
     offer <- readIORef incoming
@@ -308,6 +325,15 @@ deviceListener = unsafePerformIO $ do
   slot t #{offset struct wl_data_device_listener, selection} wrapP (\_ _ _ -> pure ())
   pure t
 {-# NOINLINE deviceListener #-}
+
+-- | Makes the input region of the window empty: the pointer is not over it any more.
+takeNoInput :: IO ()
+takeNoInput = do
+  region <- readIORef compositor >>= c_createRegion
+  made <- readIORef surface
+  c_surfaceSetInputRegion made region
+  c_regionDestroy region
+  c_surfaceCommit made
 
 -- The window ----------------------------------------------------------------------------------------
 
@@ -362,6 +388,7 @@ main :: IO ()
 main = do
   arguments <- getArgs
   writeIORef wantIcon (take 1 arguments == ["icon"])
+  writeIORef goAway (take 1 arguments == ["away"])
   display <- c_connect nullPtr
   when (display == nullPtr) $ exitWith (ExitFailure 1)
   registry <- c_getRegistry display
