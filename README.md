@@ -347,7 +347,8 @@ XR_RUNTIME_JSON=$monado/share/openxr/1/openxr_monado.json ./result/bin/simula
 ```
 
 Without `XRT_NO_STDIN=1`, `monado-service` quits when its standard input is closed or has something to read, which gets in
-the way of running it in the background.
+the way of running it in the background. It is not needed when `monado-service` is started in the foreground of another
+terminal, as long as nothing is typed into that terminal.
 
 To make Monado the runtime of every OpenXR application of the user, make `~/.config/openxr/1/active_runtime.json` a link
 to that `openxr_monado.json` (look first whether the file is there: WiVRn, for one, may have put its own). Simula then needs
