@@ -326,9 +326,27 @@ allocateFirst device size (type_ : rest) = ExceptT $ do
 -- | Imports a DMA-BUF of the linear layout, given its file descriptor, the size,
 -- the stride in bytes and the offset. The descriptor is duplicated, so the caller
 -- keeps its own. The rows of the image have to be as far apart as those of the
--- buffer, so the image is as wide as the stride says.
+-- buffer. The image is as wide as the buffer if its rows then are, and otherwise
+-- as wide as the stride says.
+--
+-- The width comes first as the driver may know the width of the buffer, from what
+-- its exporter told about it: RADV refuses to import a buffer into a wider image,
+-- and crashes afterwards.
 importDmabuf :: (MonadIO m) => Int -> Int -> Int -> Int -> Int -> m (Either Int Image)
 importDmabuf fd width height stride offset_ = liftIO $ withEnv $ \env -> importIn env fd width height stride offset_
+
+-- | An image for a DMA-BUF whose rows are @stride@ bytes apart, of the first of the
+-- widths which gives such rows, with that width. Fails with 4 if none does.
+imageOfStride :: Env -> Int -> Int -> [Int] -> ExceptT Int IO (Vk.Image, Int)
+imageOfStride _ _ _ [] = throwE 4
+imageOfStride env height stride (width : rest) = do
+  image <- attempt 3 (Vk.createImage (envDevice env) (dmabufInfo (fromIntegral width) (fromIntegral height)) Nothing)
+  layout <- unwind (destroyRaw env image) (attempt 4 (layoutOf env image))
+  if fromIntegral (layoutPitch layout) == stride
+    then pure (image, width)
+    else do
+      liftIO (destroyRaw env image)
+      imageOfStride env height stride rest
 
 importIn :: Env -> Int -> Int -> Int -> Int -> Int -> ExceptT Int IO Image
 importIn env fd width height stride offset_ = do
@@ -336,10 +354,8 @@ importIn env fd width height stride offset_ = do
   when (stride `mod` 4 /= 0 || offset_ /= 0) (throwE 1)
   let fullWidth = stride `div` 4
   when (fullWidth < width) (throwE 2)
-  image <- attempt 3 (Vk.createImage device (dmabufInfo (fromIntegral fullWidth) (fromIntegral height)) Nothing)
+  (image, madeWidth) <- imageOfStride env height stride (width : [fullWidth | fullWidth /= width])
   unwind (destroyRaw env image) $ do
-    layout <- attempt 4 (layoutOf env image)
-    when (fromIntegral (layoutPitch layout) /= stride) (throwE 4)
     requirements <- liftIO (Vk.getImageMemoryRequirements device image)
     own <- attempt 5 (dup (Fd (fromIntegral fd)))
     let Fd ownCFd = own
@@ -357,7 +373,7 @@ importIn env fd width height stride offset_ = do
         attempt 7 (Vk.bindImageMemory device image allocation 0)
         let Vk.Image rawImage = image
             DeviceMemory rawMemory = allocation
-        pure (Image rawImage rawMemory nullPtr stride fullWidth)
+        pure (Image rawImage rawMemory nullPtr stride madeWidth)
 
 -- | Frees the image. The GPU must be done with it.
 destroyImage :: (MonadIO m) => Image -> m ()
