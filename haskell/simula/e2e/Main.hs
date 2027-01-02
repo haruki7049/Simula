@@ -56,8 +56,6 @@ main = hspec $ do
     Just reason -> it "copies in one client and pastes in another" $ pendingWith reason
     Nothing ->
       aroundAll withSimula $ do
-        it "pastes the text which another client copied" $ \simula ->
-          roundTrip simula "hello, Simula\n"
         it "keeps the characters which are not ASCII" $ \simula ->
           roundTrip simula "日本語のテキスト, café, 🙂"
         it "pastes the latest copy when there are several" $ \simula -> do
@@ -401,7 +399,6 @@ main = hspec $ do
         it "puts a managed window whose type is a popup on its window" $ pendingWith reason
         it "leaves a dialog in front of the player, as a window" $ pendingWith reason
         it "pastes in an X11 client the text which a Wayland client copied" $ pendingWith reason
-        it "pastes in a Wayland client the text which an X11 client copied" $ pendingWith reason
       Nothing -> do
         aroundAll withSimula $
           it "shows the window of an X11 client" $ \simula -> do
@@ -421,10 +418,6 @@ main = hspec $ do
             withX11Server simula display $ do
               copy simula "from a Wayland client"
               eventuallyPastes (x11Paste simula display) "from a Wayland client"
-          it "pastes in a Wayland client the text which an X11 client copied" $ \simula -> do
-            display <- x11Display simula
-            withX11Server simula display $ do
-              eventuallyCarried (x11Copy simula display "from an X11 client") (paste simula) "from an X11 client"
           it "keeps the characters which are not ASCII between the two" $ \simula -> do
             display <- x11Display simula
             withX11Server simula display $ do

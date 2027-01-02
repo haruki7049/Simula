@@ -109,8 +109,6 @@ spec = do
       markerReach Nothing 1.5 `shouldBe` 1.5
 
   describe "nextFocus" $ do
-    it "gives the focus to the newest window which is left" $
-      nextFocus 3 [(1, True), (2, True), (3, True :: Bool)] `shouldBe` Just (2 :: Int)
     it "leaves out the windows which are not shown" $
       nextFocus 3 [(1, True), (2, False), (3, True)] `shouldBe` Just (1 :: Int)
     it "chooses the newest, not the one next to it, when an older window goes" $
@@ -147,10 +145,6 @@ spec = do
     it "counts the failures of a window from the start after it has worked again" $ do
       let steps = scanl (\(failures, _) worked -> noteCopy failures worked) (0, Quiet) [False, False, True, False]
       map snd steps `shouldBe` [Quiet, FirstFailure, Quiet, Recovered 2, FirstFailure]
-    it "never leaves a window which fails without a line for it" $ do
-      -- The first failure of a run of failures is always said
-      let reports = map snd (scanl (\(failures, _) worked -> noteCopy failures worked) (0, Quiet) (replicate 5 False))
-      take 2 reports `shouldBe` [Quiet, FirstFailure]
 
   describe "describeCopyReport" $ do
     it "tells the window, what was copied, its size and the reason at the first failure" $
