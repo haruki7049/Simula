@@ -26,7 +26,7 @@ spec missing = do
     -- tells a small server of the test when it has loaded, which keys it hears and, now and then,
     -- that a frame was drawn (requestAnimationFrame, which waits for the compositor), so that
     -- "no input" and "no screen updates" are told apart. Once with dmabuf=copy, once without.
-    lacking <- runIO (maybe (missingTools ["fuzzel", "firefox", "python3", "pkill", "fcitx5"]) (pure . Just) missing)
+    lacking <- runIO (maybe (missingTools ["fuzzel", "firefox", "pkill", "fcitx5"]) (pure . Just) missing)
     seed <- runIO (lookupEnv "SIMULA_E2E_FIREFOX_PROFILE")
     launchCount <- runIO launchesFromEnvironment
     forM_ [("with the settings and the extensions of the profile in SIMULA_E2E_FIREFOX_PROFILE", "", False, 1), ("without dmabuf=copy", "", False, 1), ("with dmabuf=copy", ",dmabuf=copy", False, 1), ("with fcitx5 serving the seat", "", True, 1), ("at an output scale of 2", "", False, 2)] $ \(label, entry, withInput, scale) -> do
@@ -64,7 +64,7 @@ spec missing = do
     -- Firefox is started by a binding, as the left button is pressed and let go of by the game
     -- (button of SIMULA_DEBUG) once the pointer, which is the head, is over a window. The page
     -- tells the server when it hears the button.
-    lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
+    lacking <- runIO (maybe (missingTools ["firefox", "pkill"]) (pure . Just) missing)
     runningIn (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt,button=3+5")] (Just directFirefoxConfiguration) <$ needs lacking) $
       it "gives the left button to wev" $ \simula -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
         let output = runtimeDir simula </> "wev.log"
@@ -95,7 +95,7 @@ spec missing = do
     -- Action.Click let go of the button in the instant it pressed it, which some pages do not take
     -- for a click (the buttons of YouTube and of Niconico did nothing for it): the button has to be held
     -- for a moment, as the button of a mouse is.
-    lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
+    lacking <- runIO (maybe (missingTools ["firefox", "pkill"]) (pure . Just) missing)
     runningIn (withSimulaHeadless [("SIMULA_DEBUG", "keys,inject-keys={directory}/keys.txt")] (Just clickingFirefoxConfiguration) <$ needs lacking) $
       it "holds the button for a moment and hides the modifiers" $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do
         let hits = runtimeDir simula </> "page.log"
@@ -132,7 +132,7 @@ spec missing = do
     userConfiguration <- runIO (lookupEnv "SIMULA_E2E_USER_CONFIG" >>= traverse readFile)
     -- SIMULA_E2E_SCALE is the output scale of the variant "at an output scale of 2", whose name does not change
     scaleOfVariant <- runIO (maybe 2 read <$> lookupEnv "SIMULA_E2E_SCALE")
-    lacking <- runIO (maybe (missingTools ["firefox", "python3", "pkill"]) (pure . Just) missing)
+    lacking <- runIO (maybe (missingTools ["firefox", "pkill"]) (pure . Just) missing)
     forM_ ([(" ", directFirefoxConfiguration, False), (" after Meta+M holds the window", grabbingFirefoxConfiguration, True), (" at an output scale of 2", scaledFirefoxConfiguration scaleOfVariant, False), (" started by fuzzel at an output scale of 2", launcherConfiguration 2, False)] ++ [(" with the profile of SIMULA_E2E_FIREFOX_PROFILE at an output scale of 2", scaledFirefoxConfiguration 2, False) | Just _ <- [seed]] ++ [(" started by fuzzel with the configuration of the player", text, False) | Just text <- [userConfiguration]]) $ \(label, configuration, grabbing) ->
       runningIn (withSimulaHeadless [("SIMULA_DEBUG", "keys,perf,inject-keys={directory}/keys.txt,screenshot={directory}/shot")] (Just configuration) <$ needs lacking) $
         it ("shows what Firefox draws when it hears keys" ++ label) $ \simula -> withPageServer simula $ \port -> (`finally` stopFirefox simula) $ reportingTheGame simula $ do

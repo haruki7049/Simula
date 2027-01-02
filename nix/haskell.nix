@@ -48,8 +48,7 @@
               toolchain.nativeBuildInputs
               ++ toolchain.smokeClients
               ++ toolchain.benchClients
-              ++ toolchain.e2eTools
-              ++ toolchain.keyTools;
+              ++ toolchain.e2eTools;
             # wlroots brings wayland-protocols along, but not wlr-protocols
             buildInputs = [ pkgs.wlr-protocols ];
           };

@@ -10,7 +10,7 @@ spec :: Maybe String -> Spec
 spec missing =
   describe "an input method" $ do
     -- fcitx5 is the input method, foot the client with a text field, and the keys are typed into
-    -- cage, which the game runs under, by a script (e2e/type_keys.py): cage has no keyboard
+    -- cage, which the game runs under, by a virtual keyboard (Simula.E2E.VirtualKeyboard): cage has no keyboard
     lacking <- runIO (maybe missingInputMethod (pure . Just) missing)
     runningIn (withInputMethod <$ needs lacking) $ do
       it "gives the keys which it does not use back to the client" $ \simula ->

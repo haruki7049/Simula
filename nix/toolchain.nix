@@ -78,16 +78,12 @@ in
     # Lists the windows of the X server and their sizes
     pkgs.xwininfo
     # The input method (fcitx5) and the client with a text field (foot) of the tests of input
-    # methods, and what types keys into cage for them (`e2e/type_keys.py`: Python, and xkbcli of
-    # libxkbcommon, which makes the keymap)
+    # methods, and xkbcli of libxkbcommon, which makes the keymap of the virtual keyboard which
+    # types keys into cage for them (`e2e/Simula/E2E/VirtualKeyboard.hs`)
     pkgs.fcitx5
     pkgs.foot
-    pkgs.python3
     pkgs.libxkbcommon
   ];
-
-  # What `just test-keys` needs: Python with evdev, which makes a keyboard with uinput
-  keyTools = [ (pkgs.python3.withPackages (ps: [ ps.evdev ])) ];
 
   # Gives a package the C libraries and tools of hswlroots
   withCLibraries =

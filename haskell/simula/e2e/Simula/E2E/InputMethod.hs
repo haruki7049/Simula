@@ -11,14 +11,14 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (bracket)
 import Control.Monad (void)
 import Data.List (isPrefixOf, isSuffixOf, tails)
-import Simula.E2E.Game (Simula (..), clientEnvironment, eventuallyLogged, eventuallyLoggedWhere, logOf, repositoryRoot, withSimula)
+import Simula.E2E.Game (Simula (..), clientEnvironment, eventuallyLogged, eventuallyLoggedWhere, logOf, withSimula)
+import Simula.E2E.VirtualKeyboard (typeWithVirtualKeyboard)
 import System.Directory (findExecutable, listDirectory)
 import System.FilePath ((</>))
 import System.IO (IOMode (..), hClose, hGetContents', hSetEncoding, openFile, openTempFile, utf8)
 import System.Process
   ( CreateProcess (env, std_err, std_in, std_out),
     StdStream (UseHandle),
-    callProcess,
     createProcess,
     proc,
     terminateProcess,
@@ -29,7 +29,7 @@ import Test.Hspec (expectationFailure)
 -- | What the tests of the input method lack besides what the others do, if the others have all.
 missingInputMethod :: IO (Maybe String)
 missingInputMethod = do
-  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["fcitx5", "foot", "python3", "xkbcli"]
+  tools <- mapM (\tool -> (,) tool <$> findExecutable tool) ["fcitx5", "foot", "xkbcli"]
   pure $ case [tool | (tool, Nothing) <- tools] of
     [] -> Nothing
     absent -> Just ("not found: " ++ unwords absent ++ " (enter the development shell)")
@@ -58,7 +58,6 @@ withFcitx simula action = do
 typedInto :: Simula -> [String] -> IO String
 typedInto simula keys = do
   environment <- clientEnvironment simula
-  root <- repositoryRoot
   served <- length . occurrences "[INPUT METHOD] A text field is served" <$> logOf simula
   (file, handle) <- openTempFile (runtimeDir simula) "typed"
   hClose handle
@@ -70,7 +69,7 @@ typedInto simula keys = do
     ( \_ -> do
         eventuallyLoggedWhere simula "the input method serves the text field of the terminal" $ \contents ->
           length (occurrences "[INPUT METHOD] A text field is served" contents) > served
-        callProcess "python3" ((root </> "haskell" </> "simula" </> "e2e" </> "type_keys.py") : cage : keys)
+        typeWithVirtualKeyboard cage keys
         eventuallyRead file
     )
   where

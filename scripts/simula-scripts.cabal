@@ -1,0 +1,33 @@
+cabal-version: 3.14
+name:          simula-scripts
+version:       0.1.0.0
+license:       MIT
+build-type:    Simple
+
+-- The tasks of the Justfile: `just <task>` runs `cabal run -v0 simula-scripts -- <task>`. They
+-- take the directory they are started in for the root of the repository, which is where `just`
+-- runs its recipes.
+common warnings
+  ghc-options: -Wall
+
+executable simula-scripts
+  import:           warnings
+  hs-source-dirs:   .
+  main-is:          Main.hs
+  other-modules:
+    Scripts.Common
+    Scripts.Smoke
+    Scripts.SmokeGpu
+    Scripts.TestKeys
+
+  build-depends:
+    , base
+    , bytestring
+    , directory
+    , evdev
+    , filepath
+    , process
+    , unix
+
+  ghc-options:      -threaded
+  default-language: GHC2024
