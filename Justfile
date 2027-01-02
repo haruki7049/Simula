@@ -66,7 +66,7 @@ test-keys: build
 # are drawn. It opens a window of the game on the desktop and needs a GPU, so it
 # cannot run in CI. Clients: foot (shared memory), vkcube (a DMA-BUF of Vulkan),
 # es2gears_wayland (a DMA-BUF of OpenGL ES), and both again with the DMA-BUFs copied
-# through the CPU (see packages/simula-buildscripts/Scripts/SmokeGpu.hs for what is
+# through the CPU (see haskell/simula-buildscripts/Scripts/SmokeGpu.hs for what is
 # compared). Without a host display (on a tty, say) it needs a Godot patched to take a
 # rendering driver: run it with GODOT=<that godot> GODOT_ARGS="--rendering-driver vulkan".
 [doc("Show the windows of real Wayland clients with a real GPU, and check that they are drawn.")]
