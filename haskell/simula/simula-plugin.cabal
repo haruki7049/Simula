@@ -24,7 +24,6 @@ foreign-library simula-plugin
     , simula
     , unix
 
-  extra-libraries:  wayland-client
   other-modules:    Extension
 
 library
@@ -147,18 +146,26 @@ test-suite simula-e2e
     Simula.E2E.Keys
     Simula.E2E.Launcher
     Simula.E2E.LauncherSpec
+    Simula.E2E.VirtualKeyboard
     Simula.E2E.WindowSpec
     Simula.E2E.X11
     Simula.E2E.X11Spec
 
   build-depends:
     , base
+    , bytestring
     , directory
     , filepath
     , hspec
+    , http-types
+    , network
     , process
     , unix
+    , wai
+    , warp
 
+  -- warp needs the threaded runtime
+  ghc-options:      -threaded
   default-language: GHC2024
 
 -- Runs the game by itself at every scale and tells what it cost (see bench/Bench.hs). It needs

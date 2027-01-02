@@ -12,18 +12,15 @@ _: {
       checks.smoke =
         pkgs.runCommand "simula-smoke"
           {
-            nativeBuildInputs = [
-              FIXED_GODOT
-              pkgs.python3
-            ];
+            nativeBuildInputs = [ FIXED_GODOT ];
           }
           ''
             export HOME=$(mktemp -d)
 
-            # `scripts/smoke.py` takes the root of the repository for `..` of its directory
+            # `simula-buildscripts smoke` takes the directory it is started in for the root of the
+            # repository
             root=$(mktemp -d)
-            mkdir -p $root/scripts $root/godot
-            cp ${../scripts/smoke.py} $root/scripts/smoke.py
+            mkdir -p $root/godot
             cp -r ${../godot}/. $root/godot
             chmod -R u+w $root/godot
             mkdir -p $root/godot/bin/${platform} $root/godot/.godot
@@ -31,7 +28,8 @@ _: {
             echo 'res://simula.gdextension' > $root/godot/.godot/extension_list.cfg
             godot --headless --path $root/godot --import
 
-            python3 $root/scripts/smoke.py
+            cd $root
+            ${config.packages.simula-buildscripts}/bin/simula-buildscripts smoke
             touch $out
           '';
     };

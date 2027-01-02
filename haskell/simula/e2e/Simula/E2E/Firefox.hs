@@ -10,26 +10,23 @@ module Simula.E2E.Firefox
   )
 where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent.MVar (newMVar, withMVar)
 import Control.Exception (SomeException, bracket, onException, try)
 import Control.Monad (forM_, unless, void, when)
+import Data.ByteString.Char8 qualified as Char8
+import Data.ByteString.Lazy qualified as Lazy
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, tails)
+import Network.HTTP.Types (hContentType, status200, status404, statusCode)
+import Network.Wai (httpVersion, rawPathInfo, rawQueryString, requestMethod, responseLBS)
+import Network.Wai.Handler.Warp (withApplication)
 import Simula.E2E.Game (Simula (..), logOf)
-import System.Directory (copyFile, createDirectoryIfMissing, doesFileExist, listDirectory)
+import System.Directory (copyFile, doesFileExist, listDirectory)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
-import System.IO (IOMode (..), hClose, hPutStr, openFile, stderr)
-import System.Process
-  ( CreateProcess (std_err, std_out),
-    StdStream (UseHandle),
-    callProcess,
-    createProcess,
-    proc,
-    readCreateProcessWithExitCode,
-    terminateProcess,
-    waitForProcess,
-  )
-import Test.Hspec (expectationFailure)
+import System.IO (hPutStr, stderr)
+import System.Posix.IO (OpenFileFlags (..), OpenMode (WriteOnly), closeFd, defaultFileFlags, openFd)
+import System.Posix.IO.ByteString (fdWrite)
+import System.Process (callProcess, proc, readCreateProcessWithExitCode)
 
 -- | How many times a launcher starts Firefox in a row.
 firefoxLaunches :: Int
@@ -49,48 +46,42 @@ presentsOf contents = [read digits | line <- lines contents, "[PERF]" `isInfixOf
       [] -> Nothing
 
 -- | Runs a small server for the page of Firefox, which logs what it is asked for (to page.log, in
--- the directory of the test), and gives the action its port.
+-- the directory of the test, a line for every request: @GET /hit/1/loaded HTTP/1.1 404@), and
+-- gives the action its port. The log is written through a descriptor, not a handle: the tests
+-- read it with handles of this process while it is open, which a handle for writing would lock.
 withPageServer :: Simula -> (Int -> IO a) -> IO a
-withPageServer simula action = do
-  let directory = runtimeDir simula </> "page"
-      logFile = runtimeDir simula </> "page.log"
-  createDirectoryIfMissing True directory
-  writeFile (directory </> "page.html") $
-    unlines
-      [ "<!doctype html><title>page</title><input autofocus>",
-        "<script>",
-        "const round = location.search.slice(1);",
-        "const hit = what => fetch('/hit/' + round + '/' + what).catch(() => {});",
-        "hit('loaded');",
-        "addEventListener('keydown', event => hit('key-' + event.code));",
-        "addEventListener('mousedown', event => hit('mousedown'));",
-        "addEventListener('mouseup', event => hit('mouseup'));",
-        "for (const name of ['pointerdown', 'pointerup', 'click', 'auxclick', 'contextmenu']) addEventListener(name, event => hit(name + (event.metaKey ? '-meta' : '-plain')));",
-        "let moved = 0;",
-        "addEventListener('mousemove', event => { if (Date.now() - moved > 500) { moved = Date.now(); hit('mousemove'); } });",
-        "let last = 0;",
-        "function frame(time) { if (time - last > 500) { last = time; hit('frame'); } requestAnimationFrame(frame); }",
-        "requestAnimationFrame(frame);",
-        "</script>"
-      ]
-  output <- openFile logFile WriteMode
-  bracket
-    (createProcess (proc "python3" ["-u", "-m", "http.server", "0", "--bind", "127.0.0.1", "--directory", directory]) {std_out = UseHandle output, std_err = UseHandle output})
-    (\(_, _, _, handle) -> terminateProcess handle >> void (waitForProcess handle) >> hClose output)
-    ( \_ -> do
-        let find = do
-              there <- doesFileExist logFile
-              contents <- if there then readFile logFile >>= \text -> length text `seq` pure text else pure ""
-              pure [read digits | line <- lines contents, "Serving HTTP" `isInfixOf` line, (_ : digits : _) <- [dropWhile (/= "port") (words line)], all (`elem` ['0' .. '9']) digits]
-            wait :: Int -> IO Int
-            wait n = do
-              ports <- find
-              case ports of
-                (port : _) -> pure port
-                [] | n == 0 -> expectationFailure "the server of the page did not start" >> pure 0
-                [] -> threadDelay (100 * 1000) >> wait (n - 1)
-        wait 100 >>= action
-    )
+withPageServer simula action =
+  bracket (openFd (runtimeDir simula </> "page.log") WriteOnly defaultFileFlags {creat = Just 0o644, trunc = True, append = True}) closeFd $ \output -> do
+    lock <- newMVar ()
+    let application request respond = do
+          let path = rawPathInfo request
+              status = if path == Char8.pack "/page.html" then status200 else status404
+          withMVar lock $ \_ -> do
+            void (fdWrite output (Char8.unwords [requestMethod request, path <> rawQueryString request, Char8.pack (show (httpVersion request)), Char8.pack (show (statusCode status))] <> Char8.pack "\n"))
+          respond $
+            if status == status200
+              then responseLBS status200 [(hContentType, Char8.pack "text/html")] (Lazy.fromStrict (Char8.pack page))
+              else responseLBS status404 [] Lazy.empty
+    withApplication (pure application) action
+  where
+    page =
+      unlines
+        [ "<!doctype html><title>page</title><input autofocus>",
+          "<script>",
+          "const round = location.search.slice(1);",
+          "const hit = what => fetch('/hit/' + round + '/' + what).catch(() => {});",
+          "hit('loaded');",
+          "addEventListener('keydown', event => hit('key-' + event.code));",
+          "addEventListener('mousedown', event => hit('mousedown'));",
+          "addEventListener('mouseup', event => hit('mouseup'));",
+          "for (const name of ['pointerdown', 'pointerup', 'click', 'auxclick', 'contextmenu']) addEventListener(name, event => hit(name + (event.metaKey ? '-meta' : '-plain')));",
+          "let moved = 0;",
+          "addEventListener('mousemove', event => { if (Date.now() - moved > 500) { moved = Date.now(); hit('mousemove'); } });",
+          "let last = 0;",
+          "function frame(time) { if (time - last > 500) { last = time; hit('frame'); } requestAnimationFrame(frame); }",
+          "requestAnimationFrame(frame);",
+          "</script>"
+        ]
 
 -- | Copies the settings and the extensions of a profile into the profile of the test: not the
 -- cookies, the logins, the history or the session, which are the person's own.

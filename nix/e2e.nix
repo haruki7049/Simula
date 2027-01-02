@@ -52,7 +52,6 @@ _: {
             mkdir -p $root/haskell/simula/e2e $root/godot
             cp ${../haskell/simula/e2e/DndClient.hsc} $root/haskell/simula/e2e/DndClient.hsc
             cp ${../haskell/simula/e2e/X11TypeClient.hsc} $root/haskell/simula/e2e/X11TypeClient.hsc
-            cp ${../haskell/simula/e2e/type_keys.py} $root/haskell/simula/e2e/type_keys.py
             cp -r ${../godot}/. $root/godot
             chmod -R u+w $root/godot
             mkdir -p $root/godot/bin/${platform} $root/godot/.godot
