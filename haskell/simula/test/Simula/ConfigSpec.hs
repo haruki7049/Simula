@@ -1,6 +1,7 @@
 module Simula.ConfigSpec (spec) where
 
 import Control.Exception (bracket)
+import Data.Either (isLeft)
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Maybe (isJust, isNothing)
 import Data.Text qualified as Text
@@ -52,7 +53,8 @@ import System.Directory (createDirectoryIfMissing, doesFileExist, getTemporaryDi
 import System.FilePath ((</>))
 import System.IO.Unsafe (unsafePerformIO)
 import Test.Hspec
-  ( Spec,
+  ( Expectation,
+    Spec,
     describe,
     expectationFailure,
     it,
@@ -95,6 +97,38 @@ sample = Text.readFile "test/data/sample-config.dhall"
 -- Dhall: @_workingDirectory = None Text@.
 withField :: String -> Text.Text -> Text.Text
 withField field = Text.replace (Text.pack "\n  }\n") (Text.pack ("\n  , " ++ field ++ "\n  }\n"))
+
+-- | The sample, which leaves the field out, reads as a configuration with the value in it.
+readsWithout :: (Eq a, Show a) => (Configuration -> a) -> a -> Expectation
+readsWithout field expected = do
+  found <- sample >>= parseConfiguration "."
+  fmap field found `shouldBe` Right expected
+
+-- | The sample with one more field, as it is written in Dhall, reads as a configuration with
+-- the value in it.
+readsWith :: (Eq a, Show a) => String -> (Configuration -> a) -> a -> Expectation
+readsWith line field expected = do
+  text <- sample
+  let named = withField line text
+  named `shouldNotBe` text
+  found <- parseConfiguration "." named
+  fmap field found `shouldBe` Right expected
+
+-- | The sample with one more field, as it is written in Dhall, is not taken.
+refusesWith :: String -> Expectation
+refusesWith line = do
+  text <- sample
+  found <- parseConfiguration "." (withField line text)
+  found `shouldSatisfy` isLeft
+
+-- | The sample, with the first text replaced by the second, is not taken.
+refusesReplaced :: String -> String -> Expectation
+refusesReplaced old new = do
+  text <- sample
+  let replaced = Text.replace (Text.pack old) (Text.pack new) text
+  replaced `shouldNotBe` text
+  found <- parseConfiguration "." replaced
+  found `shouldSatisfy` isLeft
 
 spec :: Spec
 spec = do
@@ -172,212 +206,126 @@ spec = do
           _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_SLASH" (Shell "foot"))
           _keyBindings configuration `shouldSatisfy` elem (KeyboardShortcut [Meta] "KEY_K" (Shell "firefox -new-window"))
           length (_keyBindings configuration) `shouldBe` 4
-    it "does not take an action which does not exist" $ do
-      text <- sample
-      found <- parseConfiguration "." (Text.replace (Text.pack "Action.TerminateWindow") (Text.pack "Action.TerminateWindo") text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "does not take a modifier which does not exist" $ do
-      text <- sample
-      found <- parseConfiguration "." (Text.replace (Text.pack "Modifier.Shift") (Text.pack "Modifier.Super") text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "does not take the old form of a binding, which is made of text" $ do
-      text <- sample
-      let old = Text.replace (Text.pack "{ _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.Shell \"foot\" }") (Text.pack "{ _keyCombination = [\"KEY_MASK_META\", \"KEY_SLASH\"], _keyAction = \"launchTerminal\" }") text
-      old `shouldNotBe` text
-      found <- parseConfiguration "." old
-      found `shouldSatisfy` either (const True) (const False)
-    it "takes a file without the working directory to have none" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _workingDirectory found `shouldBe` Right Nothing
-    it "reads the working directory" $ do
-      text <- sample
-      let withDirectory = withField "_workingDirectory = Some \"/srv/work\"" text
-      withDirectory `shouldNotBe` text
-      found <- parseConfiguration "." withDirectory
-      fmap _workingDirectory found `shouldBe` Right (Just "/srv/work")
-    it "takes a file without _hiddenEnvironment to hide none" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _hiddenEnvironment found `shouldBe` Right []
-    it "reads _hiddenEnvironment" $ do
-      text <- sample
-      let named = withField "_hiddenEnvironment = [ \"HYPRLAND_INSTANCE_SIGNATURE\", \"SWAYSOCK\" ]" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _hiddenEnvironment found `shouldBe` Right ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"]
-    it "does not take a _hiddenEnvironment which is not a list of names" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_hiddenEnvironment = \"SWAYSOCK\"" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "takes a file without the layers which follow the head to have the defaults" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _followLayers found `shouldBe` Right [Bottom, Top, Overlay]
-    it "reads the layers which follow the head" $ do
-      text <- sample
-      let named = withField "_followLayers = [ < Background | Bottom | Top | Overlay >.Top ]" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _followLayers found `shouldBe` Right [Top]
-    it "reads no layers, so that nothing follows the head" $ do
-      text <- sample
-      let named = withField "_followLayers = [] : List < Background | Bottom | Top | Overlay >" text
-      found <- parseConfiguration "." named
-      fmap _followLayers found `shouldBe` Right []
-    it "does not take a layer which does not exist" $ do
-      text <- sample
-      let named = withField "_followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]" text
-      found <- parseConfiguration "." named
-      found `shouldSatisfy` either (const True) (const False)
-    it "takes a file without the angle of the view to have the default" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap (_height . _followView) found `shouldBe` Right 15
-    it "reads the angle of the view" $ do
-      text <- sample
-      let named = withField "_followView = { _height = 22.5, _width = 25.0 }" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap (_height . _followView) found `shouldBe` Right 22.5
-    it "takes a file without the angle of the width of the view to have the default" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap (_width . _followView) found `shouldBe` Right 25
-    it "reads the angle of the width of the view" $ do
-      text <- sample
-      let named = withField "_followView = { _height = 15.0, _width = 20.0 }" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap (_width . _followView) found `shouldBe` Right 20
-    it "takes a file without the behavior of the holding keys to have the default" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _holdBehavior found `shouldBe` Right WhileHeld
-    it "reads the behavior of the holding keys" $ do
-      text <- sample
-      let named = withField "_holdBehavior = HoldBehavior.Toggle" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _holdBehavior found `shouldBe` Right Toggle
-    it "takes a file without the passthrough to have it off" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _passthrough found `shouldBe` Right False
-    it "reads the passthrough" $ do
-      text <- sample
-      let named = withField "_passthrough = True" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _passthrough found `shouldBe` Right True
-    it "does not take a passthrough which is not a Bool" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_passthrough = \"yes\"" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "takes a file without _xwayland to have it on" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _xwayland found `shouldBe` Right True
-    it "reads _xwayland" $ do
-      text <- sample
-      let named = withField "_xwayland = False" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _xwayland found `shouldBe` Right False
-    it "does not take an _xwayland which is not a Bool" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_xwayland = \"yes\"" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "takes a file without the scale of the output to have 1" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _outputScale found `shouldBe` Right 1
-    it "reads the scale of the output" $ do
-      text <- sample
-      let named = withField "_outputScale = 2" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _outputScale found `shouldBe` Right 2
-    it "does not take a scale of the output which is not a whole number" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_outputScale = 1.5" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "does not take a negative scale of the output" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_outputScale = -1" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "takes a file without the default resolution of a window to have none" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _defaultWindowResolution found `shouldBe` Right Nothing
-    it "reads the default resolution of a window" $ do
-      text <- sample
-      let named = withField "_defaultWindowResolution = Some { _width = 900, _height = 600 }" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _defaultWindowResolution found `shouldBe` Right (Just (WindowResolution 900 600))
-    it "reads None as the default resolution of a window" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_defaultWindowResolution = None { _width : Natural, _height : Natural }" text)
-      fmap _defaultWindowResolution found `shouldBe` Right Nothing
-    it "does not take a resolution of a window which is not a whole number or is negative" $ do
-      text <- sample
-      float <- parseConfiguration "." (withField "_defaultWindowResolution = Some { _width = 1.5, _height = 600 }" text)
-      float `shouldSatisfy` either (const True) (const False)
-      negative <- parseConfiguration "." (withField "_defaultWindowResolution = Some { _width = -1, _height = 600 }" text)
-      negative `shouldSatisfy` either (const True) (const False)
-    it "does not take a resolution of a window without its height" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_defaultWindowResolution = Some { _width = 900 }" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "takes a file without the default scale of a window to have 1" $ do
-      text <- sample
-      found <- parseConfiguration "." text
-      fmap _defaultWindowScale found `shouldBe` Right 1
-    it "reads the default scale of a window" $ do
-      text <- sample
-      let named = withField "_defaultWindowScale = 2.5" text
-      named `shouldNotBe` text
-      found <- parseConfiguration "." named
-      fmap _defaultWindowScale found `shouldBe` Right 2.5
-    it "does not take a default scale of a window which is not a number" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_defaultWindowScale = \"2\"" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "does not take a behavior which does not exist" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_holdBehavior = HoldBehavior.Sticky" text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "reads the actions of the pointer, with the unions which the file does not write" $ do
-      found <- parse "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_ENTER\", _keyAction = Action.Click Button.Left }, { _keyModifiers = [] : List Modifier, _key = \"KEY_A\", _keyAction = Action.Scroll Direction.Right }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_EQUAL\", _keyAction = Action.ScaleWindow Scale.Larger }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_M\", _keyAction = Action.MoveWindow }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SPACE\", _keyAction = Action.Hold Button.Middle } ] }"
-      fmap (map _keyAction . _keyBindings) found `shouldBe` Right [Click ButtonLeft, Scroll DirectionRight, ScaleWindow Larger, MoveWindow, Hold ButtonMiddle]
-    it "does not take a button which does not exist" $ do
-      found <- parse "{ _keyBindings = [ { _keyModifiers = [] : List Modifier, _key = \"KEY_A\", _keyAction = Action.Click Button.Back } ] }"
-      found `shouldSatisfy` either (const True) (const False)
     it "reads a file which ends with a comment and no line break" $ do
       text <- sample
       found <- parseConfiguration "." (text <> Text.pack "\n-- the end")
       fmap (length . _keyBindings) found `shouldBe` Right 4
-    it "does not take a field of the wrong type" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_followView = { _height = \"wide\", _width = 25.0 }" text)
-      found `shouldSatisfy` either (const True) (const False)
+    it "does not take a field of the wrong type" $
+      refusesWith "_followView = { _height = \"wide\", _width = 25.0 }"
     it "does not take a file which is not Dhall" $
-      parse "this is { not dhall" >>= (`shouldSatisfy` either (const True) (const False))
-    it "does not take a file which has left out the key bindings" $ do
-      text <- sample
-      found <- parseConfiguration "." (Text.replace (Text.pack "_keyBindings") (Text.pack "_keyBinding") text)
-      found `shouldSatisfy` either (const True) (const False)
-    it "does not take the fields of the original which Simula has no use for" $ do
-      text <- sample
-      found <- parseConfiguration "." (withField "_backend = \"OpenXR\"" text)
-      found `shouldSatisfy` either (const True) (const False)
+      parse "this is { not dhall" >>= (`shouldSatisfy` isLeft)
+    it "does not take the fields of the original which Simula has no use for" $
+      refusesWith "_backend = \"OpenXR\""
     it "reads an import which is relative to the directory of the file" $
       withTempDirectory $ \directory -> do
         text <- sample
         Text.writeFile (directory </> "angle.dhall") (Text.pack "22.5")
         found <- parseConfiguration directory (withField "_followView = { _height = ./angle.dhall, _width = 25.0 }" text)
         fmap (_height . _followView) found `shouldBe` Right 22.5
+
+    describe "_keyBindings" $ do
+      it "does not take an action which does not exist" $
+        refusesReplaced "Action.TerminateWindow" "Action.TerminateWindo"
+      it "does not take a modifier which does not exist" $
+        refusesReplaced "Modifier.Shift" "Modifier.Super"
+      it "does not take the old form of a binding, which is made of text" $
+        refusesReplaced "{ _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SLASH\", _keyAction = Action.Shell \"foot\" }" "{ _keyCombination = [\"KEY_MASK_META\", \"KEY_SLASH\"], _keyAction = \"launchTerminal\" }"
+      it "reads the actions of the pointer, with the unions which the file does not write" $ do
+        found <- parse "{ _keyBindings = [ { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_ENTER\", _keyAction = Action.Click Button.Left }, { _keyModifiers = [] : List Modifier, _key = \"KEY_A\", _keyAction = Action.Scroll Direction.Right }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_EQUAL\", _keyAction = Action.ScaleWindow Scale.Larger }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_M\", _keyAction = Action.MoveWindow }, { _keyModifiers = [ Modifier.Meta ], _key = \"KEY_SPACE\", _keyAction = Action.Hold Button.Middle } ] }"
+        fmap (map _keyAction . _keyBindings) found `shouldBe` Right [Click ButtonLeft, Scroll DirectionRight, ScaleWindow Larger, MoveWindow, Hold ButtonMiddle]
+      it "does not take a button which does not exist" $
+        parse "{ _keyBindings = [ { _keyModifiers = [] : List Modifier, _key = \"KEY_A\", _keyAction = Action.Click Button.Back } ] }" >>= (`shouldSatisfy` isLeft)
+      it "does not take a file which has left out the key bindings" $
+        refusesReplaced "_keyBindings" "_keyBinding"
+
+    describe "_workingDirectory" $ do
+      it "takes a file without the working directory to have none" $
+        readsWithout _workingDirectory Nothing
+      it "reads the working directory" $
+        readsWith "_workingDirectory = Some \"/srv/work\"" _workingDirectory (Just "/srv/work")
+
+    describe "_hiddenEnvironment" $ do
+      it "takes a file without _hiddenEnvironment to hide none" $
+        readsWithout _hiddenEnvironment []
+      it "reads _hiddenEnvironment" $
+        readsWith "_hiddenEnvironment = [ \"HYPRLAND_INSTANCE_SIGNATURE\", \"SWAYSOCK\" ]" _hiddenEnvironment ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"]
+      it "does not take a _hiddenEnvironment which is not a list of names" $
+        refusesWith "_hiddenEnvironment = \"SWAYSOCK\""
+
+    describe "_followLayers" $ do
+      it "takes a file without the layers which follow the head to have the defaults" $
+        readsWithout _followLayers [Bottom, Top, Overlay]
+      it "reads the layers which follow the head" $
+        readsWith "_followLayers = [ < Background | Bottom | Top | Overlay >.Top ]" _followLayers [Top]
+      it "reads no layers, so that nothing follows the head" $
+        readsWith "_followLayers = [] : List < Background | Bottom | Top | Overlay >" _followLayers []
+      it "does not take a layer which does not exist" $
+        refusesWith "_followLayers = [ < Background | Bottom | Top | Overlay >.Middle ]"
+
+    describe "_followView" $ do
+      it "takes a file without the angle of the view to have the default" $
+        readsWithout (_height . _followView) 15
+      it "reads the angle of the view" $
+        readsWith "_followView = { _height = 22.5, _width = 25.0 }" (_height . _followView) 22.5
+      it "takes a file without the angle of the width of the view to have the default" $
+        readsWithout (_width . _followView) 25
+      it "reads the angle of the width of the view" $
+        readsWith "_followView = { _height = 15.0, _width = 20.0 }" (_width . _followView) 20
+
+    describe "_holdBehavior" $ do
+      it "takes a file without the behavior of the holding keys to have the default" $
+        readsWithout _holdBehavior WhileHeld
+      it "reads the behavior of the holding keys" $
+        readsWith "_holdBehavior = HoldBehavior.Toggle" _holdBehavior Toggle
+      it "does not take a behavior which does not exist" $
+        refusesWith "_holdBehavior = HoldBehavior.Sticky"
+
+    describe "_passthrough" $ do
+      it "takes a file without the passthrough to have it off" $
+        readsWithout _passthrough False
+      it "reads the passthrough" $
+        readsWith "_passthrough = True" _passthrough True
+      it "does not take a passthrough which is not a Bool" $
+        refusesWith "_passthrough = \"yes\""
+
+    describe "_xwayland" $ do
+      it "takes a file without _xwayland to have it on" $
+        readsWithout _xwayland True
+      it "reads _xwayland" $
+        readsWith "_xwayland = False" _xwayland False
+      it "does not take an _xwayland which is not a Bool" $
+        refusesWith "_xwayland = \"yes\""
+
+    describe "_outputScale" $ do
+      it "takes a file without the scale of the output to have 1" $
+        readsWithout _outputScale 1
+      it "reads the scale of the output" $
+        readsWith "_outputScale = 2" _outputScale 2
+      it "does not take a scale of the output which is not a whole number" $
+        refusesWith "_outputScale = 1.5"
+      it "does not take a negative scale of the output" $
+        refusesWith "_outputScale = -1"
+
+    describe "_defaultWindowResolution" $ do
+      it "takes a file without the default resolution of a window to have none" $
+        readsWithout _defaultWindowResolution Nothing
+      it "reads the default resolution of a window" $
+        readsWith "_defaultWindowResolution = Some { _width = 900, _height = 600 }" _defaultWindowResolution (Just (WindowResolution 900 600))
+      it "reads None as the default resolution of a window" $
+        readsWith "_defaultWindowResolution = None { _width : Natural, _height : Natural }" _defaultWindowResolution Nothing
+      it "does not take a resolution of a window which is not a whole number or is negative" $ do
+        refusesWith "_defaultWindowResolution = Some { _width = 1.5, _height = 600 }"
+        refusesWith "_defaultWindowResolution = Some { _width = -1, _height = 600 }"
+      it "does not take a resolution of a window without its height" $
+        refusesWith "_defaultWindowResolution = Some { _width = 900 }"
+
+    describe "_defaultWindowScale" $ do
+      it "takes a file without the default scale of a window to have 1" $
+        readsWithout _defaultWindowScale 1
+      it "reads the default scale of a window" $
+        readsWith "_defaultWindowScale = 2.5" _defaultWindowScale 2.5
+      it "does not take a default scale of a window which is not a number" $
+        refusesWith "_defaultWindowScale = \"2\""
 
   describe "followsLayer" $ do
     it "follows the layers which are named" $
@@ -395,6 +343,12 @@ spec = do
     it "does not leave the codes in what a file which is not Dhall says" $ do
       found <- parse "this is { not dhall"
       either (elem '\ESC') (const False) found `shouldBe` False
+
+  describe "defaultConfiguration" $ do
+    it "has no working directory in the defaults" $
+      _workingDirectory defaultConfiguration `shouldBe` Nothing
+    it "hides no variable of the environment in the defaults" $
+      _hiddenEnvironment defaultConfiguration `shouldBe` []
 
   describe "renderConfiguration" $ do
     it "is Dhall which reads back as the same configuration" $ do
@@ -582,9 +536,5 @@ spec = do
         settingsDefaultWindowScale found `shouldBe` 1
         notes `shouldSatisfy` any (isIn "the scale 1.0 is used")
         notes `shouldSatisfy` (not . any (isIn "The windows start at a scale"))
-    it "has no working directory in the defaults" $
-      _workingDirectory defaultConfiguration `shouldBe` Nothing
-    it "hides no variable of the environment in the defaults" $
-      _hiddenEnvironment defaultConfiguration `shouldBe` []
   where
     isIn needle haystack = Text.pack needle `Text.isInfixOf` Text.pack haystack

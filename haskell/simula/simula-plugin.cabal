@@ -133,6 +133,24 @@ test-suite simula-e2e
   type:             exitcode-stdio-1.0
   hs-source-dirs:   e2e
   main-is:          Main.hs
+  other-modules:
+    Simula.E2E.Clients
+    Simula.E2E.Clipboard
+    Simula.E2E.ClipboardSpec
+    Simula.E2E.Configurations
+    Simula.E2E.DragAndDropSpec
+    Simula.E2E.Firefox
+    Simula.E2E.FirefoxSpec
+    Simula.E2E.Game
+    Simula.E2E.InputMethod
+    Simula.E2E.InputMethodSpec
+    Simula.E2E.Keys
+    Simula.E2E.Launcher
+    Simula.E2E.LauncherSpec
+    Simula.E2E.WindowSpec
+    Simula.E2E.X11
+    Simula.E2E.X11Spec
+
   build-depends:
     , base
     , directory
