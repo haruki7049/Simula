@@ -17,7 +17,8 @@ _: {
           ''
             export HOME=$(mktemp -d)
 
-            # `simula-scripts smoke` takes the directory it is started in for the root of the repository
+            # `simula-buildscripts smoke` takes the directory it is started in for the root of the
+            # repository
             root=$(mktemp -d)
             mkdir -p $root/godot
             cp -r ${../godot}/. $root/godot
@@ -28,7 +29,7 @@ _: {
             godot --headless --path $root/godot --import
 
             cd $root
-            ${config.packages.simula-scripts}/bin/simula-scripts smoke
+            ${config.packages.simula-buildscripts}/bin/simula-buildscripts smoke
             touch $out
           '';
     };

@@ -1,4 +1,4 @@
--- | The tasks of the Justfile, one subcommand each: `cabal run simula-scripts -- build`.
+-- | The tasks of the Justfile, one subcommand each: `cabal run simula-buildscripts -- build`.
 -- They run in the root of the repository, which is the directory they are started in.
 module Main (main) where
 
@@ -32,7 +32,7 @@ main = do
     ["smoke-gpu"] -> SmokeGpu.main >>= exitWith
     ["test-keys"] -> TestKeys.main >>= exitWith
     _ -> do
-      hPutStrLn stderr ("usage: simula-scripts " ++ unwords (map fst tasks))
+      hPutStrLn stderr ("usage: simula-buildscripts " ++ unwords (map fst tasks))
       mapM_ (\(name, what) -> hPutStrLn stderr ("  " ++ name ++ ": " ++ what)) tasks
       exitWith (ExitFailure 2)
 
