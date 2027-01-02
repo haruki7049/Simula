@@ -271,8 +271,8 @@ In the order they are to be made.
 
 1. **Other runtimes and clients**
 
-   - [x] Monado in `flake.nix` (that of nixpkgs), and how to start the game on it: `simula-monado-service`, as in the
-     original, and the choice of the runtime is left to the OpenXR loader (see "OpenXR runtimes" below).
+   - [x] Monado in `flake.nix` (that of nixpkgs), and how to start the game on it: the choice of the runtime is
+     left to the OpenXR loader (see "OpenXR runtimes" below).
    - [ ] Verify on OpenXR runtimes other than WiVRn, such as Monado: the same behavior as with WiVRn. Monado has
      been tried only with its simulated headset (`SIMULATED_ENABLE=1`), on which the game starts an OpenXR session, and not
      with a real one.
@@ -308,7 +308,8 @@ In the order they are to be made.
    - [ ] Be compatible with what `SimulaVR/simula-nixos` expects of the flake of Simula. Its `modules/simula.nix` was read
      (its `flake.nix` and `hosts/` were not). It uses `simula.packages.${system}.default` and expects:
      - `bin/simula`: the package has it.
-     - `bin/simula-monado-service`, which it wraps with `cap_sys_nice+ep`: the package has it. The wrapper was not tried.
+     - `bin/simula-monado-service`, which it wraps with `cap_sys_nice+ep`: the package does not have it. The game is run
+       on the `monado-service` of Monado itself (see "OpenXR runtimes" below).
      - `--local` on both programs, for `simula.runtime.source = "local"` (it runs `${localDir}/result/bin/simula --local`):
        neither takes it. The default, `package`, does not need it.
    - [ ] Run under the session which that module makes (greetd and `startx`, with Monado, whose socket it waits for): not
@@ -339,21 +340,18 @@ To run the game on Monado, start its service, and name its runtime:
 
 ```sh
 nix build .#simula
+monado=$(nix build .#monado --no-link --print-out-paths)
 
-# Starts the service, and prints the XR_RUNTIME_JSON of its runtime
-./result/bin/simula-monado-service &
-
-XR_RUNTIME_JSON=$(nix build .#monado --no-link --print-out-paths)/share/openxr/1/openxr_monado.json ./result/bin/simula
+XRT_NO_STDIN=1 $monado/bin/monado-service &
+XR_RUNTIME_JSON=$monado/share/openxr/1/openxr_monado.json ./result/bin/simula
 ```
+
+Without `XRT_NO_STDIN=1`, `monado-service` quits when its standard input is closed or has something to read, which gets in
+the way of running it in the background.
 
 To make Monado the runtime of every OpenXR application of the user, make `~/.config/openxr/1/active_runtime.json` a link
 to that `openxr_monado.json` (look first whether the file is there: WiVRn, for one, may have put its own). Simula then needs
 no variable.
-
-`simula-monado-service` runs the `monado-service` of nixpkgs with the settings of the original for the log, the scale of the
-compositor and the pacing of the frames; a variable of the environment which is already set is kept, and the arguments go
-to `monado-service`. Unlike the original, it does not kill a `monado-service` which is running, and it writes its log to
-the terminal only.
 
 ### Testing
 

@@ -63,9 +63,6 @@ _: {
           mkdir -p $out
           cp -r export/. $out
 
-          # The service of Monado, next to the game as in the original
-          ln -s ${config.packages.simula-monado-service}/bin/simula-monado-service $out/bin/simula-monado-service
-
           # Install .desktop file to share/applications (as a desktop application)
           mkdir -p $out/share/applications
           cp godot/simula.desktop $out/share/applications
